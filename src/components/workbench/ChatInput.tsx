@@ -307,6 +307,68 @@ const insertSlashCommand = (editor: HTMLElement, insertText: string, replaceSlas
 }
 
 const FILE_TOKEN_CLOSE_CLASS = 'chat-input-file-token-close'
+const FILE_TOKEN_NAME_CLASS = 'chat-input-file-token-name'
+
+/** 令牌文件名宽度：完整展示上限 / 贴合行尾时可压缩到的下限 */
+const TOKEN_NAME_MAX_WIDTH = 180
+const TOKEN_NAME_MIN_WIDTH = 64
+
+/** 仅由零宽/空格组成、不包含换行的文本节点（令牌间填充的零宽空格） */
+const isSoftWhitespaceText = (text: string) => /^[\u200B-\u200D\uFEFF \t]*$/.test(text)
+
+/** 取令牌前一个可见字符（或相邻令牌）的矩形；显式换行/块级分隔返回 null */
+const getTokenAnchorRect = (tokenEl: HTMLElement): DOMRect | null => {
+  let anchor: Node | null = tokenEl.previousSibling
+  while (anchor && anchor.nodeType === Node.TEXT_NODE && isSoftWhitespaceText(anchor.textContent || '')) {
+    anchor = anchor.previousSibling
+  }
+  if (!anchor) return null
+  if (anchor.nodeType === Node.TEXT_NODE) {
+    const text = anchor.textContent || ''
+    let index = -1
+    for (let i = text.length - 1; i >= 0; i--) {
+      const ch = text[i]
+      if (/[\u200B-\u200D\uFEFF]/.test(ch)) continue
+      // 显式换行（Shift+Enter 产生），换行是用户本意，不压缩
+      if (ch === '\n' || ch === '\r') return null
+      if (/\s/.test(ch)) continue
+      index = i
+      break
+    }
+    if (index < 0) return null
+    const range = document.createRange()
+    range.setStart(anchor, index)
+    range.setEnd(anchor, index + 1)
+    return range.getBoundingClientRect()
+  }
+  if (anchor.nodeType === Node.ELEMENT_NODE && (anchor as HTMLElement).classList?.contains(FILE_TOKEN_CLASS)) {
+    return (anchor as HTMLElement).getBoundingClientRect()
+  }
+  return null
+}
+
+/**
+ * 令牌被挤到下一行时，按上一行剩余宽度压缩文件名，让它尽量紧贴正文。
+ * 仅当上一行还有空间但不足以容纳完整令牌时生效；空间过小或显式换行则保持换行。
+ */
+const fitTokenIntoPreviousLine = (editor: HTMLElement, tokenEl: HTMLElement) => {
+  const nameEl = tokenEl.querySelector<HTMLElement>(`.${FILE_TOKEN_NAME_CLASS}`)
+  if (!nameEl) return
+  const tokenRect = tokenEl.getBoundingClientRect()
+  const anchorRect = getTokenAnchorRect(tokenEl)
+  if (!anchorRect) return
+  // 令牌底部与前一个字符同行：前一字符底边会低于令牌顶边
+  if (anchorRect.bottom > tokenRect.top + 1) return
+  const editorRect = editor.getBoundingClientRect()
+  // 内容右边界（clientWidth 含内边距、不含边框与纵向滚动条）
+  const contentRight = editorRect.left + editor.clientLeft + editor.clientWidth
+  const available = contentRight - anchorRect.right - 4 // 令牌左右各 2px margin
+  const overhead = tokenRect.width - nameEl.getBoundingClientRect().width
+  const fitWidth = Math.floor(available - overhead) - 1
+  if (fitWidth >= TOKEN_NAME_MIN_WIDTH && fitWidth < TOKEN_NAME_MAX_WIDTH) {
+    nameEl.style.maxWidth = `${fitWidth}px`
+  }
+}
 
 /** 创建文件令牌 DOM 元素（不含交互事件绑定，绑定见 bindFileTokenElement） */
 const createFileTokenElement = (
@@ -336,8 +398,9 @@ const createFileTokenElement = (
 
   // 文件名
   const nameSpan = document.createElement('span')
+  nameSpan.className = FILE_TOKEN_NAME_CLASS
   nameSpan.textContent = name
-  nameSpan.style.maxWidth = '180px'
+  nameSpan.style.maxWidth = `${TOKEN_NAME_MAX_WIDTH}px`
   nameSpan.style.overflow = 'hidden'
   nameSpan.style.textOverflow = 'ellipsis'
   nameSpan.style.whiteSpace = 'nowrap'
@@ -508,6 +571,8 @@ const ChatInput: React.FC<{
     const editor = editorRef.current
     if (!editor) return
     deserializeDraftToEditor(editor, draftStr || '', token, removeFileById)
+    // 草稿恢复后同样按行尾剩余宽度贴合，避免切回任务时令牌又落到下一行
+    editor.querySelectorAll<HTMLElement>(`.${FILE_TOKEN_CLASS}`).forEach(el => fitTokenIntoPreviousLine(editor, el))
     // 以恢复后的真实内容判断是否为空：空白字符/孤立 <br> 一律清空，保证 placeholder 可见
     const empty = isEditorEffectivelyEmpty(editor)
     if (empty) {
@@ -575,6 +640,7 @@ const ChatInput: React.FC<{
         sel.removeAllRanges()
         sel.addRange(range)
       }
+      fitTokenIntoPreviousLine(editor, lastTokenEl)
     }
 
     emitDraftChange()

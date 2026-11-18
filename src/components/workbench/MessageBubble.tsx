@@ -174,7 +174,6 @@ const UserPathChip: React.FC<{ path: string }> = ({ path }) => {
   const { message: messageApi } = App.useApp()
   const [hovered, setHovered] = useState(false)
   const [revealHovered, setRevealHovered] = useState(false)
-  const [copyHovered, setCopyHovered] = useState(false)
   const name = useMemo(() => getBaseName(path), [path])
 
   const handleOpen = useCallback(async () => {
@@ -191,32 +190,6 @@ const UserPathChip: React.FC<{ path: string }> = ({ path }) => {
     window.electronAPI?.kms?.openFileDir(path)
   }, [path])
 
-  const handleCopyPath = useCallback(async (e: React.MouseEvent) => {
-    e.stopPropagation()
-    try {
-      await navigator.clipboard.writeText(path)
-      messageApi.success(t('workbench.pathCopied'))
-    } catch {
-      messageApi.error(t('workbench.copyPathFailed'))
-    }
-  }, [path, messageApi, t])
-
-  /** 令牌内的操作图标：悬停整枚令牌时显示，避免常驻占位 */
-  const actionStyle = (active: boolean): React.CSSProperties => ({
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 14,
-    height: 14,
-    flexShrink: 0,
-    borderRadius: 3,
-    cursor: 'pointer',
-    color: active ? token.colorPrimary : token.colorTextTertiary,
-    background: active ? token.colorPrimaryBgHover : 'transparent',
-    opacity: hovered ? 1 : 0,
-    transition: 'opacity 0.15s ease, color 0.15s ease, background 0.15s ease',
-  })
-
   return (
     <span
       role="button"
@@ -225,7 +198,7 @@ const UserPathChip: React.FC<{ path: string }> = ({ path }) => {
       onClick={handleOpen}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleOpen() } }}
       onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => { setHovered(false); setRevealHovered(false); setCopyHovered(false) }}
+      onMouseLeave={() => { setHovered(false); setRevealHovered(false) }}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -250,22 +223,24 @@ const UserPathChip: React.FC<{ path: string }> = ({ path }) => {
       <span
         role="button"
         tabIndex={-1}
-        title={t('workbench.copyPath')}
-        onClick={handleCopyPath}
-        onMouseEnter={() => setCopyHovered(true)}
-        onMouseLeave={() => setCopyHovered(false)}
-        style={actionStyle(copyHovered)}
-      >
-        <CopyOutlined style={{ fontSize: 12 }} />
-      </span>
-      <span
-        role="button"
-        tabIndex={-1}
         title={t('workbench.openInExplorer')}
         onClick={handleReveal}
         onMouseEnter={() => setRevealHovered(true)}
         onMouseLeave={() => setRevealHovered(false)}
-        style={actionStyle(revealHovered)}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: 14,
+          height: 14,
+          flexShrink: 0,
+          borderRadius: 3,
+          cursor: 'pointer',
+          color: revealHovered ? token.colorPrimary : token.colorTextTertiary,
+          background: revealHovered ? token.colorPrimaryBgHover : 'transparent',
+          opacity: hovered ? 1 : 0,
+          transition: 'opacity 0.15s ease, color 0.15s ease, background 0.15s ease',
+        }}
       >
         <FolderOpenOutlined style={{ fontSize: 12 }} />
       </span>
