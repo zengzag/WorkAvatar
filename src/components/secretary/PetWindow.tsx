@@ -10,7 +10,6 @@ import {
   type SecretarySettings,
 } from '../../../electron/shared/channels/secretary'
 import { isPointInDockHit } from '../../../electron/shared/secretary-dock'
-import { dockPeekForStatus } from './secretary-dock-peek'
 import { CHARACTER_PLAYS, type PlayAction } from './characters'
 import { SecretaryAvatar } from './SecretaryAvatar'
 import SecretaryDock from './SecretaryDock'
@@ -90,13 +89,11 @@ const PetWindow: React.FC = () => {
   const dockPeekTimerRef = useRef(0)
   const dockEdgeRef = useRef(dockEdge)
   dockEdgeRef.current = dockEdge
-  const prevStatusRef = useRef(state.status)
-  /** 上一次气泡文案：执行中步骤变化时重新弹出灵动岛 */
-  const prevBubbleRef = useRef(state.bubble)
-  /** 步骤更新的弹出节流：避免长任务里气泡持续展开 */
-  const lastStepPeekRef = useRef(0)
+  /** 任务执行中 / 等待确认 / 刚结束时保持展开：长步骤没有新文案也不会收起，状态始终可见 */
+  const dockActive = state.status === 'running' || state.status === 'waiting'
+    || displayStatus === 'done' || displayStatus === 'failed'
   /** 面板打开时贴边条保持收起：灵动岛会盖住面板，点击贴边条即可收起面板 */
-  const dockExpanded = !!dockEdge && !panelOpen && (dockHovered || dockPressed || dockPeek)
+  const dockExpanded = !!dockEdge && !panelOpen && (dockActive || dockHovered || dockPressed || dockPeek)
 
   const peekDock = useCallback((ms: number) => {
     if (!dockEdgeRef.current) return
@@ -261,39 +258,6 @@ const PetWindow: React.FC = () => {
       window.clearTimeout(noticeTimerRef.current)
     }
   }, [touch, peekDock])
-
-  // 贴边时任务开始 / 等待确认 / 完成 / 失败：自动展开灵动岛提示，避免收起态错过状态变化
-  useEffect(() => {
-    const prev = prevStatusRef.current
-    prevStatusRef.current = state.status
-    if (!dockEdgeRef.current) return
-    const reason = dockPeekForStatus(prev, state.status)
-    if (reason === 'running') peekDock(5000)
-    else if (reason === 'waiting') peekDock(8000)
-    else if (reason === 'terminal') peekDock(4500)
-  }, [state.status, peekDock])
-
-  // 未读结果增加时也弹一次：覆盖「快速任务」直接从 running 变为新的 done（聚合状态没变）的情况
-  const prevUnreadTaskCountRef = useRef(state.unreadTaskCount)
-  useEffect(() => {
-    const prev = prevUnreadTaskCountRef.current
-    prevUnreadTaskCountRef.current = state.unreadTaskCount
-    if (!dockEdgeRef.current || state.unreadTaskCount <= prev) return
-    peekDock(4500)
-  }, [state.unreadTaskCount, peekDock])
-
-  // 执行中的步骤文案变化也要弹出消息；6s 内的连续变化只展开一次，避免长任务一直挡在桌面上
-  useEffect(() => {
-    const prev = prevBubbleRef.current
-    prevBubbleRef.current = state.bubble
-    if (!dockEdgeRef.current) return
-    if (state.status !== 'running' && state.status !== 'waiting') return
-    if (!state.bubble || state.bubble === prev) return
-    const now = Date.now()
-    if (now - lastStepPeekRef.current < 6000) return
-    lastStepPeekRef.current = now
-    peekDock(5000)
-  }, [state.bubble, state.status, peekDock])
 
   // 贴边条展开 / 收起通知主进程调整透明区域命中范围
   useEffect(() => {
