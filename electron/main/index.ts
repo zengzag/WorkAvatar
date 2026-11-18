@@ -734,8 +734,13 @@ app.whenReady().then(() => {
   createTray()
   if (mainWindow) {
     SecretaryWindowService.getInstance().init(mainWindow)
+    // 托盘先于 init 创建，此时菜单按默认值（未启用）渲染；落盘设置就绪后补一次刷新
+    updateTrayMenu()
     // 小秘书显隐变化后刷新托盘菜单文案（显示/隐藏）
-    SecretaryWindowService.getInstance().setStateListener(() => updateTrayMenu())
+    SecretaryWindowService.getInstance().setStateListener(() => {
+      // 可能由托盘菜单自身的点击回调触发：等原生菜单关闭后再重建，否则 Windows 上会沿用旧菜单
+      setImmediate(updateTrayMenu)
+    })
     // 小秘书启用时承接宿主通知（日历提醒/自动化完成/ask_user 等），关闭时还原系统通知
     NotificationService.getInstance().setSecretaryNotifier((payload) => {
       const secretary = SecretaryWindowService.getInstance()

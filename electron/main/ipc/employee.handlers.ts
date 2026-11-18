@@ -198,6 +198,9 @@ export function registerEmployeeHandlers(
     const seq = workspaceManager.appendConversationMessage(params.id, params.message)
     if (params.last_message_at !== undefined) {
       workspaceManager.updateConversation(params.id, { last_message_at: params.last_message_at })
+      // 首条消息落库后会话才进入任务列表（message_count > 0），且活跃时间决定排序：
+      // 必须广播，否则各窗口的任务列表要等标题生成等无关事件才会重新排序
+      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id: params.id, action: 'update' })
     }
     return { ok: true, seq }
   })
@@ -207,6 +210,7 @@ export function registerEmployeeHandlers(
     const seq = workspaceManager.upsertConversationMessage(params.id, params.message)
     if (params.last_message_at !== undefined) {
       workspaceManager.updateConversation(params.id, { last_message_at: params.last_message_at })
+      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id: params.id, action: 'update' })
     }
     return { ok: true, seq }
   })
