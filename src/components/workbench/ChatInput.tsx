@@ -481,9 +481,11 @@ const ChatInput: React.FC<{
   isCompacting?: boolean
   /** 隐藏高级工具栏（高权限/模型对比/资料库/极简模式/技能下拉），用于轻量对话视图 */
   hideToolbar?: boolean
+  /** 隐藏插件注入点（轻量对话视图不需要插件快捷区） */
+  hidePluginSlots?: boolean
   /** 输入框上方的附加区域（任务确认卡等），与输入框同宽 */
   approvalSlot?: React.ReactNode
-}> = ({ onSend, onStop, isStreaming, placeholder, providers, attachedImages, onImagesChange, selectedModels, onModelsChange, selectedCollectionIds, onSelectedCollectionIdsChange, allCollections, minimalMode, onMinimalModeChange, canToggleMinimalMode, conversationId, getInitialDraft, onDraftChange, draftRestoreKey, availableSkills, centerMode, showEmployeeSelector, workspaceSelector, employees, selectedEmployeeId, onSelectEmployee, defaultProviderId, defaultModelId, onDefaultModelChange, enableThinking, onThinkingChange, isCompacting, hideToolbar, approvalSlot }) => {
+}> = ({ onSend, onStop, isStreaming, placeholder, providers, attachedImages, onImagesChange, selectedModels, onModelsChange, selectedCollectionIds, onSelectedCollectionIdsChange, allCollections, minimalMode, onMinimalModeChange, canToggleMinimalMode, conversationId, getInitialDraft, onDraftChange, draftRestoreKey, availableSkills, centerMode, showEmployeeSelector, workspaceSelector, employees, selectedEmployeeId, onSelectEmployee, defaultProviderId, defaultModelId, onDefaultModelChange, enableThinking, onThinkingChange, isCompacting, hideToolbar, hidePluginSlots, approvalSlot }) => {
   const { token } = theme.useToken()
   const { t } = useTranslation()
   const { message: messageApi } = App.useApp()
@@ -2224,7 +2226,7 @@ const ChatInput: React.FC<{
             </div>
           )}
           {/* 插件视图注入点：对话输入框上方快捷建议区 */}
-          <PluginViewSlot view="chat.quick" />
+          {!hidePluginSlots && <PluginViewSlot view="chat.quick" />}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingTop: 6, borderTop: '1px solid var(--wa-line-2)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
               {!hideToolbar && (
@@ -2264,7 +2266,7 @@ const ChatInput: React.FC<{
                   style={{ color: token.colorTextQuaternary, padding: '0 2px', height: 24, minWidth: 24, borderRadius: 7 }} />
               </Tooltip>
               {/* 插件视图注入点：对话输入框工具栏 */}
-              <PluginViewSlot view="chat.toolbar" />
+              {!hidePluginSlots && <PluginViewSlot view="chat.toolbar" />}
               {!hideToolbar && (
                 <>
                   <Popover

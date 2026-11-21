@@ -137,6 +137,21 @@ describe('secretary.store 通知操作', () => {
     expect(summary.unreadNoticeCount).toBe(1)
     expect(summary.unreadCount).toBe(2)
   })
+
+  it('主窗口正在查看的任务不计入挂件进度与未读', () => {
+    const running = { id: 't1', title: 'T', employee: { id: 'e1', name: '员工' }, status: 'running', step: '处理中', startedAt: 2, viewed: true, conversationId: 'c1' } as any
+    const done = { id: 't2', title: 'T', employee: { id: 'e1', name: '员工' }, status: 'done', step: '', startedAt: 1, viewed: false, conversationId: 'c2' } as any
+
+    const hideRunning = selectBusSummary([running, done], [], 'c1')
+    expect(hideRunning.status).toBe('done')
+    expect(hideRunning.runningCount).toBe(0)
+    expect(hideRunning.unreadTaskCount).toBe(1)
+
+    const hideDone = selectBusSummary([running, done], [], 'c2')
+    expect(hideDone.status).toBe('running')
+    expect(hideDone.latest?.id).toBe('t1')
+    expect(hideDone.unreadTaskCount).toBe(0)
+  })
 })
 
 describe('secretary 选择器', () => {

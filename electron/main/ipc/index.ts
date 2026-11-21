@@ -12,6 +12,7 @@ import { registerAttachmentHandlers } from './attachment.handlers'
 import { registerShellBgHandlers } from './shell-bg.handlers'
 import { registerSubagentHandlers } from './subagent.handlers'
 import { registerTerminalHandlers } from './terminal.handlers'
+import { registerButlerHandlers } from './butler.handlers'
 import TerminalService from '../services/terminal.service'
 import AttachmentService from '../services/attachment.service'
 import KMSService from '../services/kms/kms.service'
@@ -56,6 +57,7 @@ export function registerIpcHandlers() {
   registerShellBgHandlers()
   registerSubagentHandlers()
   registerTerminalHandlers()
+  registerButlerHandlers()
   startupMark('IPC handlers 注册完成')
 
   // 播种内置子智能体模板（explore/general）：幂等刷新，作为开箱即用的委托执行者

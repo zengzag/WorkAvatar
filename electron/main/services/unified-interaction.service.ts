@@ -234,7 +234,10 @@ class UnifiedInteractionService {
   ): void {
     try {
       const secretaryWindow = require('./secretary-window.service').default
-      if (secretaryWindow.getInstance().isPanelWebContents(sender)) return
+      const secretary = secretaryWindow.getInstance()
+      if (secretary.isPanelWebContents(sender)) return
+      // 该任务正由主窗口展示：确认框已在主窗口可见，小秘书不再重复提醒
+      if (secretary.isConversationOpenInMain(request.conversationId)) return
       const notificationService = require('./notification.service').default.getInstance()
       if (!notificationService.isMainWindowInactive()) return
       const title = request.title || mainUiI18n.t('askUserNotifyTitle')
@@ -252,12 +255,14 @@ class UnifiedInteractionService {
   /**
    * 主窗口不在前台时，把交互请求同步转给面板窗直接弹确认框：
    * 用户可以就地完成授权 / 选择，不必先把主窗口叫出来。
+   * 该任务已在主窗口打开时跳过：主窗口里的确认框本身就是用户要处理的那一个。
    */
   private maybeRelayToSecretary(request: InteractionRequest, sender: Electron.WebContents): void {
     try {
       const secretaryWindow = require('./secretary-window.service').default
       const secretary = secretaryWindow.getInstance()
       if (!secretary.isEnabled() || secretary.isPanelWebContents(sender)) return
+      if (secretary.isConversationOpenInMain(request.conversationId)) return
       const notificationService = require('./notification.service').default.getInstance()
       if (!notificationService.isMainWindowInactive()) return
       secretary.relayInteraction(request)
@@ -293,6 +298,15 @@ class UnifiedInteractionService {
   clearAllowedSources(allowKey: string): void {
     this.allowedSourcesByKey.delete(allowKey)
     this.taskHighPermissionKeys.delete(allowKey)
+  }
+
+  /** 当前待处理交互请求总数（管家上下文 / 状态条使用） */
+  getPendingCount(): number {
+    let total = 0
+    for (const session of this.sessions.values()) {
+      total += session.pendingRequests.size
+    }
+    return total
   }
 
   /** 当前会话是否已开启"本轮任务不再提醒"高权限模式（不传 allowKey 时取当前交互上下文） */

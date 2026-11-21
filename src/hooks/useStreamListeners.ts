@@ -734,8 +734,11 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
       runId: string
       eventType: string
       data: any
+      silent?: boolean
     }) => {
       const { parentSessionId, runId, eventType, data: eventData } = event
+      // 管家后台任务：进度只在任务带 / 任务单展示，不在对话里生成委托卡
+      if (event.silent) return
       const streamState = streamStatesRef.current.get(parentSessionId)
       if (!streamState) return
 
@@ -838,6 +841,7 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
             patch(s => ({
               ...s,
               delegationStatus: finalStatus,
+              targetConversationId: eventData?.conversationId || s.targetConversationId,
               resultSummary: eventData?.summary || s.resultSummary,
               runResult: {
                 summary: eventData?.summary,

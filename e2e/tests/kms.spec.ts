@@ -10,7 +10,7 @@ test.describe('本地资料库（KMS）', () => {
 
     await new AppShellPage(window).openKms()
     await expect(window.getByTestId('kms-search-input')).toBeVisible()
-    await expect(window.getByText('No results found')).toBeVisible()
+    await expect(window.getByText(/No results found|Enter keywords to search files/i)).toBeVisible()
 
     await window.getByTestId('kms-settings-open').click()
     const drawer = window.locator('.ant-drawer:visible')

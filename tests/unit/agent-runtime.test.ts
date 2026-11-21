@@ -70,8 +70,8 @@ const { broadcastRunEvent, fakeDb, chatStream, setDelegationRows, setSubAgentRun
             }
           }
         } else if (sql.includes('UPDATE sub_agent_runs')) {
-          // persistRun 更新（15 参：parent_conv, employee, parent_run, conv, status, inputs, result, usage, error, started, ended, ephemeral, lifecycle, lastActivity, runId）
-          const row = subAgentRunRows.find(r => r.run_id === args[14])
+          // persistRun 更新（16 参：parent_conv, employee, parent_run, conv, status, inputs, result, usage, error, started, ended, ephemeral, lifecycle, lastActivity, jobId, runId）
+          const row = subAgentRunRows.find(r => r.run_id === args[15])
           if (row) {
             row.conversation_id = args[3] || row.conversation_id
             row.status = args[4]

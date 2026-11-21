@@ -12,6 +12,15 @@ export interface SeedEmployeeOptions {
   rules?: string
 }
 
+export interface SeedConversationOptions {
+  title: string
+  /** 归属员工名称（需与 employee 或已有员工匹配）；缺省使用本次 seed 的员工 */
+  employeeName?: string
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  /** 最后消息时间（Unix 秒）；缺省为当前时间 */
+  lastMessageAt?: number
+}
+
 export interface SeedOptions {
   onboarded?: boolean
   locale?: 'zh-CN' | 'en-US'
@@ -20,6 +29,8 @@ export interface SeedOptions {
   /** 额外的非默认供应商/模型（用于「切换模型重新生成」等场景） */
   extraProvider?: SeedProviderOptions | null
   employee?: SeedEmployeeOptions | null
+  /** 预置历史任务（用于验证管家历史检索） */
+  conversations?: SeedConversationOptions[]
 }
 
 /**
@@ -97,6 +108,38 @@ export async function seedApplication(page: Page, options: SeedOptions): Promise
         rules: opts.employee.rules || `你是 ${opts.employee.name}，一名用于端到端测试的数字员工。`,
         profile_json: '',
       })
+    }
+
+    if (Array.isArray(opts.conversations) && opts.conversations.length > 0) {
+      const list = await api.employee.list()
+      const findEmployeeId = (name?: string) => {
+        const target = name || opts.employee?.name
+        const found = (list || []).find((item: any) => item?.name === target)
+        return found?.id as string | undefined
+      }
+      for (const conversation of opts.conversations) {
+        const employeeId = findEmployeeId(conversation.employeeName)
+        if (!employeeId) throw new Error(`seed conversation: employee not found: ${conversation.employeeName || opts.employee?.name || '(none)'}`)
+        const now = Math.floor(Date.now() / 1000)
+        const created = await api.conversation.create({
+          employee_id: employeeId,
+          title: conversation.title,
+        })
+        if (!created?.id) throw new Error('seed conversation: create failed')
+        const messages = conversation.messages.map((message, index) => ({
+          id: `seed_${index + 1}`,
+          role: message.role,
+          content: message.content,
+          timestamp: (conversation.lastMessageAt || now) * 1000 - (conversation.messages.length - index) * 60_000,
+        }))
+        await api.conversation.update({
+          id: created.id,
+          title: conversation.title,
+          messages_json: JSON.stringify(messages),
+          message_count: messages.length,
+          last_message_at: conversation.lastMessageAt || now,
+        })
+      }
     }
   }, options)
 }

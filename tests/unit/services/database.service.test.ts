@@ -127,6 +127,18 @@ function createLegacyDbFile(dbPath: string): void {
 
 let dataDir = ''
 
+/** 模拟一版中间态迁移：kind 列已存在，普通任务被写成 'normal' */
+function seedLegacyNormalKind(dbPath: string): void {
+  const db = new DatabaseSync(dbPath)
+  db.exec(`
+    ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+    UPDATE conversations SET kind = 'normal' WHERE id = 'c1';
+    INSERT INTO conversations (id, employee_id, title, message_count, kind)
+      VALUES ('c2', 'e1', '管家主会话', 1, 'oneavatar_main');
+  `)
+  db.close()
+}
+
 beforeEach(() => {
   openConnections.clear()
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-db-test-'))
@@ -196,6 +208,24 @@ describe('DatabaseService 启动 / 旧库升级', () => {
       'SELECT default_model_json, collection_ids_json FROM conversations WHERE id = ?'
     ).get('c1') as { default_model_json: string; collection_ids_json: string } | undefined
     expect(row).toEqual({ default_model_json: '', collection_ids_json: '' })
+
+    service.close()
+  })
+
+  it('旧版 kind=normal 的历史任务归一为空字符串，管家主会话保持不变', () => {
+    const dbPath = path.join(dataDir, 'workavatar.db')
+    createLegacyDbFile(dbPath)
+    seedLegacyNormalKind(dbPath)
+
+    const service = DatabaseService.getInstance()
+    const rows = service.getDb()
+      .prepare('SELECT id, kind FROM conversations ORDER BY id')
+      .all() as Array<{ id: string; kind: string }>
+
+    expect(rows).toEqual([
+      { id: 'c1', kind: '' },
+      { id: 'c2', kind: 'oneavatar_main' },
+    ])
 
     service.close()
   })

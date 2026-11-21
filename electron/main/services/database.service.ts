@@ -265,6 +265,8 @@ class DatabaseService {
         workspace_mode TEXT DEFAULT 'default',
         -- 父会话 ID：委托产生的子会话记录其主管会话 ID，用于级联删除与列表过滤
         parent_conversation_id TEXT DEFAULT '',
+        -- 会话类型：'' 普通任务；oneavatar_main 管家主会话（不进任务列表 / FTS）
+        kind TEXT NOT NULL DEFAULT '',
         last_message_at INTEGER,
         -- 消息已迁移到 conversation_messages 行表（1=已迁移，messages_json 仅作旧数据源）
         messages_migrated INTEGER NOT NULL DEFAULT 0,
@@ -474,6 +476,96 @@ class DatabaseService {
       CREATE INDEX IF NOT EXISTS idx_sub_agent_runs_started ON sub_agent_runs(started_at);
       CREATE INDEX IF NOT EXISTS idx_sub_agent_runs_conv ON sub_agent_runs(conversation_id);
 
+      -- 管家任务单：一次用户诉求对应一个任务单，执行者运行记录见 butler_job_runs（sub_agent_runs.job_id 关联）
+
+      -- 管家独立线程（不依赖 employees / conversations）
+      CREATE TABLE IF NOT EXISTS butler_threads (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT 'OneAvatar',
+        summary TEXT NOT NULL DEFAULT '',
+        default_model_json TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0
+      );
+
+      -- 轮次：一条用户消息 = 一个轮次，可独立并行
+      CREATE TABLE IF NOT EXISTS butler_turns (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        user_message_id TEXT NOT NULL DEFAULT '',
+        state TEXT NOT NULL DEFAULT 'queued',
+        quote_json TEXT NOT NULL DEFAULT '',
+        context_json TEXT NOT NULL DEFAULT '',
+        error TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL DEFAULT 0,
+        settled_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_butler_turns_thread ON butler_turns(thread_id, created_at DESC);
+
+      -- 消息流：用户 / 管家 / 任务卡 / 交付 / 临时结果 / 系统
+      CREATE TABLE IF NOT EXISTS butler_messages (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL DEFAULT '',
+        seq INTEGER NOT NULL DEFAULT 0,
+        role TEXT NOT NULL DEFAULT 'assistant',
+        kind TEXT NOT NULL DEFAULT 'answer',
+        content TEXT NOT NULL DEFAULT '',
+        quote_json TEXT NOT NULL DEFAULT '',
+        job_id TEXT NOT NULL DEFAULT '',
+        meta_json TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_butler_messages_thread ON butler_messages(thread_id, seq);
+
+      -- 管家任务单（独立于旧 oneavatar_jobs）
+      CREATE TABLE IF NOT EXISTS butler_jobs (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        origin_turn_id TEXT NOT NULL DEFAULT '',
+        origin_message_id TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        request TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'running',
+        stage TEXT NOT NULL DEFAULT '',
+        result_summary TEXT NOT NULL DEFAULT '',
+        deliverables_json TEXT NOT NULL DEFAULT '[]',
+        delivered INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0,
+        completed_at INTEGER,
+        cancelled_by_turn_id TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_butler_jobs_thread ON butler_jobs(thread_id, created_at DESC);
+
+      -- 任务单下的执行者运行记录（引用 sub_agent_runs.run_id）
+      CREATE TABLE IF NOT EXISTS butler_job_runs (
+        id TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL,
+        run_id TEXT NOT NULL DEFAULT '',
+        employee_id TEXT NOT NULL DEFAULT '',
+        employee_name TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'queued',
+        partial_text TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        error TEXT NOT NULL DEFAULT '',
+        files_json TEXT NOT NULL DEFAULT '[]',
+        started_at INTEGER,
+        ended_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_butler_job_runs_job ON butler_job_runs(job_id);
+
+      -- 管家长期记忆（独立于员工记忆）
+      CREATE TABLE IF NOT EXISTS butler_memories (
+        id TEXT PRIMARY KEY,
+        key TEXT NOT NULL,
+        topic TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_butler_memories_key ON butler_memories(key);
+
       -- 可复用子智能体模板（SubAgentProfile）：主管委托时可按 profile 指派
       CREATE TABLE IF NOT EXISTS sub_agent_profiles (
         id TEXT PRIMARY KEY,
@@ -535,6 +627,7 @@ class DatabaseService {
       ['workspace_path', "TEXT DEFAULT ''"],
       ['workspace_mode', "TEXT DEFAULT 'default'"],
       ['parent_conversation_id', "TEXT DEFAULT ''"],
+      ['kind', "TEXT NOT NULL DEFAULT ''"],
       ['messages_migrated', 'INTEGER NOT NULL DEFAULT 0'],
     ] as const) {
       if (conversationColumns.length > 0 && !conversationColumns.some(c => c.name === name)) {
@@ -546,11 +639,22 @@ class DatabaseService {
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_conversations_parent ON conversations(parent_conversation_id)')
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_conversations_emp_lastmsg ON conversations(employee_id, last_message_at)')
 
+    // 早期管家模式的迁移曾把普通任务写成 kind='normal'，当前以空字符串表示普通任务。
+    // 不归一会导致这些历史任务被任务列表 / FTS 的 kind 条件全部过滤掉。
+    const normalizedKinds = this.db.prepare(
+      "UPDATE conversations SET kind = '' WHERE kind = 'normal'"
+    ).run()
+    if (Number(normalizedKinds.changes) > 0) {
+      logger.info(`迁移：${normalizedKinds.changes} 个历史任务会话的 kind 归一为普通任务`)
+    }
+
     // 对话 FTS 表由 conversation-fts 统一建表/迁移（索引侧 jieba 预分词 + 原始预览列）
     ensureConversationFts(this.db)
 
     // 文件改动快照功能已移除：清理旧版遗留表（仅存回滚缓存，不再读取）
     this.db.exec('DROP TABLE IF EXISTS file_snapshots')
+    // 旧管家任务单已由 butler_jobs 取代：清理遗留表
+    this.db.exec('DROP TABLE IF EXISTS oneavatar_jobs')
 
     // 记忆相关增量迁移（实现见 employee-memory-migrations，便于集成测试覆盖）
     migrateMemorySchema(this.db)
@@ -581,12 +685,15 @@ class DatabaseService {
       ['ephemeral_json', 'TEXT'],
       ['lifecycle', "TEXT DEFAULT ''"],
       ['last_activity_at', 'INTEGER'],
+      ['job_id', "TEXT DEFAULT ''"],
     ] as const) {
       if (subAgentRunColumns.length > 0 && !subAgentRunColumns.some(c => c.name === name)) {
         this.db.exec(`ALTER TABLE sub_agent_runs ADD COLUMN ${name} ${ddl}`)
         logger.info(`迁移：sub_agent_runs 增加 ${name} 列`)
       }
     }
+    // 依赖增量列：管家任务单按 job_id 聚合运行记录，索引必须在补列之后创建
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_sub_agent_runs_job ON sub_agent_runs(job_id)')
 
     // LLM 供应商接口形式增量列（幂等）：默认 chat-completions
     const llmProviderColumns = this.db.prepare('PRAGMA table_info(llm_providers)').all() as Array<{ name: string }>

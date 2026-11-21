@@ -282,7 +282,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
       return found ? updated : prev
     })
   }, [])
-  const { chatContainerRef, handleScroll, forceScrollToBottom } = useChatScroll(messages)
+  const { chatContainerRef, handleScroll, forceScrollToBottom } = useChatScroll(messages, { scrollKey: activeConversationId })
   const initializedRef = useRef(false)
 
   const streamStatesRef = useRef<Map<string, ConversationStreamState>>(_persistentStreamStates)
@@ -1095,6 +1095,51 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
     } finally {
       loadingOlderRef.current = false
       setLoadingOlderMessages(false)
+    }
+  }, [])
+
+  /**
+   * 外部入口（管家交付 / 小秘书 / 飞书）写入新消息后，拉取最新一页并合并追加。
+   * 与 selectConversation 的区别：不使用缓存命中短路，只追加缺失消息，避免打断当前流与草稿。
+   */
+  const mergeExternalMessages = useCallback(async (convId: string) => {
+    if (!convId) return
+    let view: any = null
+    try {
+      view = await window.electronAPI.conversation.openView({ id: convId, limit: CONVERSATION_MESSAGE_PAGE_SIZE })
+    } catch {
+      return
+    }
+    const incoming = (view?.messages || []).map((m: MessageWithThought) => patchMissingCompletedAt(ensureSegments(m)))
+    const cache = resolveConvCache(convId)
+    const existing = cache.get(convId) || []
+    if (existing.length === 0) {
+      // 缓存尚未建立：直接采用最新一页
+      pagingRef.current = { hasOlder: !!view?.hasOlder, oldestSeq: view?.oldestSeq ?? null, total: view?.total ?? incoming.length }
+      _persistentPaging.set(convId, pagingRef.current)
+      if (convId === activeConversationIdRef.current) {
+        setHasOlderMessages(!!view?.hasOlder)
+        setTotalMessageCount(view?.total ?? incoming.length)
+      }
+      setConvMessages(convId, incoming)
+      rememberFullMessages(convId, incoming)
+      return
+    }
+    const existingIds = new Set(existing.map(m => m.id))
+    const appended = incoming.filter((m: MessageWithThought) => !existingIds.has(m.id))
+    if (appended.length === 0) return
+    const merged = [...existing, ...appended]
+    setConvMessages(convId, merged)
+    rememberFullMessages(convId, merged)
+    pagingRef.current = {
+      hasOlder: !!view?.hasOlder,
+      oldestSeq: pagingRef.current.oldestSeq,
+      total: view?.total ?? merged.length,
+    }
+    _persistentPaging.set(convId, pagingRef.current)
+    if (convId === activeConversationIdRef.current) {
+      setTotalMessageCount(pagingRef.current.total)
+      forceScrollToBottom('auto')
     }
   }, [])
 
@@ -2808,6 +2853,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
     handleSend,
     handleStop,
     selectConversation,
+    mergeExternalMessages,
     clearActiveConversation,
     deleteConversation,
     deleteSelectedConversations,

@@ -11,6 +11,7 @@ const CreationWizard = lazy(() => import('../pages/CreationWizard'))
 const Settings = lazy(() => import('../pages/Settings'))
 const KMSPage = lazy(() => import('../pages/KMS'))
 const Onboarding = lazy(() => import('../pages/Onboarding'))
+const OneAvatar = lazy(() => import('../pages/OneAvatar'))
 const SecretaryPetWindow = lazy(() => import('../components/secretary/PetWindow'))
 const SecretaryPanelWindow = lazy(() => import('../components/secretary/PanelWindow'))
 const SecretaryWindowLayout = lazy(() => import('../components/secretary/SecretaryWindowLayout'))
@@ -66,6 +67,10 @@ export function buildRouter() {
         {
           path: 'onboarding',
           element: lazyElement(<Onboarding />),
+        },
+        {
+          path: 'oneavatar',
+          element: lazyElement(<OneAvatar />),
         },
         ...pluginHostRoutes(),
       ],

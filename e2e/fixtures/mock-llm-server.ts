@@ -42,9 +42,15 @@ function sseChunk(delta: Record<string, unknown>, finishReason: string | null = 
   })}\n\n`
 }
 
+/** 合成上下文消息（宿主注入的稳定上下文 / 任务上下文）不是用户真实请求，取最后一条真实 user 消息 */
+const SYNTHETIC_CONTEXT_PREFIXES = ['[System-provided context']
+
 function lastUserIndex(messages: any[]): number {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.role === 'user') return i
+    if (messages[i]?.role !== 'user') continue
+    const text = textOf(messages[i]?.content)
+    if (SYNTHETIC_CONTEXT_PREFIXES.some(prefix => text.startsWith(prefix))) continue
+    return i
   }
   return -1
 }
@@ -60,10 +66,11 @@ function textOf(content: unknown): string {
   return ''
 }
 
-function buildReply(userText: string): string {
+function buildReply(userText: string, toolText = ''): string {
   const marker = userText.match(/\[\[[^\]]+\]\]/g)?.join(' ') ?? ''
   const concise = userText.replace(/\s+/g, ' ').trim().slice(0, 60)
-  return `E2E 回复：已收到请求「${concise}」${marker ? `（${marker}）` : ''}`
+  const toolPart = toolText ? `\n工具结果：${toolText.replace(/\s+/g, ' ').slice(0, 220)}` : ''
+  return `E2E 回复：已收到请求「${concise}」${marker ? `（${marker}）` : ''}${toolPart}`
 }
 
 interface ToolInvocation {
@@ -91,6 +98,53 @@ function resolveToolCall(userText: string): ToolInvocation | null {
       name: 'file_write',
       args: { path: 'e2e-artifact.txt', content: 'E2E-ARTIFACT-CONTENT' },
     }
+  }
+  if (userText.includes('[[tool:butler_weather]]')) {
+    return {
+      name: 'butler_task_create',
+      args: {
+        title: 'E2E 天气查询',
+        request: '查询明天北京天气',
+        tasks: [{
+          employee_name: '天气助手',
+          instruction: '查询明天北京的天气，给出温度、天气状况与数据来源时间。',
+        }],
+      },
+    }
+  }
+  if (userText.includes('[[tool:butler_employee]]')) {
+    return { name: 'butler_employee_search', args: { query: '天气 实时 信息 查询' } }
+  }
+  if (userText.includes('[[tool:butler_history]]')) {
+    return { name: 'butler_history_search', args: { query: '周报', kind: 'all' } }
+  }
+  if (userText.includes('[[tool:butler_memory_write]]')) {
+    return {
+      name: 'butler_memory_write',
+      args: { key: 'routing_report', topic: '路由', content: '以后周报交给 E2E 执行者' },
+    }
+  }
+  if (userText.includes('[[tool:butler_memory_search]]')) {
+    return { name: 'butler_memory_search', args: { query: '周报' } }
+  }
+  if (userText.includes('[[tool:butler_create]]')) {
+    return {
+      name: 'butler_task_create',
+      args: {
+        title: 'E2E 管家任务',
+        request: '整理周报',
+        tasks: [{
+          employee_name: 'E2E 执行者',
+          instruction: '[[slow-start]] 输出一份 E2E 周报',
+        }],
+      },
+    }
+  }
+  if (userText.includes('[[tool:butler_cancel]]')) {
+    return { name: 'butler_task_cancel', args: {} }
+  }
+  if (userText.includes('[[tool:butler_ui]]')) {
+    return { name: 'butler_app_control', args: { action: 'navigate', path: '/kms' } }
   }
   const delegate = userText.match(/\[\[tool:delegate:([^\]]+)\]\]/)
   if (delegate) {
@@ -171,12 +225,13 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
         return
       }
 
+      const toolResultsText = toolResultsAfterUser.map((message: any) => textOf(message?.content)).filter(Boolean).join('\n')
       const toolInvocation = toolResultsAfterUser.length === 0 ? resolveToolCall(userText) : null
 
       if (!stream) {
         const content = toolInvocation
           ? ''
-          : isTitleRequest ? 'E2E 自动标题' : buildReply(userText)
+          : isTitleRequest ? 'E2E 自动标题' : buildReply(userText, toolResultsText)
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({
           id: 'chatcmpl-e2e',
@@ -243,7 +298,7 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
         return
       }
 
-      const reply = isTitleRequest ? 'E2E 自动标题' : buildReply(userText)
+      const reply = isTitleRequest ? 'E2E 自动标题' : buildReply(userText, toolResultsText)
       const slow = userText.includes('[[slow-stream]]')
       const pieces = slow ? reply.split('').map((char) => char) : reply.match(/[\s\S]{1,6}/g) || [reply]
       let index = 0
@@ -268,11 +323,15 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
         setTimeout(push, slow ? 120 : 12)
       }
 
-      send(sseChunk({ role: 'assistant', content: '' }))
-      if (userText.includes('[[thinking]]')) {
-        send(sseChunk({ reasoning_content: 'E2E 思考过程：先理解问题，再给出结论。' }))
-      }
-      push()
+      // 延迟首字：用于制造“任务仍在执行”的窗口，验证并行输入与手动停止
+      const startDelay = userText.includes('[[slow-start]]') ? 3500 : 0
+      setTimeout(() => {
+        send(sseChunk({ role: 'assistant', content: '' }))
+        if (userText.includes('[[thinking]]')) {
+          send(sseChunk({ reasoning_content: 'E2E 思考过程：先理解问题，再给出结论。' }))
+        }
+        push()
+      }, startDelay)
     })
   })
 

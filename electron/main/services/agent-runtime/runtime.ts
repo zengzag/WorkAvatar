@@ -92,6 +92,8 @@ interface RunEntry {
   run: AgentRun
   controller: AbortController
   eventLog: AgentRunEventEntry[]
+  /** 已生成的正文累积：运行中用于「查看中间结果」，取消时作为部分结果 */
+  partialAnswer: string
   settled: Promise<void>
   resolveSettled: () => void
   /** 委托（嵌套）相关执行参数，由 launch 时从主管上下文捕获 */
@@ -165,6 +167,8 @@ class SubAgentRuntime {
   private readonly MAX_MEMORY_ENTRIES = 100
   /** 主管通知队列（conversationId → 后台 run 终态通知，read_run_notifications 读取清空） */
   private notifications = new Map<string, SupervisorNotification[]>()
+  /** run 结算监听器（任务单 Service 据此更新状态并触发交付） */
+  private settleListeners = new Set<(run: AgentRun) => void>()
   /** 启动僵尸恢复是否已执行（每进程一次） */
   private recovered = false
 
@@ -429,6 +433,34 @@ class SubAgentRuntime {
     return { success: true }
   }
 
+  /** 订阅 run 结算事件（返回取消订阅函数） */
+  onRunSettled(listener: (run: AgentRun) => void): () => void {
+    this.settleListeners.add(listener)
+    return () => { this.settleListeners.delete(listener) }
+  }
+
+  /** 读取 run 的当前进度（含运行中已产出的正文），供管家查询中间结果 */
+  getRunProgress(runId: string): {
+    runId: string
+    status: AgentRunStatus
+    partial: string
+    summary: string
+    error?: string
+    generatedFiles: GeneratedFileInfo[]
+  } | undefined {
+    const entry = this.entries.get(runId)
+    if (!entry) return undefined
+    const run = entry.run
+    return {
+      runId,
+      status: run.status,
+      partial: (run.summary || entry.partialAnswer || '').trim(),
+      summary: (run.summary || '').trim(),
+      error: run.error,
+      generatedFiles: [...run.generatedFiles, ...run.autoDetectedFiles],
+    }
+  }
+
   /** 主管会话读取后台 run 的终态通知（读取即清空） */
   readNotifications(conversationId: string): SupervisorNotification[] {
     const list = this.notifications.get(conversationId)
@@ -490,7 +522,7 @@ class SubAgentRuntime {
     if (entry.eventLog.length > EVENT_LOG_CAP) {
       entry.eventLog.splice(0, entry.eventLog.length - EVENT_LOG_CAP)
     }
-    broadcastRunEvent(entry.run.parentSessionId, runId, eventType, data, entry.run.parentConversationId)
+    broadcastRunEvent(entry.run.parentSessionId, runId, eventType, data, entry.run.parentConversationId, !!entry.run.jobId)
     // launch 方事件回调（如模板任务引擎）：透传未经合并的原始事件，异常隔离不影响执行
     if (entry.onEvent) {
       try { entry.onEvent(eventType, data) } catch { /* ignore */ }
@@ -536,8 +568,13 @@ class SubAgentRuntime {
       run.autoDetectedFiles = this.dedupArtifacts(run.generatedFiles, [...run.autoDetectedFiles, ...descendant.auto])
     }
     this.persistRun(run)
+    // 任务单 / 观测方：run 终态回调（异常隔离，不影响结算流程）
+    for (const listener of this.settleListeners) {
+      try { listener({ ...run }) } catch { /* ignore */ }
+    }
     // 后台派发：投递主管通知（前端收打扰小，由主管在下一轮经 read_run_notifications 获取）
-    if (run.runInBackground && run.parentConversationId) {
+    // 管家任务单由交付服务统一汇报，不再重复投递主管通知
+    if (run.runInBackground && run.parentConversationId && !run.jobId) {
       this.pushNotification(run.parentConversationId, {
         runId: run.runId,
         targetEmployeeId: run.employeeId,
@@ -587,6 +624,7 @@ class SubAgentRuntime {
       const inputs: any = { instruction: run.instruction, contextFiles: run.contextFiles }
       if (run.followupOfRunId) inputs.followupOfRunId = run.followupOfRunId
       if (run.runInBackground) inputs.runInBackground = true
+      if (run.jobId) inputs.jobId = run.jobId
       // 模型覆盖随 run 落库，重启后追问可沿用同一模型
       if (run.providerId && run.modelId) { inputs.providerId = run.providerId; inputs.modelId = run.modelId }
       const result: any = {
@@ -601,7 +639,7 @@ class SubAgentRuntime {
         db.prepare(
           `UPDATE sub_agent_runs SET parent_conversation_id = ?, employee_id = ?, parent_run_id = ?, conversation_id = ?,
              status = ?, inputs_json = ?, result_json = ?, usage_json = ?, error = ?, started_at = ?, ended_at = ?,
-             ephemeral_json = ?, lifecycle = ?, last_activity_at = ? WHERE run_id = ?`
+             ephemeral_json = ?, lifecycle = ?, last_activity_at = ?, job_id = ? WHERE run_id = ?`
         ).run(
           run.parentConversationId, run.employeeId, run.parentRunId || '', run.conversationId || '',
           run.status,
@@ -609,20 +647,20 @@ class SubAgentRuntime {
           run.error || '', run.startedAt || null, run.endedAt || null,
           run.ephemeral ? JSON.stringify(run.ephemeral) : null,
           run.lifecycle || (run.ephemeral ? 'ephemeral' : 'persistent'),
-          run.lastActivityAt || null, run.runId,
+          run.lastActivityAt || null, run.jobId || '', run.runId,
         )
       } else {
         db.prepare(
           `INSERT INTO sub_agent_runs (run_id, parent_conversation_id, employee_id, parent_run_id, conversation_id, status,
-             inputs_json, result_json, usage_json, error, started_at, ended_at, ephemeral_json, lifecycle, last_activity_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             inputs_json, result_json, usage_json, error, started_at, ended_at, ephemeral_json, lifecycle, last_activity_at, job_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           run.runId, run.parentConversationId, run.employeeId, run.parentRunId || '', run.conversationId || '', run.status,
           JSON.stringify(inputs), JSON.stringify(result), JSON.stringify(run.tokenUsage || {}),
           run.error || '', run.startedAt || null, run.endedAt || null,
           run.ephemeral ? JSON.stringify(run.ephemeral) : null,
           run.lifecycle || (run.ephemeral ? 'ephemeral' : 'persistent'),
-          run.lastActivityAt || null,
+          run.lastActivityAt || null, run.jobId || '',
         )
       }
     } catch (err: any) {
@@ -663,7 +701,10 @@ class SubAgentRuntime {
         return { success: false, error: `目标员工不存在: ${input.targetEmployeeId}`, targetEmployeeName: targetName }
       }
       // 委托设置校验：主管须开启委托且目标在可委托列表中；目标须允许被委托
-      const settingsError = this.validateDelegationSettings(input.parentEmployeeId, input.targetEmployeeId, targetName)
+      // 管家等高于员工体系的主管跳过该校验（但仍校验员工存在）
+      const settingsError = input.bypassDelegationSettings
+        ? undefined
+        : this.validateDelegationSettings(input.parentEmployeeId, input.targetEmployeeId, targetName)
       if (settingsError) {
         return { success: false, error: settingsError, targetEmployeeName: targetName }
       }
@@ -698,6 +739,7 @@ class SubAgentRuntime {
       modelId: input.modelId,
       runInBackground: input.runInBackground === true,
       outputSchema: input.outputSchema,
+      jobId: input.jobId,
     }
     this.enqueueRun(run, input)
     return { success: true, runId, targetEmployeeName: targetName, targetEmployeeId }
@@ -837,6 +879,7 @@ class SubAgentRuntime {
       run,
       controller: new AbortController(),
       eventLog: [],
+      partialAnswer: '',
       settled,
       resolveSettled,
       delegationDepth: input.delegationDepth,
@@ -1014,6 +1057,7 @@ class SubAgentRuntime {
           lastActivityAt: r.last_activity_at || undefined,
           runInBackground: inputs.runInBackground === true,
           outputSchema: undefined,
+          jobId: r.job_id || inputs.jobId || undefined,
         }
       })
     } catch {
@@ -1214,6 +1258,7 @@ class SubAgentRuntime {
               onChunk: (chunk: string) => {
                 if (entry.controller.signal.aborted) return
                 finalAnswer += chunk
+                entry.partialAnswer = finalAnswer
                 this.emit(runId, 'chunk', chunk)
               },
               onThought: (thought: string) => {

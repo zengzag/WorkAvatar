@@ -260,7 +260,9 @@ const ContextUsageInline: React.FC<{
   const { token } = theme.useToken()
   const tokenCount = stats?.actualPromptTokens ?? stats?.estimatedTokens ?? 0
   const maxTokens = stats?.maxTokens ?? 0
-  const percent = maxTokens > 0 ? Math.round((tokenCount / maxTokens) * 100) : 0
+  // 没有真实上下文上限时不渲染假的 0% 环
+  if (maxTokens <= 0) return null
+  const percent = Math.round((tokenCount / maxTokens) * 100)
 
   const percentColor = percent > 80 ? token.colorError : percent > 50 ? token.colorWarning : token.colorTextSecondary
 

@@ -21,6 +21,7 @@ import KeepAliveOutlet from './components/common/KeepAliveOutlet'
 import TitleBar from './components/common/TitleBar'
 import { useAppearanceStore, getEffectiveTheme } from './stores/appearance.store'
 import { useNavConfigStore, getVisibleNavItems, type NavItemKey } from './stores/nav.store'
+import { useWorkspaceModeStore } from './stores/workspace-mode.store'
 import { getPluginNavIcon } from './plugins/loader'
 import { sanitizePluginIconHtml } from './utils/sanitize-icon'
 import { useNotification, useNotificationClick } from './hooks/useNotification'
@@ -35,6 +36,10 @@ const App: React.FC = () => {
   const { token } = theme.useToken()
   const themeMode = useAppearanceStore((s) => s.themeMode)
   const effectiveTheme = getEffectiveTheme(themeMode)
+  const setThemeMode = useAppearanceStore((s) => s.setThemeMode)
+  const workspaceMode = useWorkspaceModeStore((s) => s.mode)
+  const setWorkspaceMode = useWorkspaceModeStore((s) => s.setMode)
+  const setLastProPath = useWorkspaceModeStore((s) => s.setLastProPath)
 
   // 当前已分离为独立窗口的 tab key 列表（主进程推送 + 主动查询）
   const [detachedTabs, setDetachedTabs] = useState<string[]>([])
@@ -60,6 +65,65 @@ const App: React.FC = () => {
     })
     return () => { off() }
   }, [navigate])
+
+  // 管家模式：非管家页面自动回到单对话框（引导页不劫持）
+  useEffect(() => {
+    if (workspaceMode !== 'oneavatar') return
+    if (location.pathname.startsWith('/oneavatar')) return
+    if (location.pathname.startsWith('/onboarding')) return
+    navigate('/oneavatar')
+  }, [workspaceMode, location.pathname, navigate])
+
+  // 记录专业模式停留位置：从管家切回时回到原处
+  useEffect(() => {
+    if (workspaceMode === 'pro') setLastProPath(location.pathname)
+  }, [workspaceMode, location.pathname, setLastProPath])
+
+  // 管家 Agent 发起的界面操作（导航 / 设置 / 任务定位 / 主题 / 语言）
+  useEffect(() => {
+    const off = window.electronAPI.butler.onUiCommand((command) => {
+      switch (command.kind) {
+        case 'navigate':
+          // 管家单对话框之外的真实页面需要完整外壳：导航即退出管家模式
+          if (command.path.startsWith('/oneavatar')) {
+            navigate(command.path)
+          } else {
+            setWorkspaceMode('pro')
+            navigate(command.path)
+          }
+          break
+        case 'open-settings':
+          setWorkspaceMode('pro')
+          navigate(command.tab ? `/settings?tab=${command.tab}` : '/settings')
+          break
+        case 'open-task':
+          setWorkspaceMode('pro')
+          navigate('/tasks')
+          if (command.employeeId) requestPendingTaskJump(command.employeeId, command.conversationId)
+          break
+        case 'new-task':
+          setWorkspaceMode('pro')
+          navigate('/tasks')
+          break
+        case 'new-employee':
+          setWorkspaceMode('pro')
+          navigate('/wizard')
+          break
+        case 'theme':
+          setThemeMode(command.theme)
+          break
+        case 'language':
+          // 走外观 store：同时持久化语言并刷新 html[data-locale]
+          useAppearanceStore.getState().setLocale(command.language)
+          break
+        case 'search-kms':
+          setWorkspaceMode('pro')
+          navigate('/kms')
+          break
+      }
+    })
+    return () => { off() }
+  }, [navigate, setWorkspaceMode, setThemeMode])
 
   // 监听系统右键"打开方式"或启动参数传入的外部文件：按扩展名路由到声明了该文件关联的插件页
   // 文件消费由插件经 loader 的 subscribeExternalFiles 能力订阅，这里只负责路由/窗口
@@ -188,7 +252,7 @@ const App: React.FC = () => {
   // 引导页隐藏 Sider 时不渲染菜单，需在 Sider 重新出现后重新测量
   const mainMenuRef = useRef<HTMLDivElement>(null)
   const [mainMenuHeight, setMainMenuHeight] = useState(0)
-  const siderVisible = location.pathname !== '/onboarding'
+  const siderVisible = location.pathname !== '/onboarding' && workspaceMode !== 'oneavatar'
   useLayoutEffect(() => {
     const el = mainMenuRef.current
     if (!el) return

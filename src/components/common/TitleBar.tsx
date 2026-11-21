@@ -13,6 +13,8 @@ import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router-dom'
 import { useAppearanceStore, getEffectiveTheme } from '../../stores/appearance.store'
 import { useNavConfigStore } from '../../stores/nav.store'
+import { useWorkspaceModeStore } from '../../stores/workspace-mode.store'
+import { useNavigate } from 'react-router-dom'
 
 /** 可分离为独立窗口的内置 tab key（与后端 DETACHABLE_TABS 对齐，排除 settings；插件 tab 走 nav.store 的 detachable） */
 const DETACHABLE_TABS = ['tasks', 'employees', 'kms']
@@ -26,12 +28,27 @@ const DETACHABLE_TABS = ['tasks', 'employees', 'kms']
 const TitleBar: React.FC = () => {
   const { t } = useTranslation()
   const location = useLocation()
+  const navigate = useNavigate()
   const [isMaximized, setIsMaximized] = useState(false)
 
   const themeMode = useAppearanceStore((s) => s.themeMode)
   const setThemeMode = useAppearanceStore((s) => s.setThemeMode)
+  const workspaceMode = useWorkspaceModeStore((s) => s.mode)
+  const setWorkspaceMode = useWorkspaceModeStore((s) => s.setMode)
+  const setLastProPath = useWorkspaceModeStore((s) => s.setLastProPath)
   // system 模式下按系统偏好判定，否则图标展示与 toggle 行为都会错
   const isDark = getEffectiveTheme(themeMode) === 'dark'
+
+  const toggleWorkspaceMode = () => {
+    if (workspaceMode === 'oneavatar') {
+      setWorkspaceMode('pro')
+      navigate(useWorkspaceModeStore.getState().lastProPath || '/tasks')
+    } else {
+      setLastProPath(location.pathname)
+      setWorkspaceMode('oneavatar')
+      navigate('/oneavatar')
+    }
+  }
 
   // 当前已分离为独立窗口的 tab 列表
   const [detachedTabs, setDetachedTabs] = useState<string[]>([])
@@ -143,6 +160,19 @@ const TitleBar: React.FC = () => {
             onClick={toggleTheme}
             style={btnStyle}
           />
+        </Tooltip>
+        <Tooltip title={workspaceMode === 'oneavatar' ? t('butler.switchToPro') : t('butler.switchToButler')} placement="bottom">
+          <button
+            type="button"
+            className={`wa-mode-toggle${workspaceMode === 'oneavatar' ? ' is-active' : ''}`}
+            data-testid="workspace-mode-toggle"
+            aria-pressed={workspaceMode === 'oneavatar'}
+            onClick={toggleWorkspaceMode}
+          >
+            <span className="wa-mode-toggle-glyph">O</span>
+            <span className="wa-mode-toggle-label">OneAvatar</span>
+            <span className="wa-mode-toggle-knob" aria-hidden />
+          </button>
         </Tooltip>
         <Button
           type="text"

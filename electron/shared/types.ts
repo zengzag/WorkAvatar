@@ -171,6 +171,8 @@ export interface Conversation {
   workspace_mode?: 'default' | 'custom'
   /** 父会话 ID：委托产生的子会话记录其主管会话 ID，空字符串表示顶层会话 */
   parent_conversation_id?: string
+  /** 会话类型：空字符串为普通任务；oneavatar_main 为管家主会话（不进任务列表 / FTS） */
+  kind?: string
 }
 
 export type LLMProviderType = 'openai' | 'openai-compatible' | 'lmstudio' | 'deepseek' | 'qwen' | 'zhipu' | 'volcengine' | 'xiaomi' | 'moonshot' | 'yi' | 'groq' | 'mistral' | 'azure' | 'vertex' | 'bedrock' | 'xai' | 'opencode-go'

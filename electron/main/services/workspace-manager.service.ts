@@ -67,9 +67,10 @@ class WorkspaceManagerService {
   }
 
   getEmployeeList(): Employee[] {
-    return this.db.getDb().prepare(
+    // 管家是系统内置的路由角色，不作为可管理/可选择的数字员工出现在列表中
+    return (this.db.getDb().prepare(
       'SELECT * FROM employees ORDER BY COALESCE(last_active_at, 0) DESC, updated_at DESC'
-    ).all() as Employee[]
+    ).all() as Employee[]).filter(e => !e.id.startsWith('oneavatar:'))
   }
 
   /**
@@ -330,28 +331,33 @@ class WorkspaceManagerService {
   getConversationList(employeeId?: string): Conversation[] {
     if (employeeId) {
       return this.db.getDb().prepare(
-        `SELECT id, employee_id, skill_id, title, message_count, minimal_mode, status, workspace_path, workspace_mode, parent_conversation_id, created_at, updated_at, last_message_at, context_stats_json, default_model_json, collection_ids_json
+        `SELECT id, employee_id, skill_id, title, message_count, minimal_mode, status, workspace_path, workspace_mode, parent_conversation_id, kind, created_at, updated_at, last_message_at, context_stats_json, default_model_json, collection_ids_json
          FROM conversations
          WHERE employee_id = ? AND (parent_conversation_id = '' OR parent_conversation_id IS NULL)
+           AND (kind = '' OR kind IS NULL)
          ORDER BY COALESCE(last_message_at, created_at) DESC`
       ).all(employeeId) as Conversation[]
     }
     return this.db.getDb().prepare(
-      `SELECT id, employee_id, skill_id, title, message_count, minimal_mode, status, workspace_path, workspace_mode, parent_conversation_id, created_at, updated_at, last_message_at, context_stats_json, default_model_json, collection_ids_json
+      `SELECT id, employee_id, skill_id, title, message_count, minimal_mode, status, workspace_path, workspace_mode, parent_conversation_id, kind, created_at, updated_at, last_message_at, context_stats_json, default_model_json, collection_ids_json
        FROM conversations
-       WHERE parent_conversation_id = '' OR parent_conversation_id IS NULL
+       WHERE (parent_conversation_id = '' OR parent_conversation_id IS NULL)
+         AND (kind = '' OR kind IS NULL)
        ORDER BY COALESCE(last_message_at, created_at) DESC`
     ).all() as Conversation[]
   }
 
   /** 获取所有对话（跨员工），附带员工名称，仅返回有消息的顶层对话，支持分页 */
-  getAllConversationsWithEmployee(params?: { limit?: number; offset?: number; employee_ids?: string[]; keyword?: string }): Array<Conversation & { employee_name: string }> {
-    let sql = `SELECT c.id, c.employee_id, c.skill_id, c.title, c.message_count, c.minimal_mode, c.status, c.workspace_path, c.workspace_mode, c.parent_conversation_id, c.created_at, c.updated_at, c.last_message_at, c.context_stats_json, c.default_model_json, c.collection_ids_json,
+  getAllConversationsWithEmployee(params?: { limit?: number; offset?: number; employee_ids?: string[]; keyword?: string; kind?: string }): Array<Conversation & { employee_name: string }> {
+    // kind 显式查询（如 oneavatar_main）允许空消息会话；普通任务列表仍只展示有消息的顶层会话
+    const kindFilter = typeof params?.kind === 'string' ? params.kind : ''
+    let sql = `SELECT c.id, c.employee_id, c.skill_id, c.title, c.message_count, c.minimal_mode, c.status, c.workspace_path, c.workspace_mode, c.parent_conversation_id, c.kind, c.created_at, c.updated_at, c.last_message_at, c.context_stats_json, c.default_model_json, c.collection_ids_json,
                 e.name as employee_name
          FROM conversations c
          LEFT JOIN employees e ON c.employee_id = e.id
-         WHERE c.message_count > 0 AND (c.parent_conversation_id = '' OR c.parent_conversation_id IS NULL)`
-    const values: any[] = []
+         WHERE (c.parent_conversation_id = '' OR c.parent_conversation_id IS NULL)
+           ${kindFilter ? 'AND c.kind = ?' : "AND c.message_count > 0 AND (c.kind = '' OR c.kind IS NULL)"}`
+    const values: any[] = kindFilter ? [kindFilter] : []
     if (params?.employee_ids && params.employee_ids.length > 0) {
       const placeholders = params.employee_ids.map(() => '?').join(',')
       sql += ` AND c.employee_id IN (${placeholders})`
@@ -392,13 +398,13 @@ class WorkspaceManagerService {
       SELECT id, employee_id, skill_id, title, summary, message_count, status, minimal_mode, system_prompt,
              memory_extracted_at, memory_extracted_message_count, memory_extract_attempts,
              context_stats_json, default_model_json, collection_ids_json,
-             workspace_path, workspace_mode, parent_conversation_id, last_message_at,
+             workspace_path, workspace_mode, parent_conversation_id, kind, last_message_at,
              messages_migrated, created_at, updated_at
       FROM conversations WHERE id = ?
     `).get(id) as Conversation || null
   }
 
-  createConversation(employeeId: string, skillId?: string, title: string = '', minimalMode?: boolean, parentConversationId?: string, reuseWorkspacePath?: string, customWorkspacePath?: string): Conversation {
+  createConversation(employeeId: string, skillId?: string, title: string = '', minimalMode?: boolean, parentConversationId?: string, reuseWorkspacePath?: string, customWorkspacePath?: string, kind: string = ''): Conversation {
     // 注册员工（内置/插件）提前同步影子记录到 employees 表，保证 conversations 外键引用有效（id 稳定不变）
     if (EmployeeRegistryService.getInstance().isRegistered(employeeId)) {
       EmployeeRegistryService.getInstance().ensureDbRecords()
@@ -448,12 +454,12 @@ class WorkspaceManagerService {
     }
 
     this.db.getDb().prepare(`
-      INSERT INTO conversations (id, employee_id, skill_id, title, messages_json, message_count, minimal_mode, status, workspace_path, workspace_mode, parent_conversation_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, '[]', 0, ?, 'active', ?, ?, ?, ?, ?)
-    `).run(conversationId, employeeId, skillId || null, title, minimalMode ? 1 : 0, workspacePath, workspaceMode, parentConversationId || '', now, now)
+      INSERT INTO conversations (id, employee_id, skill_id, title, messages_json, message_count, minimal_mode, status, workspace_path, workspace_mode, parent_conversation_id, kind, created_at, updated_at)
+      VALUES (?, ?, ?, ?, '[]', 0, ?, 'active', ?, ?, ?, ?, ?, ?)
+    `).run(conversationId, employeeId, skillId || null, title, minimalMode ? 1 : 0, workspacePath, workspaceMode, parentConversationId || '', kind, now, now)
 
-    // 子会话（有 parentConversationId）不写入 FTS 索引，避免污染检索结果
-    if (!parentConversationId) {
+    // 子会话（有 parentConversationId）与管家主会话（kind 非空）不写入 FTS 索引，避免污染检索结果
+    if (!parentConversationId && !kind) {
       this.syncConversationFTS(conversationId, employeeId, title, '', [])
     }
     this.touchEmployeeLastActive(employeeId, now)
@@ -561,9 +567,11 @@ class WorkspaceManagerService {
   private runConversationFts(id: string, titleOverride?: string): void {
     try {
       const row = this.db.getDb().prepare(
-        'SELECT employee_id, title, summary FROM conversations WHERE id = ?'
-      ).get(id) as { employee_id?: string; title?: string; summary?: string } | undefined
+        'SELECT employee_id, title, summary, kind FROM conversations WHERE id = ?'
+      ).get(id) as { employee_id?: string; title?: string; summary?: string; kind?: string } | undefined
       if (!row?.employee_id) return
+      // 管家主会话（kind 非空）不进入任务全文索引：它不是可检索的任务
+      if (row.kind) return
       this.syncConversationFTS(
         id,
         row.employee_id,
@@ -895,6 +903,7 @@ class WorkspaceManagerService {
         WHERE conversations_fts MATCH ?
           AND c.status = 'active'
           AND (c.parent_conversation_id = '' OR c.parent_conversation_id IS NULL)
+          AND (c.kind = '' OR c.kind IS NULL)
           AND c.employee_id NOT LIKE 'inline:%'
           ${employeePlaceholders}
         ORDER BY title_score DESC, f.rank ASC
@@ -938,6 +947,7 @@ class WorkspaceManagerService {
           LEFT JOIN conversations_fts f ON f.conversation_id = c.id
           WHERE c.status = 'active'
             AND (c.parent_conversation_id = '' OR c.parent_conversation_id IS NULL)
+            AND (c.kind = '' OR c.kind IS NULL)
             AND c.employee_id NOT LIKE 'inline:%'
             ${employeePlaceholders}
             AND (${andClause})

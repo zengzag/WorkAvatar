@@ -60,6 +60,8 @@ export interface AgentRun {
   runInBackground?: boolean
   /** 结构化输出契约（JSON Schema 对象；提供时子会话强制上报结果，阶段四） */
   outputSchema?: Record<string, unknown>
+  /** 所属管家任务单 id（管家派发的后台任务；普通委托为空） */
+  jobId?: string
 }
 
 export interface LaunchSubAgentInput {
@@ -88,6 +90,10 @@ export interface LaunchSubAgentInput {
   runInBackground?: boolean
   /** 结构化输出契约（JSON Schema 对象，阶段四） */
   outputSchema?: Record<string, unknown>
+  /** 所属管家任务单 id */
+  jobId?: string
+  /** 跳过员工委托设置校验（管家等高于员工体系的主管） */
+  bypassDelegationSettings?: boolean
 }
 
 /** 追问输入：针对已完成委托（run）继续同一子会话的多轮对话 */
