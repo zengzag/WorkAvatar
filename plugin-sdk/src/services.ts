@@ -37,6 +37,16 @@ export interface PluginNotificationService {
   notify(payload: PluginNotificationPayload): boolean
 }
 
+/**
+ * 插件私有密钥（需 capabilities.secrets 授权）。
+ * 宿主经 safeStorage 加密存放，密钥按插件 id 隔离，渲染端与日志均不可见。
+ */
+export interface PluginSecretsService {
+  get(key: string): Promise<string | null>
+  set(key: string, value: string): Promise<void>
+  delete(key: string): Promise<void>
+}
+
 // ====== 数据访问层（services.data） ======
 
 /** 数据访问实体（与 manifest.ts 的 PluginDataEntity 一致） */
@@ -49,7 +59,7 @@ export type PluginDataEntity =
   | 'messages'
 
 /** 数据写操作类型 */
-export type PluginDataOp = 'create' | 'update' | 'delete'
+export type PluginDataOp = 'create' | 'update' | 'delete' | 'append' | 'upsert' | 'ensure-oneavatar'
 
 /** 数据查询参数 */
 export interface PluginDataQueryParams {
@@ -511,6 +521,8 @@ export interface PluginServices {
   shared?: PluginSharedStore
   bus?: PluginBusService
   notification?: PluginNotificationService
+  /** 插件私有密钥（需 capabilities.secrets 授权） */
+  secrets?: PluginSecretsService
   scheduler?: PluginSchedulerService
   windows?: PluginWindowService
   native?: PluginNativeService

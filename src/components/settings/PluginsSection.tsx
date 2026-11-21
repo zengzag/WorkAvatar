@@ -8,6 +8,7 @@ import {
   UploadOutlined,
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import type { PluginImportResult, PluginInfo } from '../../../electron/shared/channels/plugin'
 import PluginSettingsDrawer from './PluginSettingsDrawer'
 
@@ -30,6 +31,16 @@ const PluginsSection: React.FC = () => {
   const [plugins, setPlugins] = useState<PluginInfo[]>([])
   const [loading, setLoading] = useState(false)
   const [settingsPlugin, setSettingsPlugin] = useState<PluginInfo | null>(null)
+  const [, setSearchParams] = useSearchParams()
+
+  /** 有声明式设置项 → 打开抽屉；仅注册了自定义设置视图 → 跳到「插件配置」Tab */
+  const openSettings = (plugin: PluginInfo) => {
+    if (plugin.hasSettings) {
+      setSettingsPlugin(plugin)
+      return
+    }
+    if (plugin.hasSettingsView) setSearchParams({ tab: 'plugins-config' })
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -193,8 +204,8 @@ const PluginsSection: React.FC = () => {
                           size="small"
                           type="text"
                           icon={<SettingOutlined />}
-                          disabled={!plugin.hasSettings}
-                          onClick={() => setSettingsPlugin(plugin)}
+                          disabled={!plugin.hasSettings && !plugin.hasSettingsView}
+                          onClick={() => openSettings(plugin)}
                         />
                       </span>
                     </Tooltip>

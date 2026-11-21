@@ -18,7 +18,7 @@ import {
 import type { TabsProps } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
-import { getPluginViews } from '../plugins/view-slot'
+import { usePluginViews } from '../plugins/view-slot'
 import {
   LLMSettings,
   AppearanceSettings,
@@ -168,10 +168,10 @@ const Settings: React.FC = () => {
     },
   ]
 
-  const validTabs = ['general', 'secretary', 'llm', 'defaultModel', 'kmsMcp', 'globalMemory', 'storage', 'appearance', 'nav', 'plugins', 'runtime', 'internetSearch', 'about']
+  const validTabs = ['general', 'secretary', 'llm', 'defaultModel', 'kmsMcp', 'globalMemory', 'storage', 'appearance', 'nav', 'plugins', 'plugins-config', 'runtime', 'internetSearch', 'about']
 
   // 插件设置注入点：至少一个插件注册 settings.tab 视野时，追加聚合 Tab
-  const pluginSettingsViews = getPluginViews('settings.tab')
+  const pluginSettingsViews = usePluginViews('settings.tab')
   const finalItems = pluginSettingsViews.length > 0 && !tabItems.some(i => i.key === 'plugins-config')
     ? [
         ...tabItems,

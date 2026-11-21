@@ -918,6 +918,21 @@ class PluginHostService {
       },
     }
 
+    // ====== 插件私有密钥（services.secrets，需 capabilities.secrets 授权） ======
+    if (getCapability(record.manifest.capabilities, 'secrets')) {
+      const { SecureKeyStorage } = require('../secure-key-storage') as typeof import('../secure-key-storage')
+      const secrets = new SecureKeyStorage(DatabaseService.getInstance().getDb())
+      const assertKey = (key: string): string => {
+        if (!/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(key)) throw new Error(`非法密钥名: ${key}`)
+        return key
+      }
+      services.secrets = {
+        get: async (key) => secrets.getPluginSecret(manifest.id, assertKey(key)),
+        set: async (key, value) => { await secrets.savePluginSecret(manifest.id, assertKey(key), String(value)) },
+        delete: async (key) => { await secrets.deletePluginSecret(manifest.id, assertKey(key)) },
+      }
+    }
+
     // ====== 数据访问层（services.data，需 capabilities.data 授权） ======
     if (getCapability(record.manifest.capabilities, 'data')) {
       const { default: WorkspaceManagerService } = require('../workspace-manager.service')
@@ -935,9 +950,32 @@ class PluginHostService {
               return []
             }
           },
+          appendConversationMessage: (id, message) => {
+            const seq = WorkspaceManagerService.getInstance().appendConversationMessage(id, message)
+            // 其它入口（如飞书）写入主会话后通知各窗口刷新，避免主窗口长期停留在旧消息
+            for (const win of BrowserWindow.getAllWindows()) {
+              try {
+                win.webContents.send(IPC_CHANNELS.CONVERSATION_CHANGED, { id, action: 'update' })
+              } catch { /* 窗口销毁时忽略 */ }
+            }
+            return seq
+          },
+          upsertConversationMessage: (id, message) => {
+            const seq = WorkspaceManagerService.getInstance().upsertConversationMessage(id, message)
+            for (const win of BrowserWindow.getAllWindows()) {
+              try {
+                win.webContents.send(IPC_CHANNELS.CONVERSATION_CHANGED, { id, action: 'update' })
+              } catch { /* 窗口销毁时忽略 */ }
+            }
+            return seq
+          },
           createConversation: (e, s, t, m, p) => WorkspaceManagerService.getInstance().createConversation(e, s, t, m, p),
           updateConversation: (id, data) => WorkspaceManagerService.getInstance().updateConversation(id, data),
           deleteConversation: (id) => WorkspaceManagerService.getInstance().deleteConversation(id),
+          ensureOneAvatarConversation: () => {
+            // 管家已迁移为独立线程（butler:*），不再作为员工会话暴露给插件数据层
+            throw new Error('OneAvatar 已迁移为独立管家线程，插件请通过管家入口发送消息')
+          },
           getEmployeeList: () => WorkspaceManagerService.getInstance().getEmployeeList(),
           getEmployee: (id) => WorkspaceManagerService.getInstance().getEmployee(id),
           createEmployee: (n, d, p, r) => WorkspaceManagerService.getInstance().createEmployee(n, d, p, r),
@@ -1720,6 +1758,7 @@ class PluginHostService {
       } : undefined,
       hasRenderer: !!r.manifest.renderer,
       hasSettings: (r.manifest.settings?.length ?? 0) > 0,
+      hasSettingsView: canRegisterView(r.manifest.capabilities, 'settings.tab').ok,
     })).sort((a, b) => a.id.localeCompare(b.id))
   }
 

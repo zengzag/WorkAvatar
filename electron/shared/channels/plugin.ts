@@ -64,6 +64,8 @@ export interface PluginInfo {
   hasRenderer: boolean
   /** 是否在 manifest 中声明了设置项（设置页展示「插件设置」入口） */
   hasSettings: boolean
+  /** 是否注册了自定义设置视图（settings.tab），设置页可跳转到「插件配置」 */
+  hasSettingsView?: boolean
 }
 
 /** 渲染端加载动态路由所需的插件信息（仅 enabled 且激活成功） */

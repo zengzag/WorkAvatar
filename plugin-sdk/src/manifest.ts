@@ -61,6 +61,11 @@ export type PluginCapability =
       domain: 'workflow'
     }
   | { domain: 'events'; subscribe?: string[]; publish?: boolean }
+  /**
+   * 插件私有密钥读写（services.secrets）：宿主用 safeStorage 加密后存 settings，
+   * 密钥按插件 id 隔离，禁止明文落库。
+   */
+  | { domain: 'secrets' }
   | { domain: 'ui'; views: PluginViewPoint[] }
   | { domain: 'system'; features: PluginSystemFeature[] }
   | {

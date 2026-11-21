@@ -343,6 +343,9 @@ export function validateCapabilities(
       case 'workflow':
         // 模板任务运行能力域无可配置参数
         break
+      case 'secrets':
+        // 插件私有密钥能力域无可配置参数
+        break
       case 'collaboration': {
         const c = cap as { shared?: unknown; call?: unknown }
         if (c.shared !== undefined) {
