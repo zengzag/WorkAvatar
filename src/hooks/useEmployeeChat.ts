@@ -2785,6 +2785,13 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
 
         updateConvMessages(convId, () => compactedMsgs)
         setMessages(compactedMsgs)
+        // 完整历史缓存与分页状态必须同步：否则下一次发送取到压缩前的旧消息，
+        // 分隔符/摘要被覆盖，LLM 又收到全量历史，压缩形同未生效
+        rememberFullMessages(convId, compactedMsgs)
+        pagingRef.current = { hasOlder: false, oldestSeq: 0, total: compactedMsgs.length }
+        _persistentPaging.set(convId, pagingRef.current)
+        setHasOlderMessages(false)
+        setTotalMessageCount(compactedMsgs.length)
 
         await window.electronAPI.conversation.update({
           id: convId,

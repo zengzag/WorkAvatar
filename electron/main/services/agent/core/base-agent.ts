@@ -12,6 +12,7 @@ import { AgentContext } from './agent-context'
 import { runPiAgentLoop, type ToolResultTrimState, type PiResumableHandle } from './pi-agent-adapter'
 import { registerResumableRun } from './resumable-runs'
 import { COMPACTION_INSTRUCTION } from './compaction-prompt'
+import { buildCheckpointMessage } from '../memory/checkpoint'
 import { generateId } from '../../common-utils'
 import { createLogger } from '../../logger'
 import type {
@@ -657,23 +658,33 @@ export abstract class BaseAgent {
   async compactConversation(
     history: Message[]
   ): Promise<{ summary: string; stats: MemoryStats }> {
-    const summary = await this.summarizeForCompact(history)
-    const stats = this.memoryManager.getStats() ?? {
-      totalMessages: history.length,
-      estimatedTokens: this.memoryManager.estimateTokens(history),
-      maxTokens: this.agentOptions.memoryConfig?.maxTokens ?? 128000,
-      utilizationPercent: 0,
-      strategy: this.agentOptions.memoryConfig?.strategy ?? 'sliding_window',
+    const systemPrompt = this.buildSystemPrompt({ query: '' })
+    const summary = await this.summarizeForCompact(history, systemPrompt)
+    const maxTokens = this.agentOptions.memoryConfig?.maxTokens ?? 128000
+    const strategy = this.agentOptions.memoryConfig?.strategy ?? 'sliding_window'
+    // 压缩后下一轮只收到 checkpoint（+其后新消息），占用按此估算；
+    // 不能复用上一轮 lastStats（那是压缩前的占用，会让用户误以为压缩未生效）
+    const estimatedTokens = summary
+      ? this.memoryManager.estimateTokens([
+          { role: 'system', content: systemPrompt },
+          buildCheckpointMessage(summary),
+        ])
+      : this.memoryManager.estimateTokens(history)
+    const stats: MemoryStats = {
+      totalMessages: summary ? 2 : history.length,
+      estimatedTokens,
+      maxTokens,
+      utilizationPercent: Math.round((estimatedTokens / maxTokens) * 100),
+      strategy,
       wasCompressed: true,
     }
     return { summary, stats }
   }
 
-  private async summarizeForCompact(history: Message[]): Promise<string> {
+  private async summarizeForCompact(history: Message[], systemPrompt: string): Promise<string> {
     if (history.length < 2) return ''
 
     // 与自动压缩保持同一协议：主 system prompt + （对话 + 压缩指令）作为最后一条 user 消息
-    const systemPrompt = this.buildSystemPrompt({ query: '' })
     const llmMessages = [
       { role: 'system' as const, content: systemPrompt },
       {
