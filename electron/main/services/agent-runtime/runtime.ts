@@ -740,6 +740,7 @@ class SubAgentRuntime {
       runInBackground: input.runInBackground === true,
       outputSchema: input.outputSchema,
       jobId: input.jobId,
+      taskTitle: input.taskTitle,
     }
     this.enqueueRun(run, input)
     return { success: true, runId, targetEmployeeName: targetName, targetEmployeeId }
@@ -1091,12 +1092,15 @@ class SubAgentRuntime {
     try {
       if (ids.length > 0) {
         const db = DatabaseService.getInstance().getDb()
-        const del = db.prepare('DELETE FROM sub_agent_runs WHERE parent_conversation_id = ?')
-        for (const id of ids) del.run(id)
+        // 同时匹配 parent_conversation_id（普通委托子会话）与 conversation_id（管家任务：执行会话本身即顶层任务）
+        const del = db.prepare('DELETE FROM sub_agent_runs WHERE parent_conversation_id = ? OR conversation_id = ?')
+        for (const id of ids) del.run(id, id)
       }
     } catch { /* ignore */ }
     for (const [, entry] of this.entries) {
-      if (ids.includes(entry.run.parentConversationId) && !isTerminal(entry.run.status)) {
+      const linked = ids.includes(entry.run.parentConversationId)
+        || (!!entry.run.conversationId && ids.includes(entry.run.conversationId))
+      if (linked && !isTerminal(entry.run.status)) {
         entry.controller.abort()
       }
     }
@@ -1156,6 +1160,49 @@ class SubAgentRuntime {
       return { providerId: obj.providerId, modelId: obj.modelId }
     } catch { /* ignore parse/db error */ }
     return null
+  }
+
+  /** 管家任务：创建执行会话时写入用户指令，使任务立即出现在主窗口任务列表 */
+  private persistJobTaskInstruction(conversationId: string, run: AgentRun): void {
+    try {
+      const ws = WorkspaceManagerService.getInstance()
+      const now = Date.now()
+      ws.appendConversationMessage(conversationId, {
+        id: `msg_${run.runId}_user`,
+        role: 'user',
+        content: run.instruction,
+        timestamp: now,
+      })
+      ws.updateConversation(conversationId, { last_message_at: Math.floor(now / 1000) })
+    } catch (err: any) {
+      logger.warn(`写入管家任务指令失败 ${conversationId}:`, err?.message || err)
+    }
+  }
+
+  /** 管家任务：执行结束后写入最终产出，主窗口任务可直接回看结果 */
+  private persistJobTaskResult(
+    conversationId: string,
+    run: AgentRun,
+    answer: string,
+    error: string | null,
+    aborted: boolean,
+  ): void {
+    try {
+      const ws = WorkspaceManagerService.getInstance()
+      if (!ws.getConversation(conversationId)) return
+      const body = answer.trim()
+        || (error ? `执行失败：${error}` : aborted ? '任务已停止' : '任务已结束')
+      const now = Date.now()
+      ws.appendConversationMessage(conversationId, {
+        id: `msg_${run.runId}_assistant`,
+        role: 'assistant',
+        content: body,
+        timestamp: now,
+      })
+      ws.updateConversation(conversationId, { last_message_at: Math.floor(now / 1000) })
+    } catch (err: any) {
+      logger.warn(`写入管家任务结果失败 ${conversationId}:`, err?.message || err)
+    }
   }
 
   private async executeRun(runId: string): Promise<void> {
@@ -1336,10 +1383,22 @@ class SubAgentRuntime {
           subConvId = run.conversationId
           subWorkspace = ws.getConversationWorkspacePath(subConvId)
         } else {
-          const subConv = ws.createConversation(targetEmployeeId, undefined, `委托: ${run.instruction.slice(0, 30)}`, true, run.parentConversationId)
+          // 管家任务单的执行会话作为顶层任务，与主窗口「任务」一一对应；普通委托仍是子会话
+          const isJobTask = !!run.jobId
+          const title = isJobTask
+            ? (run.taskTitle || run.instruction).slice(0, 40)
+            : `委托: ${run.instruction.slice(0, 30)}`
+          const subConv = ws.createConversation(
+            targetEmployeeId,
+            undefined,
+            title,
+            true,
+            isJobTask ? undefined : run.parentConversationId,
+          )
           subConvId = subConv.id
           run.conversationId = subConvId
           subWorkspace = subConv.workspace_path || ''
+          if (isJobTask) this.persistJobTaskInstruction(subConvId, run)
         }
         // 立即落库 conversation_id：作为追问锚点（应用重启后仍可追问）
         this.persistRun(run)
@@ -1401,6 +1460,11 @@ class SubAgentRuntime {
       if (parentSignal) {
         parentSignal.removeEventListener('abort', onParentAbort)
       }
+    }
+
+    // 管家任务结果写入执行会话，保证主窗口任务打开后可见完整指令与产出
+    if (run.jobId && subConvId) {
+      this.persistJobTaskResult(subConvId, run, finalAnswer, subError, entry.controller.signal.aborted)
     }
 
     if (!this.entries.has(runId)) return

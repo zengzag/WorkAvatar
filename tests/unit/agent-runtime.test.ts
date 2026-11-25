@@ -69,6 +69,15 @@ const { broadcastRunEvent, fakeDb, chatStream, setDelegationRows, setSubAgentRun
               row.ended_at = args[0] ?? null
             }
           }
+        } else if (sql.includes('DELETE FROM sub_agent_runs')) {
+          // clearRunsByConversations：同时匹配 parent_conversation_id 与 conversation_id
+          const byConversation = sql.includes('OR conversation_id = ?')
+          for (let i = subAgentRunRows.length - 1; i >= 0; i--) {
+            const row = subAgentRunRows[i]
+            const hit = row.parent_conversation_id === args[0]
+              || (byConversation && row.conversation_id === args[1])
+            if (hit) subAgentRunRows.splice(i, 1)
+          }
         } else if (sql.includes('UPDATE sub_agent_runs')) {
           // persistRun 更新（16 参：parent_conv, employee, parent_run, conv, status, inputs, result, usage, error, started, ended, ephemeral, lifecycle, lastActivity, jobId, runId）
           const row = subAgentRunRows.find(r => r.run_id === args[15])
@@ -187,6 +196,19 @@ describe('SubAgentRuntime', () => {
     const res = runtime.launchSubAgent({ ...baseInput(), targetEmployeeId: 'supervisor1' })
     expect(res.success).toBe(false)
     expect(res.error).toContain('不能委托给自己')
+  })
+
+  it('删除任务会话时同时清理 conversation_id 关联的执行记录（管家任务）', () => {
+    setSubAgentRuns([
+      { run_id: 'r1', parent_conversation_id: 'butler:main', employee_id: 'target1', parent_run_id: '', conversation_id: 'conv-task-1', status: 'completed', inputs_json: '{}', result_json: '{}', usage_json: '{}', error: '', started_at: 1, ended_at: 2 },
+      { run_id: 'r2', parent_conversation_id: 'conv-task-1', employee_id: 'target1', parent_run_id: '', conversation_id: 'conv-child', status: 'completed', inputs_json: '{}', result_json: '{}', usage_json: '{}', error: '', started_at: 1, ended_at: 2 },
+      { run_id: 'r3', parent_conversation_id: 'other-conv', employee_id: 'target1', parent_run_id: '', conversation_id: 'conv-other', status: 'completed', inputs_json: '{}', result_json: '{}', usage_json: '{}', error: '', started_at: 1, ended_at: 2 },
+    ])
+    runtime.clearRunsByConversations(['conv-task-1'])
+    const ids = getSubAgentRuns().map(row => row.run_id)
+    expect(ids).toContain('r3')
+    expect(ids).not.toContain('r1')
+    expect(ids).not.toContain('r2')
   })
 
   it('委托设置校验：主管配置白名单且目标不在其中时拒绝', () => {

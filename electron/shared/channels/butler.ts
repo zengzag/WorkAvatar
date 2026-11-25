@@ -23,6 +23,9 @@ export const BUTLER_CHANNELS = {
   BUTLER_GET_JOB_RUNS: 'butler:get-job-runs',
   BUTLER_CANCEL_JOB: 'butler:cancel-job',
   BUTLER_ACK_JOB: 'butler:ack-job',
+  /** 任务看板：与主窗口「任务」一一对应的任务列表 / 停止单个任务 */
+  BUTLER_LIST_TASKS: 'butler:list-tasks',
+  BUTLER_CANCEL_TASK: 'butler:cancel-task',
   /** 主进程 → 渲染端：线程事件（消息增量、轮次状态、任务变化） */
   BUTLER_EVENT: 'butler:event',
   /** 主进程 → 渲染端：管家发起的界面操作 */
@@ -122,6 +125,33 @@ export interface ButlerJob {
   createdAt: number
   updatedAt: number
   completedAt: number | null
+}
+
+/**
+ * 任务看板条目：管家派发的一次执行（run）对应主窗口中的一个员工任务会话。
+ * conversationId 即主窗口任务的 id，看板与主窗口任务列表一一对应。
+ */
+export interface ButlerBoardTask {
+  jobId: string
+  runId: string
+  conversationId: string
+  employeeId: string
+  employeeName: string
+  /** 任务标题（任务单标题） */
+  title: string
+  /** 主窗口任务会话标题 */
+  conversationTitle: string
+  /** 执行状态（run 状态） */
+  status: string
+  jobStatus: ButlerJobStatus
+  stage: string
+  request: string
+  summary: string
+  error?: string
+  files: GeneratedFileInfo[]
+  createdAt: number
+  startedAt: number | null
+  endedAt: number | null
 }
 
 export interface ButlerThread {

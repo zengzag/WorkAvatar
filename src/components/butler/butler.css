@@ -677,8 +677,7 @@ html.dark .butler-live-dot { background: #3ddc97; }
 }
 
 .butler-job-card-files,
-.butler-delivery-files,
-.butler-job-run-files {
+.butler-delivery-files {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 12px;
@@ -838,86 +837,10 @@ html.dark .butler-live-dot { background: #3ddc97; }
   color: var(--wa-ink);
 }
 
-.butler-job-detail-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 5px 16px 0;
-  font-size: 11.5px;
-}
-
-.butler-job-detail-badge {
-  margin-left: 4px;
-  padding: 0 6px;
-  border-radius: 999px;
-  border: 1px solid var(--wa-line-2);
-  color: var(--wa-ink-4);
-  font-size: 10px;
-}
-
-.butler-job-detail-request {
-  margin: 8px 16px 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  word-break: break-word;
-}
-
-.butler-job-detail-actions {
-  display: flex;
-  gap: 8px;
-  margin: 12px 16px 0;
-}
-
 .butler-job-runs-loading {
   display: flex;
   justify-content: center;
   padding: 18px 0;
-}
-
-.butler-job-run {
-  margin: 12px 16px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--wa-line-2);
-  border-radius: 12px;
-  background: var(--wa-panel-2);
-}
-
-.butler-job-run-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-}
-
-.butler-job-run-name {
-  flex: 1;
-  min-width: 0;
-  font-weight: 550;
-  color: var(--wa-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.butler-job-run-status {
-  font-size: 10.5px;
-}
-
-.butler-job-run-error {
-  margin-top: 5px;
-  font-size: 11px;
-  line-height: 1.55;
-  word-break: break-word;
-}
-
-.butler-job-run-body {
-  margin-top: 6px;
-  font-size: 11.5px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 280px;
-  overflow: auto;
 }
 
 .butler-empty {

@@ -1,11 +1,13 @@
 import path from 'path'
 import DatabaseService from '../database.service'
 import SubAgentRuntime from '../agent-runtime/runtime'
+import WorkspaceManagerService from '../workspace-manager.service'
 import { createLogger } from '../logger'
 import ButlerStoreService from './butler-store.service'
 import ButlerDirectoryService from './butler-directory.service'
 import { BUTLER_THREAD_ID } from '../../../shared/channels/butler'
 import type {
+  ButlerBoardTask,
   ButlerJob,
   ButlerJobRun,
   ButlerJobStatus,
@@ -38,6 +40,11 @@ function nowSec(): number {
 
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+function parseJson<T>(raw: string | undefined | null, fallback: T): T {
+  if (!raw) return fallback
+  try { return JSON.parse(raw) as T } catch { return fallback }
 }
 
 function isTerminal(status: string): boolean {
@@ -96,6 +103,7 @@ class ButlerJobService {
   /** 启动恢复：同步僵尸运行、重算任务单、补交付 */
   resumePending(): void {
     this.ensureWatching()
+    this.migrateLegacyTaskConversations()
     try {
       SubAgentRuntime.getInstance().recoverStaleRuns()
       for (const job of this.store.markUndeliveredJobsForResume()) {
@@ -157,6 +165,7 @@ class ButlerJobService {
         providerId: params.model?.providerId,
         modelId: params.model?.modelId,
         jobId: job.id,
+        taskTitle: job.title,
       })
       if (launched.success && launched.runId) {
         for (const item of Array.isArray(task.task_items) ? task.task_items : []) {
@@ -311,6 +320,104 @@ class ButlerJobService {
     return this.store.listJobRuns(jobId)
   }
 
+  /**
+   * 任务看板：按执行会话展开任务，只返回同时存在于主窗口「任务」列表中的会话。
+   * 因此看板条目与主窗口任务一一对应（主窗口删除后自动消失）。
+   */
+  listTasks(limit = 60): ButlerBoardTask[] {
+    const rows = this.db.getDb().prepare(`
+      SELECT j.id AS job_id, j.title AS job_title, j.status AS job_status, j.stage AS stage,
+             j.request AS request, j.created_at AS job_created_at,
+             r.run_id AS run_id, r.employee_id AS employee_id, r.employee_name AS employee_name,
+             r.status AS run_status, r.summary AS run_summary, r.error AS run_error,
+             r.files_json AS files_json, r.started_at AS started_at, r.ended_at AS ended_at,
+             c.id AS conversation_id, c.title AS conversation_title
+        FROM butler_job_runs r
+        JOIN butler_jobs j ON j.id = r.job_id
+        JOIN sub_agent_runs s ON s.run_id = r.run_id
+        JOIN conversations c ON c.id = s.conversation_id
+       WHERE (c.parent_conversation_id = '' OR c.parent_conversation_id IS NULL)
+         AND (c.kind = '' OR c.kind IS NULL)
+         AND c.message_count > 0
+       ORDER BY COALESCE(r.started_at, j.created_at) DESC
+       LIMIT ?
+    `).all(Math.max(1, Math.min(200, limit))) as any[]
+
+    // 同一会话可能有追问 run：按会话去重，保留最新一条
+    const seen = new Set<string>()
+    const tasks: ButlerBoardTask[] = []
+    for (const row of rows) {
+      const conversationId = String(row.conversation_id || '')
+      if (!conversationId || seen.has(conversationId)) continue
+      seen.add(conversationId)
+      tasks.push({
+        jobId: row.job_id,
+        runId: row.run_id,
+        conversationId,
+        employeeId: row.employee_id || '',
+        employeeName: row.employee_name || row.employee_id || '',
+        title: row.job_title || row.conversation_title || '未命名任务',
+        conversationTitle: row.conversation_title || '',
+        status: row.run_status || 'queued',
+        jobStatus: row.job_status,
+        stage: row.stage || '',
+        request: row.request || '',
+        summary: row.run_summary || '',
+        error: row.run_error || undefined,
+        files: parseJson<any[]>(row.files_json, []),
+        createdAt: Number(row.job_created_at) || 0,
+        startedAt: row.started_at ? Number(row.started_at) : null,
+        endedAt: row.ended_at ? Number(row.ended_at) : null,
+      })
+    }
+    return tasks
+  }
+
+  /** 手动停止看板中的单个任务（仅停止该执行者，不影响同一任务单的其它任务） */
+  cancelTask(jobId: string, runId: string): ButlerJob | null {
+    const job = this.store.getJob(jobId)
+    if (!job) return null
+    const run = this.store.listJobRuns(jobId).find(item => item.runId === runId)
+    if (!run || isTerminal(run.status)) return job
+    const cancelled = SubAgentRuntime.getInstance().cancelRun(runId)
+    if (!cancelled) {
+      // 应用重启后内存中已无运行：直接落库为取消
+      this.db.getDb().prepare(
+        `UPDATE butler_job_runs SET status = 'cancelled', error = COALESCE(NULLIF(error, ''), '已停止'),
+           ended_at = COALESCE(ended_at, ?) WHERE job_id = ? AND run_id = ? AND status IN ('queued', 'running')`
+      ).run(nowSec(), jobId, runId)
+      this.db.getDb().prepare(
+        `UPDATE sub_agent_runs SET status = 'cancelled', error = COALESCE(NULLIF(error, ''), '已停止'),
+           ended_at = COALESCE(ended_at, ?) WHERE run_id = ? AND status IN ('queued', 'running')`
+      ).run(nowSec(), runId)
+    }
+    this.refreshJob(jobId)
+    return this.store.getJob(jobId)
+  }
+
+  /** 主窗口删除任务后：把失去执行会话的运行标记为已停止，避免任务单卡在运行中 */
+  syncConversationsDeleted(): void {
+    try {
+      const db = this.db.getDb()
+      const stale = db.prepare(
+        `SELECT DISTINCT job_id FROM butler_job_runs
+          WHERE status IN ('queued', 'running')
+            AND run_id NOT IN (SELECT run_id FROM sub_agent_runs)`
+      ).all() as Array<{ job_id: string }>
+      if (stale.length === 0) return
+      db.prepare(
+        `UPDATE butler_job_runs SET status = 'cancelled',
+           error = COALESCE(NULLIF(error, ''), '任务已从主窗口删除'),
+           ended_at = COALESCE(ended_at, ?)
+         WHERE status IN ('queued', 'running')
+           AND run_id NOT IN (SELECT run_id FROM sub_agent_runs)`
+      ).run(nowSec())
+      for (const { job_id } of stale) this.refreshJob(job_id)
+    } catch (err: any) {
+      logger.warn('同步已删除任务失败:', err?.message || err)
+    }
+  }
+
   /** 注入管家的任务看板（紧凑） */
   formatBoard(limit = 8): string {
     const jobs = this.store.listJobs(limit)
@@ -406,6 +513,54 @@ class ButlerJobService {
         partial: progress?.partial || run.partial,
         startedAt: live.startedAt ?? run.startedAt,
       })
+    }
+  }
+
+  /** 兼容旧数据：历史管家执行会话提升为顶层任务，并补齐指令/结果消息 */
+  private migrateLegacyTaskConversations(): void {
+    try {
+      const db = this.db.getDb()
+      const rows = db.prepare(`
+        SELECT DISTINCT s.conversation_id AS conversation_id, s.run_id AS run_id,
+               s.inputs_json AS inputs_json, s.result_json AS result_json, s.error AS error,
+               c.message_count AS message_count
+          FROM sub_agent_runs s
+          JOIN butler_job_runs r ON r.run_id = s.run_id
+          JOIN conversations c ON c.id = s.conversation_id
+         WHERE s.job_id != ''
+           AND c.parent_conversation_id IS NOT NULL
+           AND c.parent_conversation_id != ''
+      `).all() as any[]
+      if (rows.length === 0) return
+      const ws = WorkspaceManagerService.getInstance()
+      const now = Date.now()
+      for (const row of rows) {
+        const conversationId = String(row.conversation_id || '')
+        if (!conversationId) continue
+        db.prepare('UPDATE conversations SET parent_conversation_id = ? WHERE id = ?').run('', conversationId)
+        if (Number(row.message_count) > 0) continue
+        const inputs = parseJson<Record<string, any>>(row.inputs_json, {})
+        const result = parseJson<Record<string, any>>(row.result_json, {})
+        const instruction = String(inputs.instruction || '').trim()
+        if (instruction) {
+          ws.appendConversationMessage(conversationId, {
+            id: `msg_${row.run_id}_user`,
+            role: 'user',
+            content: instruction,
+            timestamp: now,
+          })
+        }
+        ws.appendConversationMessage(conversationId, {
+          id: `msg_${row.run_id}_assistant`,
+          role: 'assistant',
+          content: String(result.summary || '').trim() || (row.error ? `执行失败：${row.error}` : '任务已结束'),
+          timestamp: now,
+        })
+        ws.updateConversation(conversationId, { last_message_at: Math.floor(now / 1000) })
+      }
+      logger.info(`已将 ${rows.length} 个历史管家任务会话提升为主窗口任务`)
+    } catch (err: any) {
+      logger.warn('迁移历史管家任务会话失败:', err?.message || err)
     }
   }
 

@@ -272,6 +272,11 @@ export function registerEmployeeHandlers(
       try { AttachmentService.getInstance().pruneRefs(attachmentCandidates) } catch { /* ignore */ }
       // 同步通知插件清理关联数据（如自动化执行历史：conversation 删除 → run 记录删除）
       try { PluginHostService.getInstance().notifyConversationDeleted(id) } catch { /* ignore */ }
+      // 管家任务看板与主窗口任务一一对应：任务删除后同步收尾对应执行记录
+      try {
+        const { default: ButlerChatService } = require('../services/butler/butler-chat.service')
+        ButlerChatService.getInstance().syncConversationsDeleted()
+      } catch { /* ignore */ }
       broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id, action: 'delete' })
     }
     return result
@@ -282,6 +287,10 @@ export function registerEmployeeHandlers(
     deleteAllConversationsOfEmployee(workspaceManager, employeeId)
     const result = workspaceManager.deleteAllConversations(employeeId)
     try { AttachmentService.getInstance().scheduleOrphanPrune() } catch { /* ignore */ }
+    try {
+      const { default: ButlerChatService } = require('../services/butler/butler-chat.service')
+      ButlerChatService.getInstance().syncConversationsDeleted()
+    } catch { /* ignore */ }
     broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id: employeeId, action: 'delete-all' })
     return result
   })
