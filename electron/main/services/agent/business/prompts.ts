@@ -288,17 +288,14 @@ export function buildTaskContextMessageContent(params: {
   memoryPrompt?: string
   recalledMemoryPrompt?: string
   kbContextPrompt?: string
-  /** 管家运行时上下文：任务看板 / 待确认 / 路由偏好，每轮重建且不写历史 */
-  butlerContextPrompt?: string
 }): string | undefined {
-  const { workspaceContextPrompt, taskTimePrompt, memoryPrompt, recalledMemoryPrompt, kbContextPrompt, butlerContextPrompt } = params
+  const { workspaceContextPrompt, taskTimePrompt, memoryPrompt, recalledMemoryPrompt, kbContextPrompt } = params
   const blocks: string[] = []
   if (workspaceContextPrompt) blocks.push(`<workspace>${workspaceContextPrompt}</workspace>`)
   if (taskTimePrompt) blocks.push(`<task_time>${taskTimePrompt}</task_time>`)
   if (memoryPrompt) blocks.push(`<memory>${memoryPrompt}</memory>`)
   if (recalledMemoryPrompt) blocks.push(`<relevant_memory>${recalledMemoryPrompt}</relevant_memory>`)
   if (kbContextPrompt) blocks.push(`<knowledge_scope>${kbContextPrompt}</knowledge_scope>`)
-  if (butlerContextPrompt) blocks.push(`<butler_context>${butlerContextPrompt}</butler_context>`)
   if (blocks.length === 0) return undefined
   return [
     TASK_CONTEXT_MSG_PREFIX,

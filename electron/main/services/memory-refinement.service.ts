@@ -209,11 +209,12 @@ class MemoryRefinementService extends ScheduledTaskBase {
    *
    *  public 供 IPC handler 在前端未传 model_id 时复用同一解析逻辑。
    */
-  async resolveEmployeeLLM(settingKeys: string[] = ['default_model_memory', 'default_model_workbench']): Promise<{ providerId: string; modelId: string } | null> {
+  async resolveEmployeeLLM(): Promise<{ providerId: string; modelId: string } | null> {
     const db = this.db.getDb()
     const llmClient = LLMClientService.getInstance()
 
-    // 按调用方给定的设置源优先级解析（默认记忆场景优先；管家使用工作台场景优先）
+    // 按优先级尝试各设置源
+    const settingKeys = ['default_model_memory', 'default_model_workbench']
     for (const key of settingKeys) {
       const setting = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
       if (!setting?.value) continue

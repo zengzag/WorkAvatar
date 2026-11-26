@@ -43,8 +43,6 @@ export class GenericAgent extends BaseAgent {
   private kbContextPrompt: string | undefined
   private workspaceContextPrompt: string | undefined
   private taskTimePrompt: string | undefined
-  /** 管家等角色每轮注入的运行时上下文（任务看板 / 待确认），不进入历史 */
-  private butlerContextPrompt: string | undefined
   private minimalMode: boolean = false
   private cachedSystemPrompt: string | undefined = undefined
   /** 稳定上下文消息首次构建后冻结（agent 生命周期内字节不变，缓存前缀可复用） */
@@ -123,10 +121,6 @@ export class GenericAgent extends BaseAgent {
 
   updateKBContextPrompt(prompt: string | undefined): void {
     this.kbContextPrompt = prompt
-  }
-
-  updateButlerContextPrompt(prompt: string | undefined): void {
-    this.butlerContextPrompt = prompt
   }
 
   setMinimalMode(enabled: boolean): void {
@@ -273,7 +267,6 @@ export class GenericAgent extends BaseAgent {
       memoryPrompt: this.memoryPrompt,
       recalledMemoryPrompt: this.recalledMemoryPrompt,
       kbContextPrompt: this.kbContextPrompt,
-      butlerContextPrompt: this.butlerContextPrompt,
     })
 
     const prevHistory = options.history || []

@@ -44,10 +44,6 @@ export const SECRETARY_CHANNELS = {
   SECRETARY_DOCK_CHANGED: 'secretary:dock-changed',
   /** 渲染端 → 主进程：贴边条已展开 / 收起，主进程据此调整透明区域命中范围 */
   SECRETARY_SET_DOCK_EXPANDED: 'secretary:set-dock-expanded',
-  /** 主窗口 → 主进程：当前正在查看的任务会话（null = 未打开具体任务） */
-  SECRETARY_SET_MAIN_ACTIVE_TASK: 'secretary:set-main-active-task',
-  /** 主进程 → 面板窗：主窗口可查看的任务变化（隐藏/最小化/切换任务） */
-  SECRETARY_MAIN_ACTIVE_TASK_CHANGED: 'secretary:main-active-task-changed',
 } as const
 
 /** 撤回提醒的关联键：交互请求 id（通知下发时写入 clickId） */
@@ -103,8 +99,6 @@ export interface SecretaryRuntimeState {
   side: SecretarySide
   /** 当前贴边位置；null 表示自由浮动的挂件 */
   dockEdge: SecretaryDockEdge | null
-  /** 主窗口正在查看的任务会话（主窗口隐藏/最小化时为 null），小秘书据此避免重复提示 */
-  mainActiveTaskId: string | null
 }
 
 export type SecretarySide = 'left' | 'right'

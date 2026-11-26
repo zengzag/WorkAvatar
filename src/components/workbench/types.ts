@@ -19,7 +19,7 @@ export interface MessageSegment {
   toolName?: string
   toolArgs?: any
   toolResult?: any
-  /** 工具结果原文（仅在与展示值不同时下发），重建历史时优先使用，保证字节一致 */
+  /** 实际发送给 LLM 的工具结果原文（仅在与展示值不同时下发），重建历史时优先使用，保证字节一致 */
   toolResultRaw?: string
   /** 本段所属的模型请求轮次（同一次 assistant 消息内的工具调用共享），用于还原消息边界 */
   iteration?: number
@@ -53,8 +53,6 @@ export interface MessageSegment {
   parallelTotal?: number
   /** 目标员工 id */
   targetEmployeeId?: string
-  /** 子会话（独立线程）id：失败恢复 / 线程定位用 */
-  targetConversationId?: string
   /** 目标员工名 */
   targetEmployeeName?: string
   /** 目标员工头像类型 */

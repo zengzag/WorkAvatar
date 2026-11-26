@@ -122,10 +122,9 @@ function emitStream(entry: SessionEntry, streaming: boolean): void {
 
 /** 把任务汇总成挂件状态（面板窗是唯一数据源，挂件窗只消费） */
 export function broadcastSecretaryState(): void {
-  // 主窗口发起的任务也计入挂件状态：用户无需打开主窗口就能看到有任务在跑；
-  // 主窗口正在查看的那条任务除外，避免两边同时提示进度
+  // 主窗口发起的任务也计入挂件状态：用户无需打开主窗口就能看到有任务在跑
   const combined = [...store().remoteTasks, ...store().tasks].sort((a, b) => b.startedAt - a.startedAt)
-  const summary = selectBusSummary(combined, store().notices, mainOpenTaskConversationId)
+  const summary = selectBusSummary(combined, store().notices)
   const focus = summary.waiting || summary.latest || summary.unreadFirst
   postSecretaryMessage({
     type: 'state',
@@ -145,16 +144,6 @@ export function broadcastSecretaryState(): void {
       petIcon: focus?.employee.avatarIcon || undefined,
     },
   })
-}
-
-/** 主窗口正在查看的任务会话：该任务的进度不进入挂件提示，避免与主窗口重复 */
-let mainOpenTaskConversationId: string | null = null
-
-export function setMainOpenTaskConversationId(conversationId: string | null): void {
-  const next = conversationId || null
-  if (next === mainOpenTaskConversationId) return
-  mainOpenTaskConversationId = next
-  broadcastSecretaryState()
 }
 
 // 任务增删改都要同步给挂件窗；模块加载即广播一次，挂件窗晚于面板创建时也能拿到状态
@@ -430,10 +419,12 @@ export async function startSecretaryTask(params: {
   // 标题与普通任务一致：先落日期标题，自动命名成功后替换
   const title = defaultConversationTitle()
 
-  const conversation = await window.electronAPI.conversation.create({ employee_id: employee.id, title })
-  const conversationId = conversation.id
+  const conversation = await window.electronAPI.conversation.create({
+    employee_id: employee.id,
+    title,
+  })
   // 永久标记归属：任务被「完成」移除后，也不能作为主窗口任务重新出现在面板
-  markSecretaryOwned(conversationId)
+  markSecretaryOwned(conversation.id)
 
   const taskId = generateId()
   const task: SecretaryTask = {
@@ -451,12 +442,12 @@ export async function startSecretaryTask(params: {
     step: String(i18n.t('secretary.thinking')),
     startedAt: Date.now(),
     viewed: true,
-    conversationId,
+    conversationId: conversation.id,
   }
   store().addTask(task)
 
   const userMessageId = generateId()
-  await persistMessages(conversationId, [
+  await persistMessages(conversation.id, [
     { id: userMessageId, role: 'user', content, timestamp: task.startedAt },
   ])
 
@@ -477,7 +468,7 @@ export async function startSecretaryTask(params: {
 
   // 会话绑定本次使用的模型：主窗口打开该任务时沿用同一模型
   await window.electronAPI.conversation.update({
-    id: conversationId,
+    id: conversation.id,
     default_model_json: JSON.stringify({ providerId, modelId }),
   }).catch(() => {})
 
@@ -490,7 +481,7 @@ export async function startSecretaryTask(params: {
       messages: [{ role: 'user', content }],
       use_skills: true,
       collection_ids: [],
-      conversation_id: conversationId,
+      conversation_id: conversation.id,
       minimal_mode: false,
       high_permission: false,
       enable_thinking: params.enableThinking ?? 'high',
@@ -503,15 +494,10 @@ export async function startSecretaryTask(params: {
     throw err
   }
   if (!result?.success || !result.sessionId) {
-    const busy = (result as any)?.error === 'conversation_busy'
     store().patchTask(taskId, {
-      status: 'failed',
-      error: busy ? String(i18n.t('secretary.conversationBusy')) : 'start-failed',
-      step: '',
-      endedAt: Date.now(),
-      viewed: false,
+      status: 'failed', error: 'start-failed', step: '', endedAt: Date.now(), viewed: false,
     })
-    throw new Error(busy ? 'CONVERSATION_BUSY' : 'START_FAILED')
+    throw new Error('START_FAILED')
   }
 
   sessions.set(result.sessionId, {
@@ -534,7 +520,7 @@ export async function startSecretaryTask(params: {
     writeChain: Promise.resolve(),
   })
   sessionByTask.set(taskId, result.sessionId)
-  void autoNameTask(taskId, conversationId, content)
+  void autoNameTask(taskId, conversation.id, content)
   return taskId
 }
 
@@ -649,15 +635,10 @@ export async function continueSecretaryTask(params: {
     throw err
   }
   if (!result?.success || !result.sessionId) {
-    const busy = (result as any)?.error === 'conversation_busy'
     store().patchTask(task.id, {
-      status: 'failed',
-      error: busy ? String(i18n.t('secretary.conversationBusy')) : 'start-failed',
-      step: '',
-      endedAt: Date.now(),
-      viewed: false,
+      status: 'failed', error: 'start-failed', step: '', endedAt: Date.now(), viewed: false,
     })
-    throw new Error(busy ? 'CONVERSATION_BUSY' : 'START_FAILED')
+    throw new Error('START_FAILED')
   }
 
   sessions.set(result.sessionId, {

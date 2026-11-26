@@ -11,7 +11,6 @@ import MultiChatPanel from '../components/workbench/MultiChatPanel'
 import { PendingApprovalsBar, TaskInteractionCard } from '../components/workbench/TaskInteractionCard'
 import { usePageVisible } from '../components/common/page-visibility'
 import { useInteractionStore } from '../stores/interaction.store'
-import { useWorkspaceModeStore } from '../stores/workspace-mode.store'
 import { useShallow } from 'zustand/react/shallow'
 import TaskSidebar, { formatTaskTime, type TaskViewMode, type TaskWithEmployee } from '../components/tasks/TaskSidebar'
 import TaskWorkspacePanel from '../components/tasks/TaskWorkspacePanel'
@@ -391,15 +390,6 @@ const Tasks: React.FC = () => {
     handleCompact,
   } = chatHook
 
-  // 主窗口正在查看的任务：小秘书据此跳过该任务的重复进度与交互提示
-  useEffect(() => {
-    window.electronAPI.secretary.setMainActiveTask(
-      pageVisible && taskMode === 'chat' ? activeConversationId : null,
-    )
-  }, [pageVisible, taskMode, activeConversationId])
-
-  useEffect(() => () => { window.electronAPI.secretary.setMainActiveTask(null) }, [])
-
   // 稳定的场景默认模型（workbench 全局默认），作为未绑定模型对话的回退值。
   // 不使用可变的员工级 selectedLlmProviderId，避免 A 任务设置的模型串扰到未绑定的 B 任务
   const sceneDefaultModel = useMemo(() => getCachedSceneDefaultModel('workbench'), [])
@@ -455,8 +445,6 @@ const Tasks: React.FC = () => {
   const setTaskInlineHost = useInteractionStore((s) => s.setTaskInlineHost)
   const respondInteraction = useInteractionStore((s) => s.respondById)
   const interactionRequests = useInteractionStore(useShallow((s) => s.requests))
-  // 管家模式下待确认由管家页承接，任务页不再叠加桌面通知
-  const workspaceMode = useWorkspaceModeStore((s) => s.mode)
 
   // 任务页一旦挂载就作为任务级请求的内联宿主：任务确认不再弹全局模态，
   // 页面不可见时改由桌面通知引导用户回到对应任务处理。
@@ -704,7 +692,7 @@ const Tasks: React.FC = () => {
   // 避免多个任务的确认框同时变成全局弹窗
   useEffect(() => {
     const activeKeys = new Set<string>()
-    if (!pageVisible && workspaceMode !== 'oneavatar') {
+    if (!pageVisible) {
       const groups = new Map<string, { count: number; firstId: string; firstTitle: string }>()
       for (const req of interactionRequests) {
         if (!req.conversationId) continue
@@ -744,7 +732,7 @@ const Tasks: React.FC = () => {
       notification.destroy(key)
       notifiedApprovalKeysRef.current.delete(key)
     }
-  }, [pageVisible, workspaceMode, interactionRequests, globalTasks, notification, t, handleReviewApproval])
+  }, [pageVisible, interactionRequests, globalTasks, notification, t, handleReviewApproval])
 
   // 删除任务
   const handleDeleteTask = useCallback(async (taskId: string) => {

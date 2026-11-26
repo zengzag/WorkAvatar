@@ -26,8 +26,6 @@ export interface AgentRunEventPayload {
   data: any
   /** 所属主管会话（运行面板按任务分组用） */
   parentConversationId?: string
-  /** 管家后台任务：不在管家对话里生成委托卡，进度只看任务带 */
-  silent?: boolean
 }
 
 /** 注册会话对应的窗口（chatStream 启动 / 其他窗口接入时调用） */
@@ -99,7 +97,6 @@ interface PendingRunStream {
   parentSessionId: string
   runId: string
   parentConversationId?: string
-  silent?: boolean
   thought: string
   chunk: string
   deltas: Map<number, { index: number; id?: string; name?: string; arguments: string }>
@@ -110,8 +107,8 @@ const pendingStreams: Map<string, PendingRunStream> = new Map()
 
 const streamKey = (parentSessionId: string, runId: string) => `${parentSessionId}\u0000${runId}`
 
-function deliver(parentSessionId: string, runId: string, eventType: string, data: any, parentConversationId?: string, silent?: boolean): void {
-  forwardAgentRunEvent({ parentSessionId, runId, eventType, data, parentConversationId, silent })
+function deliver(parentSessionId: string, runId: string, eventType: string, data: any, parentConversationId?: string): void {
+  forwardAgentRunEvent({ parentSessionId, runId, eventType, data, parentConversationId })
 }
 
 /** 按「思考 → 正文 → 工具参数」顺序回放，保证窗口内跨类型事件的先后语义（思考结束才出正文、正文结束才出工具参数） */
@@ -121,17 +118,17 @@ function flushOne(entry: PendingRunStream): void {
     entry.timer = null
   }
   if (entry.thought) {
-    deliver(entry.parentSessionId, entry.runId, 'thought', entry.thought, entry.parentConversationId, entry.silent)
+    deliver(entry.parentSessionId, entry.runId, 'thought', entry.thought, entry.parentConversationId)
     entry.thought = ''
   }
   if (entry.chunk) {
-    deliver(entry.parentSessionId, entry.runId, 'chunk', entry.chunk, entry.parentConversationId, entry.silent)
+    deliver(entry.parentSessionId, entry.runId, 'chunk', entry.chunk, entry.parentConversationId)
     entry.chunk = ''
   }
   if (entry.deltas.size > 0) {
     const deltas = Array.from(entry.deltas.values())
     entry.deltas.clear()
-    deliver(entry.parentSessionId, entry.runId, 'tool_call_delta', { deltas }, entry.parentConversationId, entry.silent)
+    deliver(entry.parentSessionId, entry.runId, 'tool_call_delta', { deltas }, entry.parentConversationId)
   }
 }
 
@@ -157,7 +154,6 @@ function enqueueStream(payload: AgentRunEventPayload, apply: (entry: PendingRunS
       parentSessionId: payload.parentSessionId,
       runId: payload.runId,
       parentConversationId: payload.parentConversationId,
-      silent: payload.silent,
       thought: '',
       chunk: '',
       deltas: new Map(),
@@ -180,11 +176,11 @@ function enqueueStream(payload: AgentRunEventPayload, apply: (entry: PendingRunS
 }
 
 /** 统一广播子会话事件：流式增量合并推送，其余事件先回放缓冲再即时下发 */
-export function broadcastRunEvent(parentSessionId: string, runId: string, eventType: string, data: any, parentConversationId?: string, silent?: boolean): void {
+export function broadcastRunEvent(parentSessionId: string, runId: string, eventType: string, data: any, parentConversationId?: string): void {
   if (eventType === 'chunk' || eventType === 'thought') {
     const text = typeof data === 'string' ? data : ''
     if (!text) return
-    enqueueStream({ parentSessionId, runId, eventType, data, parentConversationId, silent }, (entry) => {
+    enqueueStream({ parentSessionId, runId, eventType, data, parentConversationId }, (entry) => {
       if (eventType === 'chunk') entry.chunk += text
       else entry.thought += text
     })
@@ -192,7 +188,7 @@ export function broadcastRunEvent(parentSessionId: string, runId: string, eventT
   }
 
   if (eventType === 'tool_call_delta') {
-    enqueueStream({ parentSessionId, runId, eventType, data, parentConversationId, silent }, (entry) => {
+    enqueueStream({ parentSessionId, runId, eventType, data, parentConversationId }, (entry) => {
       const delta = data as { index?: number; id?: string; name?: string; arguments?: string }
       const index = typeof delta?.index === 'number' ? delta.index : 0
       const fragment = delta?.arguments || ''
@@ -210,5 +206,5 @@ export function broadcastRunEvent(parentSessionId: string, runId: string, eventT
 
   // 其余事件必须看到完整的前序增量，避免"工具调用卡先于正文出现"
   flushRunStream(parentSessionId)
-  forwardAgentRunEvent({ parentSessionId, runId, eventType, data, parentConversationId, silent })
+  forwardAgentRunEvent({ parentSessionId, runId, eventType, data, parentConversationId })
 }

@@ -17,7 +17,6 @@ import {
   listenSystemThemeChange,
 } from './stores/appearance.store'
 import { useNavConfigStore } from './stores/nav.store'
-import { useWorkspaceModeStore } from './stores/workspace-mode.store'
 import { installConsoleForwarder } from './utils/logger'
 import { startupMark } from './utils/startup-timer'
 import { injectHostGlobals, loadPlugins } from './plugins/loader'
@@ -229,9 +228,6 @@ async function bootstrap() {
   // 小秘书浮窗不需要插件页面：跳过插件渲染端加载，避免两个常驻小窗各跑一份插件 bundle
   const isLightWindow = window.location.hash.startsWith('#/secretary/')
   if (!isLightWindow) {
-    // 工作区模式（专业 / 管家）决定外壳布局，必须早于首帧
-    await useWorkspaceModeStore.getState().initialize()
-    startupMark('工作区模式加载完成')
     await loadPlugins()
   }
   startupMark('插件渲染端加载完成')

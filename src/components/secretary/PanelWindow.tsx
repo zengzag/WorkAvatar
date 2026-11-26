@@ -40,7 +40,6 @@ import {
   abortSecretaryTask,
   broadcastSecretaryState,
   installSecretaryRunner,
-  setMainOpenTaskConversationId,
 } from './secretary-runner'
 import { syncRemoteTasks, abortRemoteTask, dismissRemoteTask } from './secretary-remote'
 import { postSecretaryMessage, subscribeSecretaryBus, SECRETARY_PENDING_FILES_KEY } from './secretary-bus'
@@ -308,20 +307,9 @@ const SecretaryPanel: React.FC = () => {
     document.body.style.overflow = 'hidden'
     // 面板可能在渲染端重建时已经处于显示状态：先取一次真实可见性，确认框倒计时才不会误判
     window.electronAPI.secretary.getState()
-      .then((state) => {
-        updatePanelVisible(!!state.panelOpen)
-        setMainOpenTaskConversationId(state.mainActiveTaskId ?? null)
-      })
+      .then((state) => updatePanelVisible(!!state.panelOpen))
       .catch(() => {})
   }, [updatePanelVisible])
-
-  // 主窗口切换任务 / 隐藏 / 最小化：同步「正在查看的任务」，避免小秘书重复提示该任务进度
-  useEffect(() => {
-    const off = window.electronAPI.secretary.onMainActiveTaskChanged?.((conversationId) => {
-      setMainOpenTaskConversationId(conversationId)
-    })
-    return () => { off?.() }
-  }, [])
 
   // 交互请求到达：面板此前未打开说明是本次交互自动弹出的，处理完后要恢复隐藏
   useEffect(() => {
@@ -353,7 +341,7 @@ const SecretaryPanel: React.FC = () => {
           return next ? next.id : prev
         })
       })
-      .catch(() => setEmployees([]))
+      .catch(() => {})
   }, [])
 
   const loadProviders = useCallback(() => {

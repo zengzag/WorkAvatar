@@ -23,6 +23,4 @@ export interface Message {
   timestamp: number
   isStreaming?: boolean
   isError?: boolean
-  /** 共享主会话的消息来源：main / secretary / feishu（缺省按 main） */
-  source?: 'main' | 'secretary' | 'feishu'
 }

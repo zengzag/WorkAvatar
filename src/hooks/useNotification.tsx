@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { App, Button } from 'antd'
 import { useTranslation } from 'react-i18next'
-import { useInteractionStore } from '../stores/interaction.store'
 
 /** 宿主通用通知载荷（自动化完成 / ask_user 交互等） */
 export interface NotifyPayload {
@@ -37,8 +36,6 @@ export function useNotification(onClick?: (payload: NotifyPayload) => void): voi
 
   useEffect(() => {
     const unsubscribe = window.electronAPI.notification.onNotify((payload: NotifyPayload) => {
-      // 任务页/管家页已用内联确认卡承接交互请求，不再叠一层通知卡片
-      if (payload?.clickTarget === 'ask_user' && useInteractionStore.getState().taskInlineHost) return
       const key = `notify-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       // 插件通知的文案键位于插件命名空间（plugin:<id>）
       const pluginId = payload?.source?.startsWith('plugin:') ? payload.source.slice('plugin:'.length) : undefined

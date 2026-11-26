@@ -13,7 +13,6 @@ import { SHELL_BG_CHANNELS } from './shell-bg'
 import { SUBAGENT_CHANNELS } from './subagent'
 import { TERMINAL_CHANNELS } from './terminal'
 import { SECRETARY_CHANNELS } from './secretary'
-import { BUTLER_CHANNELS } from './butler'
 
 export const IPC_CHANNELS = {
   ...WORKSPACE_CHANNELS,
@@ -31,7 +30,6 @@ export const IPC_CHANNELS = {
   ...SUBAGENT_CHANNELS,
   ...TERMINAL_CHANNELS,
   ...SECRETARY_CHANNELS,
-  ...BUTLER_CHANNELS,
 } as const
 
 export * from './workspace'
@@ -49,4 +47,3 @@ export * from './shell-bg'
 export * from './subagent'
 export * from './terminal'
 export * from './secretary'
-export * from './butler'

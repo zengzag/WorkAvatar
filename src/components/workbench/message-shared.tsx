@@ -136,12 +136,10 @@ const SegmentListInner: React.FC<{
 }> = ({ segments, msgId, isError, onToggleSegment, getToolDisplayName, isStreaming = false }) => {
   const items: React.ReactNode[] = []
 
-  const visibleSegments = segments
-
   // todo_write 段以任务清单卡片渲染；同一消息多次更新时仅最后一次默认展开
   let lastTodoIdx = -1
-  for (let j = visibleSegments.length - 1; j >= 0; j--) {
-    if (visibleSegments[j].type === 'tool_call' && visibleSegments[j].toolName === 'todo_write') {
+  for (let j = segments.length - 1; j >= 0; j--) {
+    if (segments[j].type === 'tool_call' && segments[j].toolName === 'todo_write') {
       lastTodoIdx = j
       break
     }
@@ -160,7 +158,6 @@ const SegmentListInner: React.FC<{
   )
 
   const renderSegment = (seg: MessageSegment, idx: number): React.ReactNode => {
-    if (seg.type === 'delegation') return waitSeg(seg)
     if (seg.type === 'thinking') {
       return (
         <ThinkingSegment
@@ -202,34 +199,56 @@ const SegmentListInner: React.FC<{
   // 渲染一段连续的非正文段；并行的 delegation 段纵向堆叠为一组卡片
   const renderRun = (run: MessageSegment[], startIdx: number): React.ReactNode[] => {
     const nodes: React.ReactNode[] = []
-    for (let k = 0; k < run.length; k++) {
-      nodes.push(renderSegment(run[k], startIdx + k))
+    let k = 0
+    while (k < run.length) {
+      const s = run[k]
+      if (s.type === 'delegation' && s.groupRunId && s.parallelTotal && s.parallelTotal > 1) {
+        const group: MessageSegment[] = [s]
+        let m = k + 1
+        while (m < run.length && run[m].type === 'delegation' && run[m].groupRunId === s.groupRunId) {
+          group.push(run[m])
+          m++
+        }
+        nodes.push(
+          <div
+            key={`grp_${s.groupRunId}`}
+            style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 4 }}
+          >
+            {group.map(x => (
+              <div key={x.id} style={{ minWidth: 0 }}>
+                {waitSeg(x)}
+              </div>
+            ))}
+          </div>
+        )
+        k = m
+        continue
+      }
+      nodes.push(renderSegment(s, startIdx + k))
+      k++
     }
     return nodes
   }
 
-  // 正文单独展示；连续的非正文段（思考/工具调用/待办/子代理）合并为一个过程组。
-  const isAnchor = (seg: MessageSegment): boolean => {
-    return seg.type === 'answer'
-  }
+  // 正文单独展示；连续的非正文段（思考/工具调用/待办/子代理）合并为一个过程组
   let i = 0
-  while (i < visibleSegments.length) {
-    const seg = visibleSegments[i]
-    if (isAnchor(seg)) {
+  while (i < segments.length) {
+    const seg = segments[i]
+    if (seg.type === 'answer') {
       items.push(renderSegment(seg, i))
       i++
       continue
     }
     let j = i + 1
-    while (j < visibleSegments.length && !isAnchor(visibleSegments[j])) j++
-    const run = visibleSegments.slice(i, j)
+    while (j < segments.length && segments[j].type !== 'answer') j++
+    const run = segments.slice(i, j)
     if (run.length >= 2) {
       items.push(
         <WorkProcessGroup
           key={`proc_${run[0].id}`}
           segments={run}
           getToolDisplayName={getToolDisplayName}
-          isLastRun={j >= visibleSegments.length}
+          isLastRun={j >= segments.length}
           streaming={isStreaming}
         >
           {renderRun(run, i)}

@@ -240,6 +240,7 @@ class EmployeeAgentService {
     }
 
     const employeeSkills = this.skillRegistry.getEmployeeSkills(employeeId)
+
     const enabledSkillPaths = employeeSkills.enabled.map(skill => skill.installPath)
 
     const modelConfig = this.getModelConfig(config, modelId)
@@ -597,7 +598,6 @@ class EmployeeAgentService {
         modeMap.set(id, 'off')
       }
     }
-
     return modeMap
   }
 

@@ -2,16 +2,6 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc-channels'
 import type { SecretaryCharacterId, SecretaryDockEdge, SecretaryNotifyDismissPayload, SecretaryNotifyPayload } from '../shared/channels/secretary'
 import type {
-  ButlerBootstrap,
-  ButlerDeleteResult,
-  ButlerEvent,
-  ButlerJob,
-  ButlerMessage,
-  ButlerSendParams,
-  ButlerSendResult,
-  ButlerUiCommand,
-} from '../shared/channels/butler'
-import type {
   WorkspaceOpenInExplorerParams,
   WorkspaceListFilesParams,
   WorkspaceListFilesResult,
@@ -369,41 +359,9 @@ const electronAPI = {
     },
   },
 
-  // 管家：独立线程、并行轮次、任务单
-  butler: {
-    bootstrap: () => ipcRenderer.invoke(IPC_CHANNELS.BUTLER_BOOTSTRAP) as Promise<ButlerBootstrap>,
-    send: (params: ButlerSendParams) =>
-      ipcRenderer.invoke(IPC_CHANNELS.BUTLER_SEND, params) as Promise<ButlerSendResult | { error: string }>,
-    history: (params?: { beforeSeq?: number; limit?: number }) =>
-      ipcRenderer.invoke(IPC_CHANNELS.BUTLER_HISTORY, params) as Promise<{
-        messages: ButlerMessage[]
-        total: number
-        hasOlder: boolean
-        oldestSeq: number | null
-      }>,
-    cancelTurn: (turnId: string) => ipcRenderer.invoke(IPC_CHANNELS.BUTLER_CANCEL_TURN, turnId) as Promise<boolean>,
-    deleteMessage: (messageId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.BUTLER_DELETE_MESSAGE, messageId) as Promise<ButlerDeleteResult>,
-    listJobs: (limit?: number) => ipcRenderer.invoke(IPC_CHANNELS.BUTLER_LIST_JOBS, limit) as Promise<ButlerJob[]>,
-    getJob: (jobId: string) => ipcRenderer.invoke(IPC_CHANNELS.BUTLER_GET_JOB, jobId) as Promise<ButlerJob | null>,
-    getJobRuns: (jobId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.BUTLER_GET_JOB_RUNS, jobId) as Promise<import('../shared/channels/butler').ButlerJobRun[]>,
-    cancelJob: (jobId: string) => ipcRenderer.invoke(IPC_CHANNELS.BUTLER_CANCEL_JOB, jobId) as Promise<ButlerJob | null>,
-    ackJob: (jobId: string) => ipcRenderer.invoke(IPC_CHANNELS.BUTLER_ACK_JOB, jobId) as Promise<ButlerJob | null>,
-    onEvent: (callback: (event: ButlerEvent) => void) => {
-      const handler = (_event: any, payload: ButlerEvent) => callback(payload)
-      ipcRenderer.on(IPC_CHANNELS.BUTLER_EVENT, handler)
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.BUTLER_EVENT, handler)
-    },
-    onUiCommand: (callback: (command: ButlerUiCommand) => void) => {
-      const handler = (_event: any, command: ButlerUiCommand) => callback(command)
-      ipcRenderer.on(IPC_CHANNELS.BUTLER_UI_COMMAND, handler)
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.BUTLER_UI_COMMAND, handler)
-    },
-  },
-
   // 小秘书浮窗：挂件窗与面板窗共用
-  secretary: {    getState: () => ipcRenderer.invoke(IPC_CHANNELS.SECRETARY_GET_STATE),
+  secretary: {
+    getState: () => ipcRenderer.invoke(IPC_CHANNELS.SECRETARY_GET_STATE),
     showPanel: () => ipcRenderer.invoke(IPC_CHANNELS.SECRETARY_SHOW_PANEL),
     hidePanel: () => ipcRenderer.invoke(IPC_CHANNELS.SECRETARY_HIDE_PANEL),
     togglePanel: () => ipcRenderer.invoke(IPC_CHANNELS.SECRETARY_TOGGLE_PANEL),
@@ -479,15 +437,6 @@ const electronAPI = {
     /** 渲染端挂载完成：主进程据此开始投递通知（并补发加载期间积压的通知） */
     notifyReady: (kind: 'pet' | 'panel') =>
       ipcRenderer.send(IPC_CHANNELS.SECRETARY_WINDOW_READY, kind),
-    /** 主窗口上报当前正在查看的任务会话：小秘书据此停止该任务的重复进度与交互提示 */
-    setMainActiveTask: (conversationId: string | null) =>
-      ipcRenderer.send(IPC_CHANNELS.SECRETARY_SET_MAIN_ACTIVE_TASK, conversationId),
-    /** 主进程 → 面板窗：主窗口可查看的任务变化（隐藏 / 最小化 / 切换任务） */
-    onMainActiveTaskChanged: (callback: (conversationId: string | null) => void) => {
-      const handler = (_event: any, conversationId: string | null) => callback(conversationId ?? null)
-      ipcRenderer.on(IPC_CHANNELS.SECRETARY_MAIN_ACTIVE_TASK_CHANGED, handler)
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.SECRETARY_MAIN_ACTIVE_TASK_CHANGED, handler)
-    },
   },
 
   tool: {

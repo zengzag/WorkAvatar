@@ -24,43 +24,13 @@ const USER_SCROLL_UP_THRESHOLD = 10
  * - forceScrollToBottom：强制滚动到底部（默认平滑，发送新消息等需要立即定位时传 'auto'），
  *   并开启强制跟随窗口，保证随后渲染的新消息/回复也被展示
  */
-export interface UseChatScrollOptions {
-  /** 会话级滚动位置 key（如 conversationId）；为空时不持久化 */
-  scrollKey?: string | null
-}
-
-const SCROLL_STORAGE_PREFIX = 'wa.chat.scroll:'
-
-interface SavedScroll {
-  key: string
-  top: number
-  atBottom: boolean
-}
-
-export function useChatScroll<T>(messages: T[], options?: UseChatScrollOptions) {
+export function useChatScroll<T>(messages: T[]) {
   const chatContainerRef = useRef<HTMLDivElement>(null)
   const isUserAtBottomRef = useRef(true)
   /** 强制跟随截止时间戳（0 表示未开启） */
   const forceFollowUntilRef = useRef(0)
   /** 上一次 scrollTop：用于强制跟随窗口内识别用户上滚 */
   const lastScrollTopRef = useRef(0)
-  const scrollKey = options?.scrollKey || ''
-  const savedScrollRef = useRef<SavedScroll | null>(null)
-  const restoredKeyRef = useRef('')
-  const restorePendingRef = useRef(false)
-  const scrollKeyRef = useRef(scrollKey)
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const saveScrollNow = useCallback((key: string) => {
-    const el = chatContainerRef.current
-    if (!key || !el) return
-    try {
-      sessionStorage.setItem(SCROLL_STORAGE_PREFIX + key, JSON.stringify({
-        top: el.scrollTop,
-        atBottom: isUserAtBottomRef.current,
-      }))
-    } catch { /* 隐私模式等场景忽略 */ }
-  }, [])
 
   /**
    * 只滚动消息容器本身，不用 scrollIntoView：
@@ -73,54 +43,10 @@ export function useChatScroll<T>(messages: T[], options?: UseChatScrollOptions) 
     el.scrollTo({ top: el.scrollHeight, behavior })
   }, [])
 
-  // 会话切换：读取目标会话位置并阻止本帧自动滚底
-  useEffect(() => {
-    scrollKeyRef.current = scrollKey
-    restoredKeyRef.current = ''
-    restorePendingRef.current = false
-    savedScrollRef.current = null
-    isUserAtBottomRef.current = true
-    if (!scrollKey) return
-    try {
-      const raw = sessionStorage.getItem(SCROLL_STORAGE_PREFIX + scrollKey)
-      const parsed = raw ? JSON.parse(raw) : null
-      if (parsed && typeof parsed.top === 'number') {
-        savedScrollRef.current = {
-          key: scrollKey,
-          top: Math.max(0, parsed.top),
-          atBottom: parsed.atBottom !== false,
-        }
-        isUserAtBottomRef.current = parsed.atBottom !== false
-        restorePendingRef.current = true
-      }
-    } catch { /* 读取失败按默认滚底处理 */ }
-  }, [scrollKey, saveScrollNow])
-
-  // 恢复位置：等消息渲染完成后设置 scrollTop，只恢复一次
-  useEffect(() => {
-    if (!scrollKey) return
-    if (restoredKeyRef.current === scrollKey) return
-    const saved = savedScrollRef.current
-    if (!saved || saved.key !== scrollKey) return
-    if (messages.length === 0 && saved.top > 0) return
-    const el = chatContainerRef.current
-    if (!el) return
-    const raf = requestAnimationFrame(() => {
-      const target = saved.atBottom ? el.scrollHeight : Math.min(saved.top, el.scrollHeight)
-      el.scrollTop = target
-      isUserAtBottomRef.current = saved.atBottom
-      restoredKeyRef.current = scrollKey
-      restorePendingRef.current = false
-      lastScrollTopRef.current = el.scrollTop
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [scrollKey, messages.length])
-
   // 滚动节流：用 requestAnimationFrame 合并多个 token chunk 为单次滚动
   // 避免 2000 token 流式输出触发 2000 次同步 reflow
   const scrollRafRef = useRef<number | null>(null)
   useEffect(() => {
-    if (restorePendingRef.current) return
     const forceFollowing = Date.now() < forceFollowUntilRef.current
     if (!isUserAtBottomRef.current && !forceFollowing) return
     if (scrollRafRef.current !== null) return // 已有 pending 帧，跳过
@@ -156,20 +82,7 @@ export function useChatScroll<T>(messages: T[], options?: UseChatScrollOptions) 
     lastScrollTopRef.current = el.scrollTop
     const threshold = 50
     isUserAtBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < threshold
-
-    // 位置落盘：200ms 合并一次，切换模式/页面后能回到原处
-    const key = scrollKeyRef.current
-    if (key) {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = setTimeout(() => saveScrollNow(key), 200)
-    }
-  }, [saveScrollNow])
-
-  // 卸载前保存当前位置（切换页面时 onScroll 可能来不及触发）
-  useEffect(() => () => {
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    saveScrollNow(scrollKeyRef.current)
-  }, [saveScrollNow])
+  }, [])
 
   const forceScrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
     isUserAtBottomRef.current = true

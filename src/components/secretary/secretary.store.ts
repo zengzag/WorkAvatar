@@ -182,17 +182,9 @@ export interface SecretaryBusSummary {
 }
 
 /** 挂件状态汇总：等待确认 > 执行中 > 未查看结果 > 空闲；未读通知计入角标 */
-export function selectBusSummary(
-  tasks: SecretaryTask[],
-  notices: SecretaryNotice[] = [],
-  /** 主窗口正在查看的任务：该会话不参与挂件进度提示，避免两边重复 */
-  mainOpenConversationId?: string | null,
-): SecretaryBusSummary {
-  const visibleTasks = mainOpenConversationId
-    ? tasks.filter((task) => task.conversationId !== mainOpenConversationId)
-    : tasks
-  const running = selectRunningTasks(visibleTasks)
-  const unread = selectUnreadTasks(visibleTasks)
+export function selectBusSummary(tasks: SecretaryTask[], notices: SecretaryNotice[] = []): SecretaryBusSummary {
+  const running = selectRunningTasks(tasks)
+  const unread = selectUnreadTasks(tasks)
   const unreadNoticeCount = selectUnreadNotices(notices).length
   const waiting = running.find((t) => t.status === 'waiting')
   const latest = running[0]
