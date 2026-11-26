@@ -2,7 +2,6 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc-channels'
 import type { SecretaryCharacterId, SecretaryDockEdge, SecretaryNotifyDismissPayload, SecretaryNotifyPayload } from '../shared/channels/secretary'
 import type {
-  ButlerBoardTask,
   ButlerBootstrap,
   ButlerDeleteResult,
   ButlerEvent,
@@ -391,10 +390,6 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.BUTLER_GET_JOB_RUNS, jobId) as Promise<import('../shared/channels/butler').ButlerJobRun[]>,
     cancelJob: (jobId: string) => ipcRenderer.invoke(IPC_CHANNELS.BUTLER_CANCEL_JOB, jobId) as Promise<ButlerJob | null>,
     ackJob: (jobId: string) => ipcRenderer.invoke(IPC_CHANNELS.BUTLER_ACK_JOB, jobId) as Promise<ButlerJob | null>,
-    listTasks: (limit?: number) =>
-      ipcRenderer.invoke(IPC_CHANNELS.BUTLER_LIST_TASKS, limit) as Promise<ButlerBoardTask[]>,
-    cancelTask: (jobId: string, runId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.BUTLER_CANCEL_TASK, { jobId, runId }) as Promise<ButlerJob | null>,
     onEvent: (callback: (event: ButlerEvent) => void) => {
       const handler = (_event: any, payload: ButlerEvent) => callback(payload)
       ipcRenderer.on(IPC_CHANNELS.BUTLER_EVENT, handler)

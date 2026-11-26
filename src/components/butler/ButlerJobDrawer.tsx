@@ -5,107 +5,62 @@ import {
   ArrowLeftOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
-  ExportOutlined,
+  FileTextOutlined,
   InboxOutlined,
   LoadingOutlined,
+  MessageOutlined,
   StopOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
-import type { ButlerBoardTask } from '../../../electron/shared/channels/butler'
+import type { ButlerJob, ButlerJobRun, ButlerJobStatus, ButlerMessage } from '../../../electron/shared/channels/butler'
 
 interface ButlerJobDrawerProps {
   open: boolean
-  tasks: ButlerBoardTask[]
+  jobs: ButlerJob[]
   activeJobId: string | null
-  loading: boolean
+  runs: ButlerJobRun[]
+  loadingRuns: boolean
   onSelectJob: (jobId: string | null) => void
-  onJump: (task: ButlerBoardTask) => void
-  onStop: (task: ButlerBoardTask) => void
+  onStop: (jobId: string) => void
+  onQuoteJob: (message: ButlerMessage) => void
+  jobMessages: Record<string, ButlerMessage>
   onClose: () => void
 }
 
-function statusIcon(status: string) {
+function statusIcon(status: ButlerJobStatus) {
   if (status === 'running') return <LoadingOutlined spin />
   if (status === 'completed') return <CheckCircleOutlined />
   if (status === 'failed' || status === 'partial') return <WarningOutlined />
   return <CloseCircleOutlined />
 }
 
-/**
- * 任务看板：条目与主窗口「任务」一一对应（一个执行会话 = 一个任务）。
- * 点击条目跳转到主窗口任务；运行中的任务可直接手动停止。
- */
+/** 任务看板：只读概览 + 手动停止（用户明确要求保留） */
 const ButlerJobDrawer: React.FC<ButlerJobDrawerProps> = ({
   open,
-  tasks,
+  jobs,
   activeJobId,
-  loading,
+  runs,
+  loadingRuns,
   onSelectJob,
-  onJump,
   onStop,
+  onQuoteJob,
+  jobMessages,
   onClose,
 }) => {
   const { t } = useTranslation()
   const { token } = theme.useToken()
+  const activeJob = useMemo(() => jobs.find(job => job.id === activeJobId) || null, [jobs, activeJobId])
 
-  const visibleTasks = useMemo(
-    () => (activeJobId ? tasks.filter(task => task.jobId === activeJobId) : tasks),
-    [tasks, activeJobId],
-  )
-  const activeTitle = activeJobId
-    ? (visibleTasks[0]?.title || tasks.find(task => task.jobId === activeJobId)?.title || '')
-    : ''
-
-  const statusLabel = (status: string) => t(`butler.jobs.status.${status}`, { defaultValue: status })
-  const statusColor = (status: string) => {
+  const statusLabel = (status: ButlerJobStatus) => t(`butler.jobs.status.${status}`, { defaultValue: status })
+  const statusColor = (status: ButlerJobStatus) => {
     if (status === 'running') return token.colorPrimary
     if (status === 'completed') return token.colorSuccess
     if (status === 'cancelled') return token.colorTextTertiary
     return token.colorWarning
   }
 
-  const renderRow = (task: ButlerBoardTask) => {
-    const running = task.status === 'running'
-    return (
-      <div key={task.conversationId} className="butler-job-row" data-testid={`butler-job-row-${task.conversationId}`}>
-        <button type="button" className="butler-job-row-main" onClick={() => onJump(task)}>
-          <span className="butler-job-row-icon" style={{ color: statusColor(task.status) }}>{statusIcon(task.status)}</span>
-          <span className="butler-job-row-body">
-            <span className="butler-job-row-title">{task.title}</span>
-            <span className="butler-job-row-meta" style={{ color: token.colorTextTertiary }}>
-              {task.employeeName && `${task.employeeName} · `}
-              {statusLabel(task.status)}
-              {task.stage && ` · ${task.stage}`}
-            </span>
-          </span>
-        </button>
-        <Tooltip title={t('butler.jobs.jump')}>
-          <Button
-            type="text"
-            size="small"
-            icon={<ExportOutlined />}
-            data-testid={`butler-job-row-jump-${task.conversationId}`}
-            onClick={() => onJump(task)}
-          />
-        </Tooltip>
-        {running && (
-          <Tooltip title={t('butler.jobs.stopHint')}>
-            <Button
-              type="text"
-              size="small"
-              danger
-              icon={<StopOutlined />}
-              data-testid={`butler-job-row-stop-${task.conversationId}`}
-              onClick={() => onStop(task)}
-            />
-          </Tooltip>
-        )}
-      </div>
-    )
-  }
-
   const renderList = () => {
-    if (visibleTasks.length === 0) {
+    if (jobs.length === 0) {
       return (
         <div className="butler-empty">
           <span className="butler-empty-icon"><InboxOutlined /></span>
@@ -114,21 +69,117 @@ const ButlerJobDrawer: React.FC<ButlerJobDrawerProps> = ({
         </div>
       )
     }
-    const running = visibleTasks.filter(task => task.status === 'running')
-    const finished = visibleTasks.filter(task => task.status !== 'running')
+    const running = jobs.filter(job => job.status === 'running')
+    const finished = jobs.filter(job => job.status !== 'running')
     return (
       <>
         {running.length > 0 && (
           <div className="butler-drawer-group">{t('butler.jobs.group.running')}<span>{running.length}</span></div>
         )}
-        {running.map(renderRow)}
+        {running.map(job => renderRow(job))}
         {finished.length > 0 && (
           <div className="butler-drawer-group">{t('butler.jobs.group.finished')}<span>{finished.length}</span></div>
         )}
-        {finished.map(renderRow)}
+        {finished.map(job => renderRow(job))}
       </>
     )
   }
+
+  const renderRow = (job: ButlerJob) => (
+    <div key={job.id} className="butler-job-row" data-testid={`butler-job-row-${job.id}`}>
+      <button type="button" className="butler-job-row-main" onClick={() => onSelectJob(job.id)}>
+        <span className="butler-job-row-icon" style={{ color: statusColor(job.status) }}>{statusIcon(job.status)}</span>
+        <span className="butler-job-row-body">
+          <span className="butler-job-row-title">{job.title}</span>
+          <span className="butler-job-row-meta" style={{ color: token.colorTextTertiary }}>
+            {statusLabel(job.status)}
+            {job.executors.length > 0 && ` · ${job.executors.map(run => run.employeeName).join('、')}`}
+            {job.stage && ` · ${job.stage}`}
+          </span>
+        </span>
+      </button>
+      {job.status === 'running' && (
+        <Tooltip title={t('butler.jobs.stopHint')}>
+          <Button
+            type="text"
+            size="small"
+            danger
+            icon={<StopOutlined />}
+            data-testid={`butler-job-row-stop-${job.id}`}
+            onClick={() => onStop(job.id)}
+          />
+        </Tooltip>
+      )}
+    </div>
+  )
+
+  const renderDetail = (job: ButlerJob) => (
+    <div className="butler-job-detail" data-testid="butler-job-detail">
+      <button type="button" className="butler-job-back" onClick={() => onSelectJob(null)}>
+        <ArrowLeftOutlined />
+        {t('butler.jobs.back')}
+      </button>
+      <div className="butler-job-detail-title">{job.title}</div>
+      <div className="butler-job-detail-status" style={{ color: statusColor(job.status) }}>
+        {statusIcon(job.status)}
+        {statusLabel(job.status)}
+        {job.delivered && <span className="butler-job-detail-badge">{t('butler.jobs.delivered')}</span>}
+      </div>
+      {job.request && (
+        <div className="butler-job-detail-request" style={{ color: token.colorTextSecondary }}>{job.request}</div>
+      )}
+      <div className="butler-job-detail-actions">
+        {job.status === 'running' && (
+          <Button
+            danger
+            size="small"
+            icon={<StopOutlined />}
+            data-testid="butler-job-detail-stop"
+            onClick={() => onStop(job.id)}
+          >
+            {t('butler.jobs.stop')}
+          </Button>
+        )}
+        {jobMessages[job.id] && (
+          <Button
+            size="small"
+            icon={<MessageOutlined />}
+            onClick={() => onQuoteJob(jobMessages[job.id])}
+          >
+            {t('butler.menu.handle')}
+          </Button>
+        )}
+      </div>
+
+      {loadingRuns && <div className="butler-job-runs-loading"><Spin size="small" /></div>}
+      {!loadingRuns && runs.map(run => (
+        <div key={run.id} className="butler-job-run">
+          <div className="butler-job-run-head">
+            <span className="butler-job-run-name">{run.employeeName}</span>
+            <span className="butler-job-run-status" style={{ color: statusColor(run.status as ButlerJobStatus) }}>
+              {t(`butler.jobs.status.${run.status}`, { defaultValue: run.status })}
+            </span>
+          </div>
+          {run.error && <div className="butler-job-run-error" style={{ color: token.colorError }}>{run.error}</div>}
+          {(run.summary || run.partial) && (
+            <div className="butler-job-run-body" style={{ color: token.colorTextSecondary }}>
+              {(run.summary || run.partial).slice(0, 1200)}
+            </div>
+          )}
+          {run.files.length > 0 && (
+            <div className="butler-job-run-files">
+              {run.files.map(file => (
+                <span key={file.path} className="butler-job-file" title={file.path}>
+                  <FileTextOutlined />
+                  {file.name || file.path.split(/[\\/]/).pop()}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
 
   return (
     <Drawer
@@ -136,22 +187,11 @@ const ButlerJobDrawer: React.FC<ButlerJobDrawerProps> = ({
       onClose={onClose}
       placement="right"
       width={440}
-      title={activeJobId ? t('butler.jobs.detail') : t('butler.jobs.title')}
+      title={activeJob ? t('butler.jobs.detail') : t('butler.jobs.title')}
       data-testid="butler-job-drawer"
       styles={{ body: { padding: 0 } }}
     >
-      {activeJobId ? (
-        <div className="butler-job-detail">
-          <button type="button" className="butler-job-back" onClick={() => onSelectJob(null)}>
-            <ArrowLeftOutlined />
-            {t('butler.jobs.back')}
-          </button>
-          {activeTitle && <div className="butler-job-detail-title">{activeTitle}</div>}
-          {loading ? <div className="butler-job-runs-loading"><Spin size="small" /></div> : renderList()}
-        </div>
-      ) : (
-        renderList()
-      )}
+      {activeJob ? renderDetail(activeJob) : renderList()}
     </Drawer>
   )
 }

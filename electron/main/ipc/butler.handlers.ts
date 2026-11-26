@@ -20,7 +20,4 @@ export function registerButlerHandlers() {
   safeHandle(IPC_CHANNELS.BUTLER_GET_JOB_RUNS, (jobId: string) => service.getJobRuns(jobId))
   safeHandle(IPC_CHANNELS.BUTLER_CANCEL_JOB, (jobId: string) => service.cancelJob(jobId))
   safeHandle(IPC_CHANNELS.BUTLER_ACK_JOB, (jobId: string) => service.ackJob(jobId))
-  safeHandle(IPC_CHANNELS.BUTLER_LIST_TASKS, (limit?: number) => service.listTasks(limit))
-  safeHandle(IPC_CHANNELS.BUTLER_CANCEL_TASK, (params: { jobId: string; runId: string }) =>
-    service.cancelTask(params.jobId, params.runId))
 }

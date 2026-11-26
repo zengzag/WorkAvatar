@@ -31,9 +31,8 @@ import ButlerMessageMenu, { type ButlerMessageMenuState } from '../components/bu
 import { useWorkspaceModeStore } from '../stores/workspace-mode.store'
 import { useAppearanceStore, getEffectiveTheme } from '../stores/appearance.store'
 import { useButlerPreferencesStore } from '../components/butler/butler-preferences.store'
-import { requestPendingTaskJump } from '../utils/pending-task-jump'
 import type {
-  ButlerBoardTask,
+  ButlerJobRun,
   ButlerMessage,
   ButlerQuote,
   ButlerTurn,
@@ -78,8 +77,8 @@ const OneAvatarPage: React.FC = () => {
   const [menu, setMenu] = useState<(ButlerMessageMenuState & { message: ButlerMessage }) | null>(null)
   const [jobDrawerOpen, setJobDrawerOpen] = useState(false)
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
-  const [tasks, setTasks] = useState<ButlerBoardTask[]>([])
-  const [loadingTasks, setLoadingTasks] = useState(false)
+  const [runs, setRuns] = useState<ButlerJobRun[]>([])
+  const [loadingRuns, setLoadingRuns] = useState(false)
   const [highlightId, setHighlightId] = useState<string | null>(null)
   const [hasNewContent, setHasNewContent] = useState(false)
   const nearBottomRef = useRef(true)
@@ -89,6 +88,14 @@ const OneAvatarPage: React.FC = () => {
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => { void initializePreferences() }, [initializePreferences])
+
+  const jobMessages = useMemo(() => {
+    const map: Record<string, ButlerMessage> = {}
+    for (const message of thread.messages) {
+      if (message.kind === 'job_card' && message.jobId && !map[message.jobId]) map[message.jobId] = message
+    }
+    return map
+  }, [thread.messages])
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current
@@ -163,51 +170,33 @@ const OneAvatarPage: React.FC = () => {
     if (ok) setQuote(null)
   }, [thread, quote])
 
-  const refreshTasks = useCallback(async () => {
-    try {
-      const list = await window.electronAPI.butler.listTasks()
-      setTasks(Array.isArray(list) ? list : [])
-    } catch { /* ignore */ }
-  }, [])
-
-  const openBoard = useCallback((jobId: string | null = null) => {
+  const openJobDetail = useCallback(async (jobId: string) => {
+    if (!jobId) return
     setActiveJobId(jobId)
     setJobDrawerOpen(true)
-  }, [])
-
-  // 看板打开期间保持与主窗口任务同步（任务可能被主窗口删除）
-  useEffect(() => {
-    if (!jobDrawerOpen) return
-    let alive = true
-    const load = async () => {
-      try {
-        const list = await window.electronAPI.butler.listTasks()
-        if (alive) setTasks(Array.isArray(list) ? list : [])
-      } catch { /* ignore */ }
+    setLoadingRuns(true)
+    setRuns([])
+    try {
+      const [job, list] = await Promise.all([
+        thread.openJob(jobId),
+        window.electronAPI.butler.getJobRuns(jobId),
+      ])
+      if (job) void job
+      setRuns(Array.isArray(list) ? list : [])
+    } finally {
+      setLoadingRuns(false)
     }
-    setLoadingTasks(true)
-    void load().finally(() => { if (alive) setLoadingTasks(false) })
-    const timer = setInterval(() => { void load() }, 3000)
-    return () => { alive = false; clearInterval(timer) }
-  }, [jobDrawerOpen])
-
-  const jumpToTask = useCallback((task: ButlerBoardTask) => {
-    setJobDrawerOpen(false)
-    setActiveJobId(null)
-    setWorkspaceMode('pro')
-    navigate('/tasks')
-    requestPendingTaskJump(task.employeeId, task.conversationId)
-  }, [navigate, setWorkspaceMode])
+  }, [thread])
 
   const stopJob = useCallback(async (jobId: string) => {
     await thread.cancelJob(jobId)
-    await refreshTasks()
-  }, [thread, refreshTasks])
-
-  const stopTask = useCallback(async (task: ButlerBoardTask) => {
-    await thread.cancelTask(task.jobId, task.runId)
-    await refreshTasks()
-  }, [thread, refreshTasks])
+    if (activeJobId === jobId) {
+      try {
+        const list = await window.electronAPI.butler.getJobRuns(jobId)
+        setRuns(Array.isArray(list) ? list : [])
+      } catch { /* ignore */ }
+    }
+  }, [thread, activeJobId])
 
   const greeting = useMemo(() => {
     const hour = new Date().getHours()
@@ -275,7 +264,7 @@ const OneAvatarPage: React.FC = () => {
           job={message.jobId ? thread.jobs[message.jobId] : undefined}
           onQuote={quoteMessage}
           onStop={(jobId) => { void stopJob(jobId) }}
-          onOpenDetail={(jobId) => openBoard(jobId)}
+          onOpenDetail={(jobId) => { void openJobDetail(jobId) }}
         />
       )
     }
@@ -381,7 +370,7 @@ const OneAvatarPage: React.FC = () => {
               type="button"
               className="butler-chip is-running"
               data-testid="butler-jobs-pill"
-              onClick={() => openBoard()}
+              onClick={() => { setActiveJobId(null); setJobDrawerOpen(true) }}
             >
               <span className="butler-chip-dot" />
               {t('butler.status.jobs', { count: thread.runningJobCount })}
@@ -393,7 +382,7 @@ const OneAvatarPage: React.FC = () => {
               className="butler-icon-btn"
               data-testid="butler-jobs-btn"
               aria-label={t('butler.jobs.title')}
-              onClick={() => openBoard()}
+              onClick={() => { setActiveJobId(null); setJobDrawerOpen(true) }}
             >
               <UnorderedListOutlined />
             </button>
@@ -492,13 +481,18 @@ const OneAvatarPage: React.FC = () => {
 
       <ButlerJobDrawer
         open={jobDrawerOpen}
-        tasks={tasks}
+        jobs={Object.values(thread.jobs).sort((a, b) => b.createdAt - a.createdAt)}
         activeJobId={activeJobId}
-        loading={loadingTasks}
-        onSelectJob={(jobId) => setActiveJobId(jobId)}
-        onJump={jumpToTask}
-        onStop={(task) => { void stopTask(task) }}
-        onClose={() => { setJobDrawerOpen(false); setActiveJobId(null) }}
+        runs={runs}
+        loadingRuns={loadingRuns}
+        jobMessages={jobMessages}
+        onSelectJob={(jobId) => {
+          if (!jobId) { setActiveJobId(null); setRuns([]); return }
+          void openJobDetail(jobId)
+        }}
+        onStop={(jobId) => { void stopJob(jobId) }}
+        onQuoteJob={quoteMessage}
+        onClose={() => { setJobDrawerOpen(false); setActiveJobId(null); setRuns([]) }}
       />
     </div>
   )

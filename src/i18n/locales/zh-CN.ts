@@ -149,7 +149,6 @@ export default {
       untitled: '未命名任务',
       stop: '停止任务',
       stopHint: '手动停止并保留当前结果',
-      jump: '在主窗口任务中打开',
       delivery: '任务交付',
       empty: '还没有任务',
       emptyHint: '在对话里安排任务后，会出现在这里',

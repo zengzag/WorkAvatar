@@ -271,17 +271,6 @@ export function useButlerThread() {
     }
   }, [toast])
 
-  /** 停止看板中的单个任务（只影响该执行者） */
-  const cancelTask = useCallback(async (jobId: string, runId: string) => {
-    try {
-      const job = await window.electronAPI.butler.cancelTask(jobId, runId)
-      if (job) setJobs(prev => ({ ...prev, [job.id]: job }))
-      toast.success('任务已停止，已保留当前结果')
-    } catch (err: any) {
-      toast.error(err?.message || String(err))
-    }
-  }, [toast])
-
   const openJob = useCallback(async (jobId: string) => {
     try {
       const job = await window.electronAPI.butler.getJob(jobId)
@@ -317,7 +306,6 @@ export function useButlerThread() {
     cancelTurn,
     deleteMessage,
     cancelJob,
-    cancelTask,
     refreshJobs,
     openJob,
   }

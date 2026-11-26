@@ -62,8 +62,6 @@ export interface AgentRun {
   outputSchema?: Record<string, unknown>
   /** 所属管家任务单 id（管家派发的后台任务；普通委托为空） */
   jobId?: string
-  /** 管家任务单标题（执行会话作为顶层任务时的会话标题） */
-  taskTitle?: string
 }
 
 export interface LaunchSubAgentInput {
@@ -94,8 +92,6 @@ export interface LaunchSubAgentInput {
   outputSchema?: Record<string, unknown>
   /** 所属管家任务单 id */
   jobId?: string
-  /** 管家任务单标题（执行会话作为顶层任务时的会话标题） */
-  taskTitle?: string
   /** 跳过员工委托设置校验（管家等高于员工体系的主管） */
   bypassDelegationSettings?: boolean
 }

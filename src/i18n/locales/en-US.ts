@@ -149,7 +149,6 @@ export default {
       untitled: 'Untitled job',
       stop: 'Stop job',
       stopHint: 'Stop manually and keep current results',
-      jump: 'Open in Tasks',
       delivery: 'Delivery',
       empty: 'No jobs yet',
       emptyHint: 'Jobs you arrange in the chat will appear here',

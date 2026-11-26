@@ -237,23 +237,6 @@ class ButlerChatService {
     return this.jobService.getJobRuns(jobId)
   }
 
-  /** 任务看板：与主窗口任务一一对应的任务列表 */
-  listTasks(limit = 60) {
-    this.init()
-    return this.jobService.listTasks(limit)
-  }
-
-  /** 停止看板中的单个任务 */
-  cancelTask(jobId: string, runId: string) {
-    this.init()
-    return this.jobService.cancelTask(jobId, runId)
-  }
-
-  /** 主窗口删除任务后同步清理管家执行记录 */
-  syncConversationsDeleted(): void {
-    this.jobService.syncConversationsDeleted()
-  }
-
   ackJob(jobId: string): ButlerJob | null {
     this.init()
     return this.jobService.markDelivered(jobId)
