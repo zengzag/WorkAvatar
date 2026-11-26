@@ -94,17 +94,4 @@ export class SecureKeyStorage {
   async deleteSearchApiKey(providerId: string): Promise<void> {
     this.deleteSecret(searchApiKeyName(providerId))
   }
-
-  /** 插件私有密钥（services.secrets）：按插件 id 隔离，同样加密存放 */
-  async savePluginSecret(pluginId: string, key: string, value: string): Promise<void> {
-    this.saveSecret(`plugin_secret_${pluginId}_${key}`, value)
-  }
-
-  async getPluginSecret(pluginId: string, key: string): Promise<string | null> {
-    return this.getSecret(`plugin_secret_${pluginId}_${key}`)
-  }
-
-  async deletePluginSecret(pluginId: string, key: string): Promise<void> {
-    this.deleteSecret(`plugin_secret_${pluginId}_${key}`)
-  }
 }

@@ -12,18 +12,13 @@ import type {
 /** 宿主服务依赖（由 plugin-host 注入真实单例，测试注入 mock） */
 export interface DataAccessDeps {
   workspace: {
-    getAllConversationsWithEmployee(params?: { limit?: number; offset?: number; employee_ids?: string[]; kind?: string }): unknown[]
+    getAllConversationsWithEmployee(params?: { limit?: number; offset?: number; employee_ids?: string[] }): unknown[]
     getConversation(id: string): unknown
     /** 返回某对话的全部消息（消息行存储读取；无则返回 []） */
     getConversationMessages(conversationId: string): unknown[]
-    /** 追加 / 更新单条消息（共享主会话入口使用） */
-    appendConversationMessage(conversationId: string, message: Record<string, unknown>): number
-    upsertConversationMessage(conversationId: string, message: Record<string, unknown>): number
     createConversation(employeeId: string, skillId?: string, title?: string, minimalMode?: boolean, parentConversationId?: string): unknown
     updateConversation(id: string, data: Record<string, unknown>): boolean
     deleteConversation(id: string): unknown
-    /** 获取/创建管家唯一主会话（共享入口） */
-    ensureOneAvatarConversation(): { conversationId: string; employeeId: string }
     getEmployeeList(): unknown[]
     getEmployee(id: string): unknown
     createEmployee(name: string, description?: string, profileJson?: string, rules?: string): unknown
@@ -92,8 +87,7 @@ export function createDataAccessService(deps: DataAccessDeps) {
       switch (entity) {
         case 'conversations': {
           const employeeIds = getEmployeeIdsFilter(filter)
-          const kind = typeof filter?.kind === 'string' ? filter.kind : undefined
-          const rows = deps.workspace.getAllConversationsWithEmployee({ limit, offset, employee_ids: employeeIds, kind })
+          const rows = deps.workspace.getAllConversationsWithEmployee({ limit, offset, employee_ids: employeeIds })
           return rows as T[]
         }
         case 'employees': {
@@ -159,8 +153,6 @@ export function createDataAccessService(deps: DataAccessDeps) {
               if (!id) throw new Error('删除 conversation 需要 id')
               return deps.workspace.deleteConversation(id) as T
             }
-            case 'ensure-oneavatar':
-              return deps.workspace.ensureOneAvatarConversation() as T
             default:
               throw new Error(`不支持的 conversation 操作: ${op}`)
           }
@@ -232,14 +224,8 @@ export function createDataAccessService(deps: DataAccessDeps) {
         }
         case 'settings':
           throw new Error('settings 为只读实体，不支持写操作')
-        case 'messages': {
-          const conversationId = String(payload.conversationId ?? payload.conversation_id ?? '')
-          const message = payload.message as Record<string, unknown> | undefined
-          if (!conversationId || !message?.id) throw new Error('messages 写操作需要 conversationId 与 message.id')
-          if (op === 'append') return deps.workspace.appendConversationMessage(conversationId, message) as T
-          if (op === 'upsert') return deps.workspace.upsertConversationMessage(conversationId, message) as T
-          throw new Error(`不支持的 messages 操作: ${op}`)
-        }
+        case 'messages':
+          throw new Error('messages 为只读实体，不支持写操作')
         default:
           throw new Error(`未知数据实体: ${entity}`)
       }

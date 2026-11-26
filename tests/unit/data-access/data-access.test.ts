@@ -7,12 +7,9 @@ function makeDeps(overrides: Partial<DataAccessDeps> = {}): DataAccessDeps {
       getAllConversationsWithEmployee: vi.fn(() => [{ id: 'c1', title: '对话1' }]),
       getConversation: vi.fn(() => ({ id: 'c1' })),
       getConversationMessages: vi.fn(() => [{ role: 'user', content: '你好' }]),
-      appendConversationMessage: vi.fn(() => 1),
-      upsertConversationMessage: vi.fn(() => 1),
       createConversation: vi.fn(() => ({ id: 'new-conv' })),
       updateConversation: vi.fn(() => true),
       deleteConversation: vi.fn(() => ({ ok: true })),
-      ensureOneAvatarConversation: vi.fn(() => ({ conversationId: 'oa-main', employeeId: 'oneavatar:main' })),
       getEmployeeList: vi.fn(() => [{ id: 'e1', name: '员工1' }]),
       getEmployee: vi.fn(() => ({ id: 'e1' })),
       createEmployee: vi.fn(() => ({ id: 'new-emp' })),
@@ -47,7 +44,7 @@ describe('createDataAccessService.query', () => {
     const svc = createDataAccessService(deps)
     const rows = await svc.query('conversations', { limit: 10 })
     expect(rows).toEqual([{ id: 'c1', title: '对话1' }])
-    expect(deps.workspace.getAllConversationsWithEmployee).toHaveBeenCalledWith({ limit: 10, offset: undefined, employee_ids: undefined, kind: undefined })
+    expect(deps.workspace.getAllConversationsWithEmployee).toHaveBeenCalledWith({ limit: 10, offset: undefined, employee_ids: undefined })
   })
 
   it('conversations 支持 employee_ids 过滤', async () => {
@@ -347,19 +344,9 @@ describe('messages 实体（只读）', () => {
     await expect(svc.query('messages', {})).rejects.toThrow('conversationId')
   })
 
-  it('mutate 支持 append / upsert（共享主会话写入）', async () => {
+  it('mutate 一律拒绝（只读）', async () => {
     const deps = makeDeps()
     const svc = createDataAccessService(deps)
-    await svc.mutate('messages', 'append', { conversationId: 'c1', message: { id: 'm1' } })
-    expect(deps.workspace.appendConversationMessage).toHaveBeenCalledWith('c1', { id: 'm1' })
-    await svc.mutate('messages', 'upsert', { conversationId: 'c1', message: { id: 'm1' } })
-    expect(deps.workspace.upsertConversationMessage).toHaveBeenCalledWith('c1', { id: 'm1' })
-  })
-
-  it('mutate 缺参数或未知操作拒绝', async () => {
-    const deps = makeDeps()
-    const svc = createDataAccessService(deps)
-    await expect(svc.mutate('messages', 'append', {})).rejects.toThrow('conversationId')
-    await expect(svc.mutate('messages', 'delete', { conversationId: 'c1', message: { id: 'm1' } })).rejects.toThrow('不支持的 messages 操作')
+    await expect(svc.mutate('messages', 'create', {})).rejects.toThrow('messages 为只读实体')
   })
 })
