@@ -6,8 +6,9 @@ import AttachmentService from '../services/attachment.service'
 import { safeHandle } from './_shared'
 
 export function registerAttachmentHandlers() {
-  safeHandle(IPC_CHANNELS.ATTACHMENT_SAVE_DATA_URLS, (dataUrls: string[]) => {
-    const refs = (Array.isArray(dataUrls) ? dataUrls : []).map(d => AttachmentService.getInstance().saveDataUrl(d))
+  safeHandle(IPC_CHANNELS.ATTACHMENT_SAVE_DATA_URLS, async (dataUrls: string[]) => {
+    const list = Array.isArray(dataUrls) ? dataUrls : []
+    const refs = await Promise.all(list.map(d => AttachmentService.getInstance().saveDataUrlWithLlmVariant(d)))
     return { refs }
   })
 

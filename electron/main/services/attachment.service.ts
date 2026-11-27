@@ -61,6 +61,19 @@ const LRU_MAX_BYTES = 32 * 1024 * 1024
 /** GC 保护：24 小时内新落盘的附件不清理（防止误删未发送的草稿附件、跨会话竞争） */
 const PRUNE_MIN_AGE_MS = 24 * 60 * 60 * 1000
 
+/** LLM 变体：长边上限（对齐 Claude 视觉上限，避免 provider 再次降采样） */
+const LLM_IMAGE_MAX_EDGE = 1568
+/** LLM 变体：总像素上限（约 1.15MP，覆盖主流视觉模型的有效分辨率） */
+const LLM_IMAGE_MAX_PIXELS = 1_150_000
+/** LLM 变体 WebP 质量：界面截图 q80 仍可辨认小字，体积通常为原 PNG 的 1/5~1/10 */
+const LLM_IMAGE_WEBP_QUALITY = 80
+/** 小于该体积不重编码，避免小图/已压缩图白忙或变大 */
+const LLM_IMAGE_SKIP_BYTES = 64 * 1024
+/** 变体并发上限：避免一次发送大量历史图时压缩任务打满 CPU */
+const LLM_IMAGE_MAX_CONCURRENCY = 2
+const LLM_VARIANT_EXT = 'webp'
+const LLM_VARIANT_PATTERN = /^([a-f0-9]{64})\.llm\.(webp|jpg|jpeg|png)$/
+
 export interface ResolvedAttachment {
   mimeType: string
   base64: string
@@ -140,6 +153,10 @@ class AttachmentService {
   /** 引用 → 文件内容 LRU 缓存（LLM 每轮请求都要读历史图片） */
   private cache = new Map<string, Buffer>()
   private cacheBytes = 0
+  /** 变体生成中的任务：同一 hash 只跑一次 */
+  private variantTasks = new Map<string, Promise<void>>()
+  private variantRunning = 0
+  private variantWaiters: Array<() => void> = []
   private orphanPruneTimer: NodeJS.Timeout | null = null
   private prunning = false
 
@@ -165,6 +182,138 @@ class AttachmentService {
     const match = ATTACHMENT_REF_PATTERN.exec(ref)
     if (!match) return null
     return this.filePathFor(match[1], match[2])
+  }
+
+  /** 引用对应的 LLM 压缩变体路径；非法引用 / SVG 返回 null */
+  getLlmVariantPathFromRef(ref: string): string | null {
+    const match = ATTACHMENT_REF_PATTERN.exec(ref)
+    if (!match || match[2] === 'svg') return null
+    return this.variantPathFor(match[1])
+  }
+
+  private variantPathFor(hash: string): string {
+    return path.join(this.getDir(), hash.slice(0, 2), `${hash}.llm.${LLM_VARIANT_EXT}`)
+  }
+
+  /** 按 key 读取并维护 LRU；文件不存在返回 null */
+  private getCachedBuffer(key: string, filePath: string): Buffer | null {
+    let buffer = this.cache.get(key)
+    if (buffer) {
+      // LRU 触碰
+      this.cache.delete(key)
+      this.cache.set(key, buffer)
+      return buffer
+    }
+    if (!fs.existsSync(filePath)) return null
+    buffer = fs.readFileSync(filePath)
+    this.cache.set(key, buffer)
+    this.cacheBytes += buffer.length
+    while (this.cacheBytes > LRU_MAX_BYTES && this.cache.size > 1) {
+      const oldest = this.cache.keys().next().value as string
+      const oldestBuf = this.cache.get(oldest)
+      this.cache.delete(oldest)
+      this.cacheBytes -= oldestBuf?.length || 0
+    }
+    return buffer
+  }
+
+  /** 生成 LLM 专用变体：长边/像素受限 + WebP 重编码；原图保留给界面/复制/导出。
+   *  失败、格式不支持或压缩后反而更大时静默回退原图。 */
+  private async compressLlmVariant(ref: string): Promise<void> {
+    const match = ATTACHMENT_REF_PATTERN.exec(ref)
+    if (!match) return
+    const [, hash, ext] = match
+    if (ext === 'svg') return
+    const variantPath = this.variantPathFor(hash)
+    if (fs.existsSync(variantPath)) return
+    const originalPath = this.filePathFor(hash, ext)
+    if (!fs.existsSync(originalPath)) return
+
+    const original = await fs.promises.readFile(originalPath)
+    if (original.length <= LLM_IMAGE_SKIP_BYTES) return
+
+    const sharpMod = await import('sharp')
+    const sharp = (sharpMod as unknown as { default: (input: Buffer, options?: any) => any }).default
+    const meta = await sharp(original, { animated: false, failOn: 'none' }).metadata()
+    const rawWidth = Number(meta?.width) || 0
+    const rawHeight = Number(meta?.height) || 0
+    if (rawWidth <= 0 || rawHeight <= 0) return
+    // EXIF 方向 5-8 表示旋转 90°，旋转后宽高互换
+    const rotated = Number(meta?.orientation) >= 5
+    const width = rotated ? rawHeight : rawWidth
+    const height = rotated ? rawWidth : rawHeight
+    const scale = Math.min(
+      1,
+      LLM_IMAGE_MAX_EDGE / Math.max(width, height),
+      Math.sqrt(LLM_IMAGE_MAX_PIXELS / (width * height)),
+    )
+
+    let pipeline = sharp(original, { animated: false, failOn: 'none' }).rotate()
+    if (scale < 1) {
+      pipeline = pipeline.resize({
+        width: Math.max(1, Math.floor(width * scale)),
+        height: Math.max(1, Math.floor(height * scale)),
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+    }
+    const compressed = await pipeline.webp({ quality: LLM_IMAGE_WEBP_QUALITY, effort: 4 }).toBuffer()
+    if (!compressed || compressed.length === 0 || compressed.length >= original.length * 0.95) return
+
+    const dir = path.dirname(variantPath)
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+    const tmpPath = `${variantPath}.${process.pid}.${Date.now()}.tmp`
+    await fs.promises.writeFile(tmpPath, compressed)
+    await fs.promises.rename(tmpPath, variantPath)
+  }
+
+  private async withVariantSlot<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.variantRunning >= LLM_IMAGE_MAX_CONCURRENCY) {
+      await new Promise<void>(resolve => this.variantWaiters.push(resolve))
+    }
+    this.variantRunning++
+    try {
+      return await fn()
+    } finally {
+      this.variantRunning--
+      this.variantWaiters.shift()?.()
+    }
+  }
+
+  /** 确保引用已有 LLM 变体（失败静默，原图仍是兜底） */
+  async ensureLlmVariant(ref: string): Promise<void> {
+    const variantPath = this.getLlmVariantPathFromRef(ref)
+    if (!variantPath || fs.existsSync(variantPath)) return
+    const match = ATTACHMENT_REF_PATTERN.exec(ref)
+    if (!match) return
+    // 按 hash 去重：同一份字节即使以不同扩展名引用，也只生成一次
+    const taskKey = match[1]
+    const existing = this.variantTasks.get(taskKey)
+    if (existing) return existing
+    const task = this.withVariantSlot(() => this.compressLlmVariant(ref)).catch((err: any) => {
+      logger.warn('compress image variant failed:', ref, err?.message || err)
+    })
+    this.variantTasks.set(taskKey, task)
+    try {
+      await task
+    } finally {
+      this.variantTasks.delete(taskKey)
+    }
+  }
+
+  /** 请求链路懒压缩：历史图片首次发送时后台生成变体，本次仍回退原图 */
+  private scheduleLlmVariant(ref: string): void {
+    void this.ensureLlmVariant(ref)
+  }
+
+  /** 收集引用集合中的 hash（同 hash 可能以不同扩展名引用） */
+  private collectRefHashes(refs: Iterable<string>): Set<string> {
+    const hashes = new Set<string>()
+    for (const ref of refs) {
+      const match = ATTACHMENT_REF_PATTERN.exec(ref)
+      if (match) hashes.add(match[1])
+    }
+    return hashes
   }
 
   /** base64 data URL 落盘，返回引用；非法数据/写盘失败返回 null（调用方回退原 data URL） */
@@ -193,31 +342,31 @@ class AttachmentService {
     }
   }
 
-  /** 读取引用对应的图片；文件丢失/读失败返回 null（不抛异常） */
+  /** 保存原图并生成 LLM 压缩变体；变体失败不影响原图可用 */
+  async saveDataUrlWithLlmVariant(dataUrl: string): Promise<string | null> {
+    const ref = this.saveDataUrl(dataUrl)
+    if (!ref) return null
+    await this.ensureLlmVariant(ref)
+    return ref
+  }
+
+  /** 读取引用对应的图片（优先 LLM 压缩变体）；文件丢失/读失败返回 null（不抛异常） */
   resolve(ref: string): ResolvedAttachment | null {
     try {
       const match = ATTACHMENT_REF_PATTERN.exec(ref)
       if (!match) return null
       const hash = match[1]
       const ext = match[2]
-      const filePath = this.filePathFor(hash, ext)
-      let buffer = this.cache.get(ref)
-      if (buffer) {
-        // LRU 触碰
-        this.cache.delete(ref)
-        this.cache.set(ref, buffer)
-      } else {
-        if (!fs.existsSync(filePath)) return null
-        buffer = fs.readFileSync(filePath)
-        this.cache.set(ref, buffer)
-        this.cacheBytes += buffer.length
-        while (this.cacheBytes > LRU_MAX_BYTES && this.cache.size > 1) {
-          const oldest = this.cache.keys().next().value as string
-          const oldestBuf = this.cache.get(oldest)
-          this.cache.delete(oldest)
-          this.cacheBytes -= oldestBuf?.length || 0
-        }
+
+      const variant = this.getCachedBuffer(`llm:${ref}`, this.variantPathFor(hash))
+      if (variant) {
+        return { mimeType: 'image/webp', base64: variant.toString('base64') }
       }
+
+      const buffer = this.getCachedBuffer(`orig:${ref}`, this.filePathFor(hash, ext))
+      if (!buffer) return null
+      // 历史图片首次进入请求时后台压缩，下一轮请求起改用变体
+      if (ext !== 'svg') this.scheduleLlmVariant(ref)
       return { mimeType: MIME_BY_EXT[ext] || 'application/octet-stream', base64: buffer.toString('base64') }
     } catch (err: any) {
       logger.warn('resolve attachment failed:', ref, err?.message || err)
@@ -244,14 +393,25 @@ class AttachmentService {
   pruneRefs(candidates: string[]): void {
     try {
       const referenced = this.collectAllRefs()
+      const referencedHashes = this.collectRefHashes(referenced)
       let removed = 0
       for (const ref of candidates) {
         if (referenced.has(ref) || this.sessionSaved.has(ref)) continue
+        const match = ATTACHMENT_REF_PATTERN.exec(ref)
+        // 同 hash 的其他扩展名仍被引用：保留共享的原图/变体
+        if (match && referencedHashes.has(match[1])) continue
         const filePath = this.getFilePathFromRef(ref)
         if (filePath && fs.existsSync(filePath)) {
           try { fs.unlinkSync(filePath); removed++ } catch { /* ignore */ }
         }
-        this.cache.delete(ref)
+        this.cache.delete(`orig:${ref}`)
+        this.cache.delete(`llm:${ref}`)
+        if (match) {
+          const variantPath = this.variantPathFor(match[1])
+          if (fs.existsSync(variantPath)) {
+            try { fs.unlinkSync(variantPath) } catch { /* ignore */ }
+          }
+        }
       }
       if (removed > 0) logger.info(`对话删除后清理附件 ${removed} 个`)
     } catch (err: any) {
@@ -282,12 +442,14 @@ class AttachmentService {
     return refs
   }
 
-  /** 启动 GC：删除磁盘上无引用且超过 24h 的孤儿附件 */
+  /** 启动 GC：删除磁盘上无引用且超过 24h 的孤儿附件（含 LLM 变体） */
   gcOrphans(): void {
     if (this.prunning) return
     this.prunning = true
     try {
       const referenced = this.collectAllRefs()
+      const referencedHashes = this.collectRefHashes(referenced)
+      const sessionHashes = this.collectRefHashes(this.sessionSaved)
       const dir = this.getDir()
       const cutoff = Date.now() - PRUNE_MIN_AGE_MS
       let removed = 0
@@ -297,6 +459,17 @@ class AttachmentService {
         try { stats = fs.statSync(shardPath) } catch { continue }
         if (!stats.isDirectory()) continue
         for (const name of fs.readdirSync(shardPath)) {
+          // LLM 变体：按 hash 判断原图是否仍被引用
+          const variantMatch = LLM_VARIANT_PATTERN.exec(name)
+          if (variantMatch) {
+            if (referencedHashes.has(variantMatch[1]) || sessionHashes.has(variantMatch[1])) continue
+            const variantPath = path.join(shardPath, name)
+            let variantStat
+            try { variantStat = fs.statSync(variantPath) } catch { continue }
+            if (!variantStat.isFile() || variantStat.mtimeMs > cutoff) continue
+            try { fs.unlinkSync(variantPath); removed++ } catch { /* ignore */ }
+            continue
+          }
           if (!ATTACHMENT_REF_PATTERN.test(`wa-attachment://local/${name}`)) continue
           const filePath = path.join(shardPath, name)
           let stat
@@ -304,8 +477,16 @@ class AttachmentService {
           if (!stat.isFile()) continue
           if (stat.mtimeMs > cutoff) continue
           const ref = `wa-attachment://local/${name}`
-          if (referenced.has(ref) || this.sessionSaved.has(ref)) continue
+          const hashMatch = ATTACHMENT_REF_PATTERN.exec(ref)
+          if (!hashMatch) continue
+          // 同 hash（可能不同扩展名）仍被引用时保留原图与变体
+          if (referencedHashes.has(hashMatch[1]) || sessionHashes.has(hashMatch[1])) continue
           try { fs.unlinkSync(filePath); removed++ } catch { /* ignore */ }
+          // 原图被清理时同步清理对应变体
+          const variantPath = this.variantPathFor(hashMatch[1])
+          if (fs.existsSync(variantPath)) {
+            try { fs.unlinkSync(variantPath); removed++ } catch { /* ignore */ }
+          }
         }
       }
       if (removed > 0) logger.info(`附件 GC：清理无引用文件 ${removed} 个`)
