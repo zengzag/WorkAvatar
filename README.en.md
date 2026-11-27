@@ -77,8 +77,6 @@ The app ships with a set of optional plugins, imported, enabled or removed from 
 | **Voice Recognition** | Offline recognition via sherpa-onnx, transcribing while recording and generating meeting minutes afterwards. |
 | **Task Templates & Automation** | Build multi-step workflows on a canvas with review, condition, loop, parallel and human nodes; a failing review sends the work back for another round. The same plugin also runs employee tasks on a daily, working-day, weekly, monthly or yearly schedule, retrying on failure and notifying you. |
 | **Image Studio** | Slide, research and architecture visuals with purpose presets and prompt optimization, working with Volcengine Seedream, Qwen Image and OpenAI GPT Image. |
-| **Data Model** | Visual table / field / relationship modeling with DBML import and export. |
-| **Word Editor** | Import docx, rich-text editing, AI rewrite in chat and version snapshots, exporting to docx / PDF. |
 | **Skill Hub** | Deep research, draw.io diagrams, scientific figure prompts and defense decks, assignable to employees. |
 | **AI Assistant Hub** | Opens third-party AI sites such as Doubao and DeepSeek inside the app with isolated login state per site. Subject to each site's own terms. |
 
