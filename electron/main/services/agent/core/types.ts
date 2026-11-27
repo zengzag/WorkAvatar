@@ -73,6 +73,8 @@ export interface AgentConfig {
   trimLowWaterTokens?: number
   /** 采样 / 传输设置（temperature、max_tokens、top_p、penalties、thinking budget、超时、附加头/体） */
   stream?: AgentStreamSettings
+  /** LLM 请求失败重试间隔（毫秒），默认 [5000, 10000, 30000]；空数组表示不重试 */
+  llmRetryDelaysMs?: number[]
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'

@@ -27,6 +27,7 @@ import LLMLoggerService from '../../llm-logger.service'
 import { describeImageForLog } from '../../attachment.service'
 import { buildPiModel, normalizeApiFormat, resolvePiApi, resolvePiStreamFn } from './api-format'
 import { buildPiStreamOptions } from './pi-stream-options'
+import { withLlmRetry } from './llm-retry'
 
 const now = () => Date.now()
 
@@ -199,6 +200,10 @@ export class PiAIProvider implements ILLMProvider {
   }
 
   async chat(messages: LLMMessage[], tools?: any[], options?: LLMCallOptions): Promise<LLMResponse> {
+    return withLlmRetry(() => this.chatOnce(messages, tools, options), { signal: options?.signal })
+  }
+
+  private async chatOnce(messages: LLMMessage[], tools?: any[], options?: LLMCallOptions): Promise<LLMResponse> {
     const startTime = Date.now()
     const logSource = options?.logSource || 'agent'
     const { systemPrompt, piMessages } = toPiMessages(messages, this.config.providerType, this.config.model, this.config.apiFormat)
@@ -282,6 +287,16 @@ export class PiAIProvider implements ILLMProvider {
     signal?: AbortSignal,
     options?: LLMCallOptions,
   ): Promise<LLMResponse> {
+    return withLlmRetry(() => this.chatStreamOnce(messages, tools, callbacks, signal, options), { signal })
+  }
+
+  private async chatStreamOnce(
+    messages: LLMMessage[],
+    tools: any[],
+    callbacks: LLMStreamCallbacks,
+    signal?: AbortSignal,
+    options?: LLMCallOptions,
+  ): Promise<LLMResponse> {
     const startTime = Date.now()
     const logSource = options?.logSource || 'agent'
     const { systemPrompt, piMessages } = toPiMessages(messages, this.config.providerType, this.config.model, this.config.apiFormat)
@@ -306,13 +321,21 @@ export class PiAIProvider implements ILLMProvider {
     // 累积 toolCall 增量，按 contentIndex 聚合
     const accumulated: Record<number, { id: string; name: string; arguments: string }> = {}
     let finalMessage: PiAssistantMessage | undefined
+    // 已向调用方输出过内容后不再重试，避免重复内容
+    let emitted = false
+    const trackedCallbacks: LLMStreamCallbacks = {
+      onChunk: (chunk) => { emitted = true; callbacks.onChunk(chunk) },
+      onThought: (thought) => { emitted = true; callbacks.onThought(thought) },
+      onToolCall: (toolCalls) => { emitted = true; callbacks.onToolCall(toolCalls) },
+      onToolCallDelta: (delta) => { emitted = true; callbacks.onToolCallDelta?.(delta) },
+    }
 
     try {
       const eventStream = resolvePiStreamFn(this.config.apiFormat)(piModel, context, streamOptions)
 
       for await (const event of eventStream) {
         if (signal?.aborted) break
-        this.handleStreamEvent(event, callbacks, accumulated)
+        this.handleStreamEvent(event, trackedCallbacks, accumulated)
         if (event.type === 'done') {
           finalMessage = event.message
         }
@@ -382,7 +405,9 @@ export class PiAIProvider implements ILLMProvider {
         },
         error: error.message,
       })
-      throw this.wrapError(error)
+      const wrapped = this.wrapError(error)
+      if (emitted) (wrapped as any).retryable = false
+      throw wrapped
     }
   }
 
@@ -527,10 +552,8 @@ export class PiAIProvider implements ILLMProvider {
 
   private wrapError(error: any): Error {
     const status = error?.status || 0
-    const retryable = status === 429 || status >= 500
     const err = new Error(`LLM call failed: ${error.message || error}`)
     ;(err as any).status = status || undefined
-    ;(err as any).retryable = retryable
     return err
   }
 }

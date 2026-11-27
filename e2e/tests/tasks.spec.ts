@@ -84,7 +84,8 @@ test.describe('任务对话工作台', () => {
     const tasks = new TasksPage(window)
     await tasks.expectReady()
 
-    app.mock.failNext(1)
+    // 用不可重试的 400 直接进入失败态（500 会被自动重试消耗掉）
+    app.mock.failNext(1, 400)
     await tasks.send('请回复一条可重试的消息')
 
     const retry = window.getByTestId('message-retry')
@@ -93,6 +94,24 @@ test.describe('任务对话工作台', () => {
     await retry.click()
     await expect(retry).toHaveCount(0, { timeout: 45_000 })
     await expect(tasks.assistantMessages.last()).toContainText('E2E 回复', { timeout: 45_000 })
+  })
+
+  test('异常场景：临时失败自动重试后成功，无需手动重试', async ({ app }) => {
+    const { window } = app
+    const tasks = new TasksPage(window)
+    await tasks.expectReady()
+
+    app.mock.failNext(1)
+    await tasks.send('请回复一条临时失败后自动重试的消息')
+
+    await expect(tasks.assistantMessages.last()).toContainText('E2E 回复', { timeout: 60_000 })
+    await expect(window.getByTestId('message-retry')).toHaveCount(0)
+    await tasks.waitForIdle()
+
+    // 首次失败 + 自动重试成功 = 至少两次对话请求
+    const conversationRequests = app.mock.requests.filter((request) => request.body?.stream === true
+      && !JSON.stringify(request.body?.messages?.[0]?.content || '').includes('title generator'))
+    expect(conversationRequests.length).toBeGreaterThanOrEqual(2)
   })
 
   test('纯对话模式首次发送后冻结执行模式，且请求不携带工具', async ({ app }) => {
