@@ -62,7 +62,6 @@ export type {
   SettingsSetParams,
   AppShowOpenDialogParams,
   AppShowSaveDialogParams,
-  DetectedFilePath,
   StorageCategoryKey,
   StorageCategoryUsage,
   StorageUsageResult,

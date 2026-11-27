@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useMemo, useRef, useCallback, useState, useEffect, memo } from 'react'
 import { getProviderModels, DOMESTIC_PROVIDERS, LOCAL_PROVIDERS, supportsReasoningEffort, supportsThinking } from '../../utils/llm'
 import { getDirName } from '../../utils/format'
+import { splitMessageMarkers, getBaseName } from '../../utils/message-markers'
 import { PluginViewSlot } from '../../plugins/view-slot'
 import { useTaskPermissionStore } from '../../stores/task-permission.store'
 import EmployeeAvatar from '../common/EmployeeAvatar'
@@ -110,8 +111,12 @@ const escapeHtml = (s: string) =>
 
 const textToHtml = (s: string) => escapeHtml(s).replace(/\n/g, '<br>')
 
-/** 文本里出现斜杠才可能包含绝对路径，避免每次粘贴都走一次 IPC 探测 */
-const MAYBE_PATH_RE = /[\\/]/
+/** 从图片引用推断展示名（data URL 统一用 image.png） */
+const getImageName = (src: string): string => {
+  if (src.startsWith('data:')) return 'image.png'
+  const base = src.split('?')[0].split(/[\\/]/).pop() || ''
+  return base.includes('.') ? base : 'image.png'
+}
 
 /**
  * 将包含文件令牌的编辑器内容，转换为最终发送给 LLM 的纯文本（文件令牌替换为绝对路径）
@@ -966,54 +971,43 @@ const ChatInput: React.FC<{
     emitDraftChange()
   }, [emitDraftChange])
 
-  /** 粘贴文本：把其中真实存在的文件/文件夹路径转成令牌，其余文字保持原样 */
-  const insertTextWithFilePaths = useCallback(async (text: string) => {
+  /** 粘贴文本：把 <path>/<image> 标记还原成文件令牌与图片附件，其余文字保持原样 */
+  const insertTextWithFilePaths = useCallback((text: string) => {
     const editor = editorRef.current
     if (!editor) return
-    editor.focus()
-    const sel = window.getSelection()
-    const savedRange = sel && sel.rangeCount > 0 && editor.contains(sel.getRangeAt(0).commonAncestorContainer)
-      ? sel.getRangeAt(0).cloneRange()
-      : null
     const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-
-    let detected: Array<{ start: number; end: number; path: string; name: string }> = []
-    if (MAYBE_PATH_RE.test(normalized)) {
-      try {
-        const result = await window.electronAPI.app.detectFilePaths(normalized)
-        detected = Array.isArray(result) ? result : []
-      } catch { detected = [] }
-    }
-
-    // 异步探测期间焦点可能变化，优先恢复到粘贴时的选区
-    if (savedRange && editor.contains(savedRange.commonAncestorContainer)) {
-      const currentSel = window.getSelection()
-      currentSel?.removeAllRanges()
-      currentSel?.addRange(savedRange)
-    }
-    editor.focus()
-
-    if (detected.length === 0) {
+    const parts = splitMessageMarkers(normalized)
+    if (!parts) {
       insertPlainTextAtCursor(normalized)
       return
     }
 
-    const parts: string[] = []
-    let cursor = 0
-    for (const item of detected) {
-      if (item.start > cursor) parts.push(textToHtml(normalized.slice(cursor, item.start)))
-      const tokenEl = createFileTokenElement(genFileId(), item.name, item.path, token)
-      parts.push(`${tokenEl.outerHTML}\u200B`)
-      cursor = item.end
-    }
-    if (cursor < normalized.length) parts.push(textToHtml(normalized.slice(cursor)))
+    const imageUrls = parts.filter((part) => part.type === 'image').map((part) => part.value)
+    const contentParts = parts.filter((part) => part.type !== 'image')
 
-    document.execCommand('insertHTML', false, parts.join(''))
-    editor.querySelectorAll(`.${FILE_TOKEN_CLASS}`).forEach(node => {
-      bindFileTokenElement(node as HTMLElement, token, removeFileById)
-    })
+    editor.focus()
+    const html = contentParts.map((part) => {
+      if (part.type === 'text') return textToHtml(part.value)
+      const tokenEl = createFileTokenElement(genFileId(), getBaseName(part.value), part.value, token)
+      return `${tokenEl.outerHTML}\u200B`
+    }).join('')
+    if (html) {
+      document.execCommand('insertHTML', false, html)
+      editor.querySelectorAll(`.${FILE_TOKEN_CLASS}`).forEach(node => {
+        bindFileTokenElement(node as HTMLElement, token, removeFileById)
+      })
+    }
+
+    if (imageUrls.length > 0) {
+      const restored: AttachedImage[] = imageUrls.map((src, index) => ({
+        id: `img_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 6)}`,
+        dataUrl: src,
+        name: getImageName(src),
+      }))
+      onImagesChange([...attachedImagesRef.current, ...restored])
+    }
     emitDraftChange()
-  }, [insertPlainTextAtCursor, token, removeFileById, emitDraftChange])
+  }, [insertPlainTextAtCursor, token, removeFileById, emitDraftChange, onImagesChange])
 
   const handlePaste = useCallback((e: React.ClipboardEvent) => {
     const items = e.clipboardData?.items
@@ -1066,11 +1060,11 @@ const ChatInput: React.FC<{
     }
 
     // 非图片/文件场景：拦截默认粘贴，仅插入纯文本，去除 Word 等复制的富文本格式；
-    // 文本中真实存在的文件/文件夹路径自动还原成文件令牌
+    // 文本中的 <path> 标记自动还原成文件令牌
     const text = e.clipboardData?.getData('text/plain')
     if (text != null) {
       e.preventDefault()
-      void insertTextWithFilePaths(text)
+      insertTextWithFilePaths(text)
     }
   }, [onImagesChange, insertFileTokenAtCursor, insertTextWithFilePaths])
 
@@ -1211,7 +1205,7 @@ const ChatInput: React.FC<{
     if (texts.length > 0) {
       // 有选区时按选区替换插入，否则回到编辑器光标处追加
       if (!restoreEditorSelection()) editor.focus()
-      void insertTextWithFilePaths(texts.join('\n'))
+      insertTextWithFilePaths(texts.join('\n'))
     }
   }, [onImagesChange, insertTextWithFilePaths, restoreEditorSelection])
 

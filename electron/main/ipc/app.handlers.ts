@@ -15,7 +15,6 @@ import type {
 import type DatabaseService from '../services/database.service'
 import PathService from '../services/path.service'
 import { resolveDialogDefaultPath, rememberDialogPath } from '../services/dialog-path'
-import { detectFilePaths } from '../services/file-path-detect'
 import { LoggerBackend } from '../services/logger'
 import LLMLoggerService from '../services/llm-logger.service'
 import TabWindowService from '../services/tab-window.service'
@@ -277,10 +276,6 @@ export function registerAppHandlers(
     rememberDialogPath(result.filePath)
     return result
   })
-
-  // 粘贴文本中识别真实存在的文件/文件夹路径（渲染层据此把路径还原成文件令牌）
-  safeHandle(IPC_CHANNELS.APP_DETECT_FILE_PATHS, (params: { text?: string }) =>
-    detectFilePaths(typeof params?.text === 'string' ? params.text : ''))
 
   safeHandle(IPC_CHANNELS.SETTINGS_GET, (params: SettingsGetParams) => {
     // API Key 由 SecureKeyStorage 专管（加密存储 + 后端解密），不开放给渲染层直读

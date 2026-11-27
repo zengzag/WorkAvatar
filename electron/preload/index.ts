@@ -23,7 +23,6 @@ import type {
   AttachmentCopyImageResult,
   AppShowOpenDialogParams,
   AppShowSaveDialogParams,
-  DetectedFilePath,
   StorageCategoryKey,
   LLMProviderCreateParams,
   LLMProviderUpdateParams,
@@ -300,9 +299,6 @@ const electronAPI = {
   app: {
     showOpenDialog: (params: AppShowOpenDialogParams) => ipcRenderer.invoke(IPC_CHANNELS.APP_SHOW_OPEN_DIALOG, params),
     showSaveDialog: (params: AppShowSaveDialogParams) => ipcRenderer.invoke(IPC_CHANNELS.APP_SHOW_SAVE_DIALOG, params),
-    // 粘贴文本中的文件/文件夹路径识别（只返回真实存在的路径）
-    detectFilePaths: (text: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.APP_DETECT_FILE_PATHS, { text }) as Promise<DetectedFilePath[]>,
     getDataDir: () => ipcRenderer.invoke(IPC_CHANNELS.PATH_GET_DATA_DIR),
     setDataDir: (newDir: string) => ipcRenderer.invoke(IPC_CHANNELS.PATH_SET_DATA_DIR, newDir),
     getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_VERSION),

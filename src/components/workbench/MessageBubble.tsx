@@ -28,6 +28,7 @@ import type { MessageWithThought } from './types'
 import { ensureSegments } from './types'
 import { markdownComponents } from './markdown-components'
 import { sanitizePluginIconHtml } from '../../utils/sanitize-icon'
+import { buildUserMessageCopyText } from '../../utils/message-markers'
 import { formatMessageDateTime } from '../../utils/format'
 import { resolveModelLabel, TokenUsageDisplay, SegmentList } from './message-shared'
 import GeneratedFilesBar from './GeneratedFilesBar'
@@ -421,10 +422,10 @@ const MessageBubble: React.FC<{
     [msg.role, msg.content]
   )
 
-  /** 复制文本：用户消息把文件令牌还原为路径，避免复制结果混入 <path> 标记 */
+  /** 复制文本：用户消息保留 <path> 标记并把图片追加为 <image> 标记，粘贴回输入框时精确还原 */
   const copyText = useMemo(
-    () => (msg.role === 'user' ? userContentParts.map(part => part.value).join('') : displayContent),
-    [msg.role, userContentParts, displayContent]
+    () => (msg.role === 'user' ? buildUserMessageCopyText(msg.content, msg.images) : displayContent),
+    [msg.role, msg.content, msg.images, displayContent]
   )
 
   // 本消息内包含的子任务（delegation 段），用于消息底部的子任务入口图标
