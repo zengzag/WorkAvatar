@@ -253,10 +253,11 @@ export class GenericAgent extends BaseAgent {
    * 在调用父类执行前，把动态上下文拆成两组：
    * 1) contextHead 稳定上下文：技能清单 / Capabilities / Delegation —— 锚定在 history 之前，
    *    首次构建后字节冻结，构成可复用的 KV cache 前缀；
-   * 2) requestTail 任务上下文：记忆 / 知识库范围 —— 作为「本次 run 首次请求末尾追加的文本」
-   *    注入，既不在 history 里，也不写入 pi 上下文。跨 run 重建 history 时前缀不会因它错位；
-   *    同一 run 的后续工具轮次不再重复注入（ask_user 返回后的请求会再次注入），避免每轮多出一段未缓存 token。
-   * 真实 query 始终独占末尾 user 消息，语义边界清晰。
+   * 2) requestTail 任务上下文：记忆 / 知识库范围 —— 只在本次 run 首次请求注入，
+   *    插在真实 query 之前、history 之后，既不在 history 里，也不写入 pi 上下文。
+   *    跨 run 重建 history 时前缀不会因它错位；同一 run 的后续工具轮次不再重复注入
+   *    （ask_user 返回后的请求会再次注入），避免每轮多出一段未缓存 token。
+   * 真实 query 始终是最后一条 user 消息，模型优先响应用户诉求。
    */
   private patchOptionsWithDynamicContext(options: AgentRunOptions): AgentRunOptions {
     const useSkills = options.useSkills !== false && !this.minimalMode

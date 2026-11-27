@@ -820,7 +820,7 @@ describe('runPiAgentLoop / 上下文截断与停止条件', () => {
     expect(out).toBe(msgs)
   })
 
-  it('requestTail 以 append-only user 消息追加在请求末尾（在循环提醒之前）', async () => {
+  it('requestTail 与循环提醒插在真实 user 消息之前，用户诉求保持最后', async () => {
     const harness = makeHarness()
     harness.params.requestTail = '[System-provided context · current task information]\n<workspace>/ws</workspace>'
     harness.params.getLoopReminder = () => '<system-reminder>todo</system-reminder>'
@@ -829,9 +829,9 @@ describe('runPiAgentLoop / 上下文截断与停止条件', () => {
     const out = config.convertToLlm([{ role: 'user', content: 'q' }]) as any[]
 
     expect(out).toHaveLength(3)
-    expect(out[0].content).toBe('q')
-    expect(out[1].content).toContain('<workspace>/ws</workspace>')
-    expect(out[2].content).toContain('<system-reminder>todo</system-reminder>')
+    expect(out[0].content).toContain('<workspace>/ws</workspace>')
+    expect(out[1].content).toContain('<system-reminder>todo</system-reminder>')
+    expect(out[2].content).toBe('q')
 
     // 同一个 run 的后续请求不再重复注入任务尾部（只保留循环提醒）
     const second = config.convertToLlm([{ role: 'user', content: 'q' }]) as any[]

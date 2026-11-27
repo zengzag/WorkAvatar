@@ -252,10 +252,9 @@ export function buildStableTaskContextMessageContent(params: {
 }
 
 /**
- * 构造任务上下文（由 agent 作为「本次请求末尾追加文本」注入，位于真实 query 之后）：
+ * 构造任务上下文（由 agent 注入到真实 query 之前、history 之后）：
  * 随任务/每次调用变化的信息——记忆、知识库范围。
- * 之所以追加在末尾而不插在 query 之前：下一轮 history 由前端重建时不含这条消息，
- * 插在 query 之前会让上一整轮的 token 前缀错位，KV cache 从该位置起全部失效。
+ * 只进本次请求、不写入 history；真实用户消息始终保持在最后，模型优先响应用户诉求。
  */
 export function buildTaskContextMessageContent(params: {
   workspaceContextPrompt?: string

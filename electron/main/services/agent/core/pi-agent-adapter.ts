@@ -1107,23 +1107,35 @@ export async function runPiAgentLoop(params: RunPiAgentLoopParams): Promise<RunP
       // ask_user 返回代表新的用户输入，需要再次注入记忆/知识库范围；普通工具轮次不重复。
       const lastMsg = msgs[msgs.length - 1] as PiMessage | undefined
       const afterUserInteraction = lastMsg?.role === 'toolResult' && (lastMsg as any).toolName === 'ask_user'
+      const extras: PiMessage[] = []
       if (requestTail && (requestNumber === 1 || afterUserInteraction)) {
-        converted.push({
+        extras.push({
           role: 'user',
           timestamp: Date.now(),
           content: requestTail,
         } as PiMessage)
       }
-      // 节流提醒：append-only，放在最后（每请求变化，不影响任务上下文的复用）
       if (getLoopReminder) {
         const reminder = getLoopReminder(requestNumber, maxIterations)
         if (reminder) {
-          converted.push({
+          extras.push({
             role: 'user',
             timestamp: Date.now(),
             content: reminder,
           } as PiMessage)
         }
+      }
+      if (extras.length > 0) {
+        // 首次请求把任务上下文与提醒插到最后一条真实 user 消息之前，确保用户诉求最后被看到；
+        // 工具轮次（末尾是 toolResult）没有可插位置，保持追加。
+        let lastUserIndex = -1
+        if (requestNumber === 1 && lastMsg?.role === 'user') {
+          for (let i = converted.length - 1; i >= 0; i--) {
+            if (converted[i].role === 'user') { lastUserIndex = i; break }
+          }
+        }
+        if (lastUserIndex >= 0) converted.splice(lastUserIndex, 0, ...extras)
+        else converted.push(...extras)
       }
       return converted
     },
