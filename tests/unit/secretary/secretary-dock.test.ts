@@ -87,13 +87,27 @@ describe('dockWindowPosition', () => {
     expect(pos.y).toBe(Math.round(600 - WINDOW_H / 2))
   })
 
-  it('沿边方向夹在工作区内', () => {
+  it('沿边方向可越出工作区，让贴边条滑到屏幕角落，但灵动岛仍完整可见', () => {
     const top = dockWindowPosition('top', AREA, WINDOW_W, WINDOW_H, { x: -100, y: 0 })
     expect(top.y).toBe(0)
-    expect(top.x).toBe(0)
+    // 窗口左侧最多越出 (WINDOW_W - 灵动岛宽) / 2
+    expect(top.x).toBe(-(WINDOW_W - SECRETARY_DOCK_ISLAND_WIDTH) / 2)
+    const topStrip = dockBodyInWindow('top', WINDOW_W, WINDOW_H, false)
+    expect(top.x + topStrip.x).toBeGreaterThanOrEqual(AREA.x)
+    const topIsland = dockBodyInWindow('top', WINDOW_W, WINDOW_H, true)
+    expect(top.x + topIsland.x).toBeGreaterThanOrEqual(AREA.x)
+
     const bottom = dockWindowPosition('bottom', AREA, WINDOW_W, WINDOW_H, { x: 5000, y: 0 })
     expect(bottom.y).toBe(AREA.height - WINDOW_H)
-    expect(bottom.x).toBe(AREA.width - WINDOW_W)
+    expect(bottom.x).toBe(AREA.width - WINDOW_W + (WINDOW_W - SECRETARY_DOCK_ISLAND_WIDTH) / 2)
+
+    const right = dockWindowPosition('right', AREA, WINDOW_W, WINDOW_H, { x: 0, y: -500 })
+    const rightSlack = (WINDOW_H - SECRETARY_DOCK_STRIP_LENGTH) / 2
+    expect(right.y).toBe(-rightSlack)
+    const rightStrip = dockBodyInWindow('right', WINDOW_W, WINDOW_H, false)
+    expect(right.y + rightStrip.y).toBe(AREA.y)
+    const rightIsland = dockBodyInWindow('right', WINDOW_W, WINDOW_H, true)
+    expect(right.y + rightIsland.y).toBeGreaterThanOrEqual(AREA.y)
   })
 })
 

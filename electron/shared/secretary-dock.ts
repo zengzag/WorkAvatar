@@ -85,6 +85,8 @@ export function dockHitRectInWindow(
 /**
  * 贴边时的窗口位置：贴边条贴住工作区边缘，沿边方向以 anchor 为中心并夹在工作区内。
  * 窗口远大于贴边条，位置只需保证贴边条落在边缘上。
+ * 允许窗口沿边方向越出工作区，越出量不超过窗口透明留白减去贴边条尺寸的一半，
+ * 这样贴边条能一直滑到屏幕角落，而展开后的灵动岛仍完整可见。
  */
 export function dockWindowPosition(
   edge: SecretaryDockEdge,
@@ -95,11 +97,27 @@ export function dockWindowPosition(
 ): { x: number; y: number } {
   if (edge === 'left' || edge === 'right') {
     const x = edge === 'left' ? area.x : area.x + area.width - windowWidth
-    const y = clamp(Math.round(anchor.y - windowHeight / 2), area.y, area.y + area.height - windowHeight)
+    const slack = Math.max(
+      0,
+      (windowHeight - Math.max(SECRETARY_DOCK_STRIP_LENGTH, SECRETARY_DOCK_ISLAND_HEIGHT)) / 2,
+    )
+    const y = clamp(
+      Math.round(anchor.y - windowHeight / 2),
+      area.y - slack,
+      area.y + area.height - windowHeight + slack,
+    )
     return { x: Math.round(x), y }
   }
   const y = edge === 'top' ? area.y : area.y + area.height - windowHeight
-  const x = clamp(Math.round(anchor.x - windowWidth / 2), area.x, area.x + area.width - windowWidth)
+  const slack = Math.max(
+    0,
+    (windowWidth - Math.max(SECRETARY_DOCK_STRIP_LENGTH, SECRETARY_DOCK_ISLAND_WIDTH)) / 2,
+  )
+  const x = clamp(
+    Math.round(anchor.x - windowWidth / 2),
+    area.x - slack,
+    area.x + area.width - windowWidth + slack,
+  )
   return { x, y: Math.round(y) }
 }
 
