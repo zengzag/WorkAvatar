@@ -357,6 +357,7 @@ const TaskItem = memo(({
       }}
       trigger={['contextMenu']}
       open={selectionMode ? false : undefined}
+      rootClassName="wa-task-context-menu"
     >
       <div
         data-testid="task-item"

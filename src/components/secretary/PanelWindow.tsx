@@ -353,7 +353,7 @@ const SecretaryPanel: React.FC = () => {
           return next ? next.id : prev
         })
       })
-      .catch(() => {})
+      .catch(() => setEmployees([]))
   }, [])
 
   const loadProviders = useCallback(() => {
@@ -929,14 +929,14 @@ const SecretaryPanel: React.FC = () => {
       <button
         type="button"
         className="secretary-task-complete"
-        title={t('secretary.complete')}
+        title={t('secretary.noticeAck')}
         onClick={(e) => {
           e.stopPropagation()
           removeNotice(notice.id)
         }}
         style={{ color: token.colorTextTertiary }}
       >
-        {t('secretary.complete')}
+        {t('secretary.noticeAck')}
       </button>
     </div>
   )
