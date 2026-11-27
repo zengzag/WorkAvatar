@@ -4,6 +4,8 @@ export const APP_CHANNELS = {
 
   APP_SHOW_OPEN_DIALOG: 'app:show-open-dialog',
   APP_SHOW_SAVE_DIALOG: 'app:show-save-dialog',
+  // 粘贴文本中的文件/文件夹路径识别（只返回磁盘上真实存在的路径）
+  APP_DETECT_FILE_PATHS: 'app:detect-file-paths',
 
   PATH_GET_DATA_DIR: 'path:get-data-dir',
   PATH_SET_DATA_DIR: 'path:set-data-dir',
@@ -69,6 +71,19 @@ export interface AppShowSaveDialogParams {
   defaultPath?: string
   buttonLabel?: string
   filters?: Array<{ name: string; extensions: string[] }>
+}
+
+/** 粘贴文本中识别出的文件/文件夹路径片段 */
+export interface DetectedFilePath {
+  /** 在原文中的起始下标 */
+  start: number
+  /** 结束下标（不含） */
+  end: number
+  /** 绝对路径 */
+  path: string
+  /** 展示名（文件或目录名） */
+  name: string
+  isDirectory: boolean
 }
 
 /**

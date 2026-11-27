@@ -104,6 +104,15 @@ const blobToDataUrl = (blob: Blob): Promise<string> =>
 const xmlEscape = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+/** HTML 转义：把粘贴的纯文本安全地拼进 insertHTML 片段 */
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const textToHtml = (s: string) => escapeHtml(s).replace(/\n/g, '<br>')
+
+/** 文本里出现斜杠才可能包含绝对路径，避免每次粘贴都走一次 IPC 探测 */
+const MAYBE_PATH_RE = /[\\/]/
+
 /**
  * 将包含文件令牌的编辑器内容，转换为最终发送给 LLM 的纯文本（文件令牌替换为绝对路径）
  *
@@ -957,6 +966,55 @@ const ChatInput: React.FC<{
     emitDraftChange()
   }, [emitDraftChange])
 
+  /** 粘贴文本：把其中真实存在的文件/文件夹路径转成令牌，其余文字保持原样 */
+  const insertTextWithFilePaths = useCallback(async (text: string) => {
+    const editor = editorRef.current
+    if (!editor) return
+    editor.focus()
+    const sel = window.getSelection()
+    const savedRange = sel && sel.rangeCount > 0 && editor.contains(sel.getRangeAt(0).commonAncestorContainer)
+      ? sel.getRangeAt(0).cloneRange()
+      : null
+    const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+
+    let detected: Array<{ start: number; end: number; path: string; name: string }> = []
+    if (MAYBE_PATH_RE.test(normalized)) {
+      try {
+        const result = await window.electronAPI.app.detectFilePaths(normalized)
+        detected = Array.isArray(result) ? result : []
+      } catch { detected = [] }
+    }
+
+    // 异步探测期间焦点可能变化，优先恢复到粘贴时的选区
+    if (savedRange && editor.contains(savedRange.commonAncestorContainer)) {
+      const currentSel = window.getSelection()
+      currentSel?.removeAllRanges()
+      currentSel?.addRange(savedRange)
+    }
+    editor.focus()
+
+    if (detected.length === 0) {
+      insertPlainTextAtCursor(normalized)
+      return
+    }
+
+    const parts: string[] = []
+    let cursor = 0
+    for (const item of detected) {
+      if (item.start > cursor) parts.push(textToHtml(normalized.slice(cursor, item.start)))
+      const tokenEl = createFileTokenElement(genFileId(), item.name, item.path, token)
+      parts.push(`${tokenEl.outerHTML}\u200B`)
+      cursor = item.end
+    }
+    if (cursor < normalized.length) parts.push(textToHtml(normalized.slice(cursor)))
+
+    document.execCommand('insertHTML', false, parts.join(''))
+    editor.querySelectorAll(`.${FILE_TOKEN_CLASS}`).forEach(node => {
+      bindFileTokenElement(node as HTMLElement, token, removeFileById)
+    })
+    emitDraftChange()
+  }, [insertPlainTextAtCursor, token, removeFileById, emitDraftChange])
+
   const handlePaste = useCallback((e: React.ClipboardEvent) => {
     const items = e.clipboardData?.items
     if (!items) return
@@ -1007,13 +1065,14 @@ const ChatInput: React.FC<{
       return
     }
 
-    // 非图片/文件场景：拦截默认粘贴，仅插入纯文本，去除 Word 等复制的富文本格式
+    // 非图片/文件场景：拦截默认粘贴，仅插入纯文本，去除 Word 等复制的富文本格式；
+    // 文本中真实存在的文件/文件夹路径自动还原成文件令牌
     const text = e.clipboardData?.getData('text/plain')
     if (text != null) {
       e.preventDefault()
-      insertPlainTextAtCursor(text)
+      void insertTextWithFilePaths(text)
     }
-  }, [onImagesChange, insertFileTokenAtCursor, insertPlainTextAtCursor])
+  }, [onImagesChange, insertFileTokenAtCursor, insertTextWithFilePaths])
 
   /** 复制选区：文件令牌写绝对路径，避免 Ctrl+C 后只得到令牌显示名或被整段丢弃 */
   const handleEditorCopy = useCallback((e: React.ClipboardEvent) => {
@@ -1152,9 +1211,9 @@ const ChatInput: React.FC<{
     if (texts.length > 0) {
       // 有选区时按选区替换插入，否则回到编辑器光标处追加
       if (!restoreEditorSelection()) editor.focus()
-      insertPlainTextAtCursor(texts.join('\n'))
+      void insertTextWithFilePaths(texts.join('\n'))
     }
-  }, [onImagesChange, insertPlainTextAtCursor, restoreEditorSelection])
+  }, [onImagesChange, insertTextWithFilePaths, restoreEditorSelection])
 
   /** 文件令牌右键：复制绝对路径（令牌本身不可选中，不能依赖选区复制） */
   const handleCopyTokenPath = useCallback(async () => {

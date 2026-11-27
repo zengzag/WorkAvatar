@@ -22,6 +22,15 @@ interface SecretaryComposerProps {
 
 const TOKEN_CLASS = 'secretary-token'
 
+/** HTML 转义：把粘贴的纯文本安全地拼进 insertHTML 片段 */
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const textToHtml = (s: string) => escapeHtml(s).replace(/\n/g, '<br>')
+
+/** 文本里出现斜杠才可能包含绝对路径，避免每次粘贴都走一次 IPC 探测 */
+const MAYBE_PATH_RE = /[\\/]/
+
 /** 递归读取可编辑区文本：跳过文件令牌，<br> 记为换行，块级元素结尾补换行 */
 function readText(node: Node): string {
   let out = ''
@@ -72,6 +81,20 @@ const SecretaryComposer = forwardRef<ComposerHandle, SecretaryComposerProps>(({
     return { text, files }
   }, [])
 
+  /** 为令牌绑定关闭按钮（幂等，insertHTML 生成的节点需要重新绑定） */
+  const bindToken = useCallback((el: HTMLElement) => {
+    if (el.dataset.bound === '1') return
+    el.dataset.bound = '1'
+    const remove = el.querySelector('.secretary-token-x')
+    if (!remove) return
+    remove.addEventListener('mousedown', (e) => e.preventDefault())
+    remove.addEventListener('click', (e) => {
+      e.stopPropagation()
+      el.remove()
+      refreshEmpty()
+    })
+  }, [refreshEmpty])
+
   const createToken = useCallback((file: ComposerFile) => {
     const el = document.createElement('span')
     el.className = TOKEN_CLASS
@@ -87,17 +110,12 @@ const SecretaryComposer = forwardRef<ComposerHandle, SecretaryComposerProps>(({
     const remove = document.createElement('span')
     remove.className = 'secretary-token-x'
     remove.innerHTML = '<svg viewBox="0 0 20 20" width="10" height="10"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>'
-    remove.addEventListener('mousedown', (e) => e.preventDefault())
-    remove.addEventListener('click', (e) => {
-      e.stopPropagation()
-      el.remove()
-      refreshEmpty()
-    })
 
     el.appendChild(label)
     el.appendChild(remove)
+    bindToken(el)
     return el
-  }, [refreshEmpty])
+  }, [bindToken])
 
   const focusToEnd = useCallback(() => {
     const el = editorRef.current
@@ -136,6 +154,56 @@ const SecretaryComposer = forwardRef<ComposerHandle, SecretaryComposerProps>(({
       focusToEnd()
     }
   }, [createToken, focusToEnd, refreshEmpty])
+
+  /** 粘贴文本：把其中真实存在的文件/文件夹路径转成令牌，其余文字保持原样 */
+  const insertTextWithFilePaths = useCallback(async (text: string) => {
+    const el = editorRef.current
+    if (!el) return
+    el.focus()
+    const sel = window.getSelection()
+    const savedRange = sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer)
+      ? sel.getRangeAt(0).cloneRange()
+      : null
+    const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+
+    let detected: Array<{ start: number; end: number; path: string; name: string }> = []
+    if (MAYBE_PATH_RE.test(normalized)) {
+      try {
+        const result = await window.electronAPI.app.detectFilePaths(normalized)
+        detected = Array.isArray(result) ? result : []
+      } catch { detected = [] }
+    }
+
+    // 异步探测期间焦点可能变化，优先恢复到粘贴时的选区
+    if (savedRange && el.contains(savedRange.commonAncestorContainer)) {
+      const currentSel = window.getSelection()
+      currentSel?.removeAllRanges()
+      currentSel?.addRange(savedRange)
+    }
+    el.focus()
+
+    if (detected.length === 0) {
+      document.execCommand('insertText', false, normalized)
+      refreshEmpty()
+      return
+    }
+
+    const parts: string[] = []
+    let cursor = 0
+    for (const item of detected) {
+      if (item.start > cursor) parts.push(textToHtml(normalized.slice(cursor, item.start)))
+      const tokenEl = createToken({ name: item.name, path: item.path })
+      // bound 标记只用于当前 DOM，不能带进 outerHTML，否则插入后会被误判为已绑定
+      delete tokenEl.dataset.bound
+      parts.push(`${tokenEl.outerHTML}\u200B`)
+      cursor = item.end
+    }
+    if (cursor < normalized.length) parts.push(textToHtml(normalized.slice(cursor)))
+
+    document.execCommand('insertHTML', false, parts.join(''))
+    el.querySelectorAll<HTMLElement>(`.${TOKEN_CLASS}`).forEach(bindToken)
+    refreshEmpty()
+  }, [bindToken, createToken, refreshEmpty])
 
   useImperativeHandle(ref, () => ({
     insertFiles,
@@ -183,10 +251,11 @@ const SecretaryComposer = forwardRef<ComposerHandle, SecretaryComposerProps>(({
           insertFiles(pastedFiles)
           return
         }
-        // 其余情况统一转纯文本，避免把外部 HTML/样式带进编辑器
+        // 其余情况统一转纯文本，避免把外部 HTML/样式带进编辑器；
+        // 文本中真实存在的文件/文件夹路径自动还原成文件令牌
         e.preventDefault()
         const text = e.clipboardData.getData('text/plain')
-        if (text) document.execCommand('insertText', false, text)
+        if (text) void insertTextWithFilePaths(text)
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
