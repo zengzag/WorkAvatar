@@ -629,13 +629,15 @@ describe('委托目标/模板枚举注入（applyDelegationEnums）', () => {
     expect(applyDelegationEnums(delegateTool, [], [])).toBe(delegateTool)
   })
 
-  it('delegate_to_employee：注入 target/subagent_profile 枚举并在描述中列出候选', () => {
+  it('delegate_to_employee：注入 target/subagent_profile 枚举，候选只在 <delegation> 维护', () => {
     const tool = applyDelegationEnums(delegateTool, [{ id: 'e1', name: '写手' }], [{ id: 'p1', name: 'explore' }])
     const props = tool.parameters.properties as any
     expect(props.target_employee_id.enum).toEqual(['e1'])
-    expect(props.target_employee_id.description).toContain('写手 (id=e1)')
+    expect(props.target_employee_id.description).toContain('<delegation>')
+    expect(props.target_employee_id.description).not.toContain('写手')
     expect(props.subagent_profile_id.enum).toEqual(['p1'])
-    expect(props.subagent_profile_id.description).toContain('explore (id=p1)')
+    expect(props.subagent_profile_id.description).toContain('<delegation>')
+    expect(props.subagent_profile_id.description).not.toContain('explore')
     // 原工具不被就地修改
     expect((delegateTool.parameters.properties as any).target_employee_id.enum).toBeUndefined()
   })

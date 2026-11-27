@@ -26,12 +26,7 @@ export const envProbeTool: ToolDefinition = {
   name: 'env_probe',
   title: '环境探测',
   summary: 'Probe the OS, shell, workspace, and availability/version of common command-line tools (node, python, git, etc.).',
-  description: `Probe the execution environment and return the OS, shell type, working directory, and whether common command-line tools are installed (node, npm, pnpm, python, pip, uv, git, rg, docker, go, cargo, java, gcc, make).
-
-When to use:
-- Once before running external commands, to avoid the wrong runtime or repeated blind attempts.
-- Before installing dependencies, running scripts, or building a project, to choose the available toolchain.
-- Takes no arguments, is read-only, and modifies no files.`,
+  description: `Probe the OS, shell, working directory, and availability/version of common CLI tools (node, python, git, docker, etc.). Read-only, no arguments; run it once before choosing a toolchain or installing dependencies.`,
   parameters: {
     type: 'object',
     properties: {},

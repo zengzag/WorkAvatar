@@ -15,12 +15,8 @@ export function createConversationSearchTool(employeeId: string): ToolDefinition
     title: '搜索历史对话',
     summary: 'Search the current user\'s conversation history for topics discussed earlier.',
     description: [
-      'Search the current user\'s conversation history for previously discussed topics, decisions, and context. Returns matching conversation titles, summaries, and content snippets.',
-      'Use it when you need to recall what was discussed earlier.',
-      '',
-      'Results are snippets, not full text. For the original wording (exact commands, phrasing), call get_conversation_detail with the returned conversationId; it supports incremental reads with max_chars + cursor.',
-      '',
-      'Difference from search_memories: this tool searches raw history; durable cross-task memories (preferences, constraints, pitfalls, conclusions) are searched with search_memories.',
+      'Search the user\'s conversation history for earlier topics, decisions and context; returns titles, summaries and snippets.',
+      'For exact wording use get_conversation_detail with the returned conversationId. Durable cross-task facts are searched with search_memories.',
     ].join('\n'),
     parameters: {
       type: 'object',

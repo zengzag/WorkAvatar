@@ -612,7 +612,8 @@ export abstract class BaseAgent {
     return {
       ...config,
       name: config.name || `Agent_${generateId()}`,
-      instructions: config.instructions || 'You are a helpful assistant.',
+      // 不注入通用默认指令：员工 rules 为空时不应出现 "Profile: You are a helpful assistant."
+      instructions: config.instructions || '',
       maxIterations: config.maxIterations ?? DEFAULT_MAX_ITERATIONS,
       debug: config.debug ?? false,
       logLevel: config.logLevel ?? 'info',

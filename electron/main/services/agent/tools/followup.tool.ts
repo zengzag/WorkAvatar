@@ -19,12 +19,7 @@ export const followupTool: ToolDefinition = {
   name: 'followup_delegation',
   title: '追问子智能体',
   summary: 'Ask a finished delegation for revisions or clarifications; the sub-agent keeps its original task context.',
-  description: `Ask follow-up questions or request revisions on a finished delegation. The same sub-agent keeps its original task context, so prefer this over re-delegating when a result is wrong, incomplete, or misses an acceptance criterion.
-
-delegation_id: the delegationId returned by delegate_to_employee / followup_delegation.
-instruction: what was wrong or missing, and what the corrected result should be.
-
-Limits: only finished delegations can be followed up; a delegation conversation is capped at 5 rounds including the first.`,
+  description: `Revise or question a finished delegation; the same sub-agent keeps its original context. Use this before re-delegating when a result is wrong, incomplete, or misses an acceptance criterion.`,
   parameters: {
     type: 'object',
     properties: {

@@ -37,14 +37,7 @@ export const grepTool: ToolDefinition = {
   name: 'grep',
   title: '内容检索',
   summary: 'Search file contents by regular expression and return path:line matches for symbols, strings, and config keys.',
-  description: `Search file contents by regular expression and return "path:line: content". Use this tool instead of shell grep / rg / Select-String for content search.
-
-- pattern: regular expression (required). Escape special characters for literal matches (e.g. "\\.json", "getUser\\(").
-- path: search root or a single file (default: current workspace).
-- glob: optional file filter (* ? [abc], **, e.g. "**/*.ts"); by default all text files are searched.
-- ignore_case: case-insensitive search (default false); context_lines: lines of context before and after each match (0-5, default 0, rendered as "path-line- content").
-- Heavy directories (node_modules, .git, dist) are skipped, as are binary files and files over 2MB.
-- A line preview is cut at 2000 bytes; output stops at 256KB. At most max_results matches are returned, with a truncation notice.`,
+  description: `Search file contents by regular expression and return "path:line: content". Use this instead of shell grep/rg/Select-String. pattern is a regex — escape special characters for literal matches. Heavy directories, binary files and files over 2MB are skipped; each line preview is cut at 2000 bytes and output stops at 256KB, with a truncation notice.`,
   parameters: {
     type: 'object',
     properties: {

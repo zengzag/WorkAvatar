@@ -153,19 +153,17 @@ export const shellExecTool: ToolDefinition = {
   title: 'Shell命令执行',
   summary: `Run a system shell command (${IS_WINDOWS ? 'PowerShell' : 'bash'}) for interpreters, package managers, git, build tools, and external executables.`,
   description:
-    `Run a shell command (${IS_WINDOWS ? 'PowerShell' : 'bash'}). Use it for system operations: interpreters, package managers, git, build tools, external executables.
+    `Run a shell command (${IS_WINDOWS ? 'PowerShell' : 'bash'}) for interpreters, package managers, git, builds and external executables.
 
-Rules:
-1. Never delete files or directories from a command or script (rm, del, Remove-Item, os.remove, shutil.rmtree, fs.unlink …) — such calls are rejected by policy. Use file_delete.
-2. File writes are restricted to the task workspace and a private temporary directory; a write outside them is denied by the operating system. Perform all work inside the workspace, then deliver files or folders with file_copy.
-3. The sandbox also restricts process-level operations, including named pipes, inter-process communication, process handles, and GPU or device access. Multi-process programs (Chrome, headless Chrome, Electron applications) consequently fail at startup with an access-denied error even when every path they access is inside the workspace; redirecting their cache or profile directories does not resolve this. When a command requires writes outside the workspace or such capabilities, set full_access=true. The user approves or denies that single command; requesting approval is the expected course of action, and substituting a weaker workaround is not acceptable.
-4. When several commands in the same task require this, set task_full_access=true once instead of requesting approval repeatedly. Submit the request as soon as the task's need is evident; do not submit it again immediately after the user has denied it.
-5. Do not append \`echo $LASTEXITCODE\` / \`echo EXIT=$?\`: the real exit code is already returned, and echoing it masks the original value.
-6. Put multi-line scripts in stdin_content and keep command as the interpreter only (e.g. \`python -\`), to avoid quoting problems.
-7. Commands that must not block the turn (dev server, watch, long build) set run_in_background=true; a task id is returned immediately, and output is read with shell_output and the task stopped with shell_kill.
-8. If a command depends on a file you have just written, issue file_write and shell_exec as separate steps: sending both in one batch causes a race.
+- Never delete files or directories from a command or script — such calls are rejected; use file_delete.
+- Writes are limited to the task workspace and a private temporary directory; deliver files outside with file_copy.
+- The sandbox blocks process-level operations (named pipes, IPC, process handles, GPU/device access). Multi-process programs (Chrome, Electron, installers) fail even when their paths are inside the workspace. Set full_access=true for one such command, or task_full_access=true once when many need it; if the user denies, do not immediately ask again.
+- Do not append \`echo $LASTEXITCODE\` / \`echo EXIT=$?\`: the real exit code is already returned.
+- Put multi-line scripts in stdin_content and keep command as the interpreter only (e.g. \`python -\`).
+- Use run_in_background=true for servers, watchers and long builds; read output with shell_output and stop with shell_kill.
+- If a command depends on a file you just wrote, run file_write and shell_exec as separate steps.
 
-On failure you get stdout, the full stderr, the exit code, the working directory and diagnostic hints. For a long task whose complete log matters, redirect the output to a file instead of relying on captured output.`,
+Failures return stdout, stderr, the exit code, the working directory and hints. Redirect long logs to a file when the full output matters.`,
   parameters: {
     type: 'object',
     properties: {

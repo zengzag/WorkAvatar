@@ -3,9 +3,6 @@ import SubAgentRuntime from '../../agent-runtime/runtime'
 import UnifiedInteractionService, { interactionContext } from '../../unified-interaction.service'
 import { resolveDelegationTarget } from './subagent-tools'
 
-/** 委托链深度上限：主任务→子任务→子子任务（2 层），第 2 层不得再派发（与运行时保持一致） */
-const MAX_DELEGATION_DEPTH = 2
-
 /**
  * delegate_to_employee 工具：
  * 主管员工调用此工具，将子任务委托给指定执行者，同步等待返回结果。
@@ -29,15 +26,11 @@ export const delegateTool: ToolDefinition = {
   name: 'delegate_to_employee',
   title: '委托给数字员工',
   summary: 'Delegate one self-contained sub-task to an executor (existing employee, ephemeral role, or profile); wait synchronously or run in the background.',
-  description: `Delegate one self-contained sub-task to an executor and wait for its result. The sub-agent works in an isolated context and returns only a self-contained result, so your context stays clean.
+  description: `Delegate one self-contained sub-task to one executor and wait for its result. The sub-agent never sees this conversation, so the instruction must include background, objective, expected output and acceptance criteria.
 
-Provide exactly one executor: an existing employee, a one-off ephemeral_role, or a reusable subagent_profile_id (candidates are enumerated in the parameter). The instruction must be self-contained — the sub-agent has never seen this conversation.
+Provide exactly one executor: target_employee_id, ephemeral_role, or subagent_profile_id. Returns the result, generated files and a delegationId.
 
-Returns the result summary, the generated file list and a delegationId.
-
-The synchronous wait window is ~280s. A result with pending=true means the sub-task is still running — NOT a failure, never report it as failed. Check it later with get_subagent_status or await_agents, or read the completion notice via read_run_notifications. Do not repeat the same delegation to retry.
-
-Hard limits: never delegate to yourself; delegation depth is capped at ${MAX_DELEGATION_DEPTH} levels.`,
+The synchronous wait window is ~280s. pending=true means the sub-task is still running — not a failure; check get_subagent_status / await_agents or read_run_notifications. Use followup_delegation for revisions instead of delegating again.`,
   parameters: {
     type: 'object',
     properties: {

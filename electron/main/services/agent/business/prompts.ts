@@ -9,7 +9,7 @@
  */
 
 /** 系统提示词格式标记：用于识别并丢弃旧版本缓存的 conversations.system_prompt */
-export const PROMPT_FORMAT_MARKER = '<workavatar-prompt format="6"/>'
+export const PROMPT_FORMAT_MARKER = '<workavatar-prompt format="7"/>'
 
 const SHORT_INSTRUCTION_LIMIT = 100
 
@@ -143,23 +143,24 @@ export function buildCapabilitiesPrompt(params: {
   onDemandToolList?: string
   hasSkills?: boolean
 }): string | undefined {
-  const lines: string[] = ['Capabilities:']
+  const lines: string[] = ['<capabilities>']
   if (params.onDemandToolList) {
     lines.push(
-      `- On-demand tools: ${params.onDemandToolList} — call list_available_tools for the full parameter schema of the tools you need, then invoke_tool to run them.`
+      `- On-demand tools: ${params.onDemandToolList} — call list_available_tools for schemas, then invoke_tool to run them.`
     )
   }
   if (params.hasSkills) {
-    lines.push('- Skills: when a task matches one of the listed skills, call activate_skill to load its full instructions and follow them. When no listed skill clearly matches, call search_skills with the task description before improvising.')
+    lines.push('- Skills: when a task matches a listed skill, call activate_skill and follow its instructions. When none clearly matches, call search_skills with the task description first.')
   }
   if (lines.length === 1) return undefined
+  lines.push('</capabilities>')
   return lines.join('\n')
 }
 
 /**
  * Delegation 多员工协作能力文本（随员工稳定上下文注入）。
- * delegationTargets 为空但 delegationEnabled 时仍注入临时角色说明（开启委托即注册工具）。
- * 结构：能力声明 → 工具 → 何时委托/不委托（触发判定）→ 选择执行者 → 编排流程 → 示例 → 硬限制。
+ * 只保留无法从工具 schema 推断的信息：委托判定、候选执行者、指令契约与硬限制；
+ * 工具用法、参数与 pending 语义留在工具描述中，避免同一件事写两遍。
  */
 export function buildDelegationPrompt(
   delegationTargets: Array<{ id: string; name: string; description?: string; role?: string }>,
@@ -169,58 +170,32 @@ export function buildDelegationPrompt(
   // 委托能力关闭时整体不注入：避免「提示词说委托但实际没有委托工具」的错配
   if (delegationEnabled === false) return undefined
   const targetsText = delegationTargets.length > 0
-    ? ['Available delegatees (select the employee whose capabilities best match the task):',
+    ? ['Delegatees (reuse first, choose by capability):',
       delegationTargets.map(e => {
         const desc = e.description?.trim() || e.role?.trim()
         return `- ${e.name} (id=${e.id})${desc ? `: ${desc}` : ''}`
       }).join('\n')]
     : delegationEnabled
-      ? ['Available delegatees: none pre-registered. When no existing employee fits the task, create an ephemeral sub-agent instead; reuse a persisted sub-agent profile (list_subagent_profiles) when one exists.']
+      ? ['Delegatees: none pre-registered. Create an ephemeral role, or reuse a profile below.']
       : []
   if (targetsText.length === 0) return undefined
   const profiles = subagentProfiles || []
   const profilesText = profiles.length > 0
-    ? ['Available sub-agent profiles (ready-made one-off executors; pass subagent_profile_id instead of authoring an ephemeral_role):',
+    ? ['Sub-agent profiles (ready-made one-off executors):',
       profiles.map(p => `- ${p.name} (id=${p.id})${p.description ? `: ${p.description}` : ''}`).join('\n')]
     : []
   return [
-    'Delegation (multi-employee collaboration):',
-    'Delegate when a sub-task is independent, research-heavy, or needs a specialty you lack. A sub-agent runs in an isolated context and returns one self-contained result, which keeps this conversation clean and lets independent work run in parallel.',
+    '<delegation>',
+    'Delegate when a task splits into independent parts, needs a specialty or context you lack, or would flood this conversation with raw material (3+ searches or 10+ file reads) and only the conclusion matters. Do not delegate single lookups, dependent steps, or work already answered here.',
     ...targetsText,
     ...profilesText,
-    'Tools:',
-    '- delegate_to_employee: one sub-task with a synchronous result; run_in_background=true returns a runId immediately.',
-    '- launch_agents + await_agents: dispatch independent sub-tasks in parallel, then aggregate their results.',
-    '- followup_delegation: revise or question a completed delegation; the sub-agent keeps its original task context.',
-    'Delegate when:',
-    '- The task has two or more independent parts that can be researched, produced, or verified in parallel.',
-    '- The answer requires sweeping many files, sources, or naming conventions (about 3+ queries or 10+ file reads) and only the conclusion is needed, not the raw dumps.',
-    '- The work needs a different specialty, a narrower toolset, or an isolated context that should not pollute this conversation.',
-    '- You need an unbiased review independent of the agent that produced the work.',
-    'Do not delegate when:',
-    '- The answer is a single fact, file, symbol, or value you can locate directly.',
-    '- This conversation or a tool result already answers it.',
-    '- The work depends on output you have not received yet; run it sequentially with delegate_to_employee instead of splitting it.',
-    '- The request is trivial or single-step.',
-    'Executor selection (reuse first):',
-    '1. Prefer a delegatee whose capabilities match. Create an ephemeral sub-agent only when none fits.',
-    '2. Ephemeral sub-agents are one-off workers: give a concise duty name and a fully self-contained system_prompt (identity, duties, output requirements, constraints). They never see this conversation and disappear when the run ends.',
-    '3. Reuse a persisted sub-agent profile (subagent_profile_id; list via list_subagent_profiles) instead of re-authoring the same role.',
-    '4. Narrow the ephemeral tool allowlist only when the task truly needs a restricted capability (e.g. read-only research).',
-    'Execution:',
-    '1. Plan: split the task into independent, clearly bounded sub-tasks.',
-    '2. Fan out: send every independent sub-task in one launch_agents call, not one by one.',
-    '3. Aggregate: collect each result with await_agents (summary, generated files, token usage).',
-    '4. Verify: check each result against its acceptance criteria. Repair a wrong or incomplete result with followup_delegation first; re-delegate only when the sub-agent cannot fix it.',
-    '5. Report: deliver the conclusion from the results and files; do not replay the sub-agents\' execution trace.',
-    'Contract:',
-    '- Every instruction must be self-contained (the sub-agent has not seen this conversation): include background, objective, expected output form, and acceptance criteria.',
-    '- Emit all independent delegations together, then collect them. Sequence only when a later instruction genuinely depends on an earlier result.',
-    'Examples:',
-    '- Parallel research: three unnamed rivals → one launch_agents call with three self-contained tasks, then await_agents and synthesize.',
-    '- Sequential dependency: "summarize the file you just generated, then translate it" → delegate the summary first, then follow up for the translation.',
-    '- No delegation: the license is asked and a LICENSE file is already in the workspace → read it directly.',
-    'Limits: never delegate to yourself or to an employee already in the delegation chain; delegation depth is capped at 2 (main task → sub-task → sub-sub-task; a sub-sub-task cannot delegate further); a single delegation conversation is capped at 5 follow-up turns including the first.',
+    'Rules:',
+    '- Every instruction must be self-contained: background, objective, expected output, acceptance criteria. A sub-agent never sees this conversation.',
+    '- Emit independent sub-tasks in one launch_agents call, then collect them with await_agents; sequence dependent work with delegate_to_employee.',
+    '- Reuse a matching delegatee or profile before authoring an ephemeral role; an ephemeral role is a one-off worker.',
+    '- Never delegate to yourself or to an employee already in the chain; depth is capped at 2 and one delegation conversation at 5 rounds.',
+    '- Report from the returned results and files; do not replay sub-agent traces.',
+    '</delegation>',
   ].join('\n')
 }
 

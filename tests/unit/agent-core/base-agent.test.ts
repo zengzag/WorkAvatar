@@ -58,7 +58,7 @@ describe('BaseAgent / 配置归一化与 getter', () => {
   it('缺省 name/instructions/maxIterations/logLevel/debug 被补全', async () => {
     const agent = makeAgent()
     expect(agent.name).toMatch(/^Agent_[0-9a-f]{24}$/)
-    expect(agent.instructions).toBe('You are a helpful assistant.')
+    expect(agent.instructions).toBe('')
     expect(agent.version).toBe('2.0.0')
     await agent.run({ query: 'q' })
     expect(h.calls[0].maxIterations).toBe(100)

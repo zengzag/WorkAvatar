@@ -111,9 +111,10 @@ describe('agent/business/prompts / buildCapabilitiesPrompt', () => {
     expect(buildCapabilitiesPrompt({ hasSkills: false })).toBeUndefined()
   })
 
-  it('按需工具 + 技能声明', () => {
+  it('按需工具 + 技能声明统一使用 <capabilities> 包裹', () => {
     const p = buildCapabilitiesPrompt({ onDemandToolList: 'a, b', hasSkills: true })!
-    expect(p).toContain('Capabilities:')
+    expect(p.startsWith('<capabilities>')).toBe(true)
+    expect(p.endsWith('</capabilities>')).toBe(true)
     expect(p).toContain('list_available_tools')
     expect(p).toContain('invoke_tool')
     expect(p).toContain('activate_skill')
@@ -130,20 +131,23 @@ describe('agent/business/prompts / buildDelegationPrompt', () => {
       { id: 'e1', name: '写作员', description: '擅长写作', role: '写手' },
       { id: 'e2', name: '无描述', role: '数据分析' },
     ])!
+    expect(p.startsWith('<delegation>')).toBe(true)
+    expect(p.endsWith('</delegation>')).toBe(true)
     expect(p).toContain('- 写作员 (id=e1): 擅长写作')
     expect(p).toContain('- 无描述 (id=e2): 数据分析')
     expect(p).toContain('delegate_to_employee')
     expect(p).toContain('launch_agents')
-    expect(p).toContain('followup_delegation')
+    expect(p).toContain('await_agents')
   })
 
-  it('包含编排五步法与硬限制', () => {
+  it('只保留委托判定、指令契约与硬限制，不复述工具用法', () => {
     const p = buildDelegationPrompt([{ id: 'e1', name: 'A' }])!
-    expect(p).toContain('1. Plan:')
-    expect(p).toContain('5. Report:')
-    expect(p).toContain('delegation depth is capped at 2')
-    expect(p).toContain('capped at 5 follow-up turns')
-    expect(p).toContain('never delegate to yourself')
+    expect(p).toContain('Every instruction must be self-contained')
+    expect(p).toContain('depth is capped at 2')
+    expect(p).toContain('5 rounds')
+    expect(p).toContain('Never delegate to yourself')
+    expect(p).not.toContain('1. Plan:')
+    expect(p).not.toContain('followup_delegation: revise')
   })
 
   it('委托能力显式关闭时整体不注入（即使传入了目标列表）', () => {
@@ -153,7 +157,7 @@ describe('agent/business/prompts / buildDelegationPrompt', () => {
 
   it('可用子智能体模板以预置执行者候选列出', () => {
     const p = buildDelegationPrompt([], true, [{ id: 'p1', name: 'explore', description: '只读检索' }])!
-    expect(p).toContain('Available sub-agent profiles')
+    expect(p).toContain('Sub-agent profiles')
     expect(p).toContain('- explore (id=p1): 只读检索')
   })
 })
@@ -165,10 +169,10 @@ describe('agent/business/prompts / 上下文消息构造', () => {
   })
 
   it('稳定上下文：英文前缀 + 块 + 结尾', () => {
-    const p = buildStableContextMessageContent({ skillsPrompt: '<skills/>', extras: ['Capabilities:\n- x'] })!
+    const p = buildStableContextMessageContent({ skillsPrompt: '<skills/>', extras: ['<capabilities>\n- x\n</capabilities>'] })!
     expect(p.startsWith(STABLE_CONTEXT_MSG_PREFIX)).toBe(true)
     expect(p).toContain('<skills/>')
-    expect(p).toContain('Capabilities:')
+    expect(p).toContain('<capabilities>')
     expect(p.endsWith(CONTEXT_MSG_FOOTER)).toBe(true)
   })
 

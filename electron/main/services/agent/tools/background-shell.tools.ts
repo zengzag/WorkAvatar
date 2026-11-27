@@ -27,17 +27,7 @@ export const shellOutputTool: ToolDefinition = {
   name: 'shell_output',
   title: '读取后台任务输出',
   summary: 'Read output from a task started with shell_exec(run_in_background), with incremental reads and waits for new output.',
-  description: `Read the output of a background task started with shell_exec(run_in_background=true).
-
-- task_id: background task id (returned at launch).
-- offset: start offset (the next_offset from the previous read). Omit it to read the tail, which is useful for a status check.
-- max_chars: maximum characters to return (default ${DEFAULT_READ_CHARS}, max ${MAX_READ_CHARS}).
-- wait_ms: milliseconds to wait for new output (max ${MAX_WAIT_MS}). Returns as soon as output arrives; do not use long waits unnecessarily.
-
-Behavior:
-- Only the most recent 200000 characters are retained; older output is dropped and reported.
-- next_offset continues the next read; retained output remains readable after the task ends.
-- If a command can finish within the turn (e.g. a single build), run it in the foreground instead of polling.`,
+  description: `Read the output of a background task started with shell_exec(run_in_background=true). Omit offset to read the tail; pass the previous next_offset to continue. wait_ms waits for new output and returns as soon as some arrives. Only the most recent 200000 characters are retained. If a command can finish within the turn, run it in the foreground instead of polling.`,
   parameters: {
     type: 'object',
     properties: {
@@ -95,12 +85,7 @@ export const shellKillTool: ToolDefinition = {
   name: 'shell_kill',
   title: '终止后台任务',
   summary: 'Terminate a background task started with shell_exec(run_in_background), including its child process tree.',
-  description: `Terminate a background task and its child process tree (Windows uses taskkill /T /F).
-
-- task_id: background task id.
-- Calling it on an already-finished task is safe; it returns the current status without error.
-- Stop dev servers and watch tasks once they are no longer needed to free ports and resources; at most 8 background tasks run per conversation.
-- The user can also stop them from the "Background tasks" entry below the conversation.`,
+  description: `Terminate a background task and its child process tree. Calling it on a finished task is safe. Stop dev servers and watchers when no longer needed to free ports (at most 8 background tasks per conversation).`,
   parameters: {
     type: 'object',
     properties: {
