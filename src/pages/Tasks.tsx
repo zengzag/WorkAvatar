@@ -390,6 +390,15 @@ const Tasks: React.FC = () => {
     handleCompact,
   } = chatHook
 
+  // 主窗口正在查看的任务：小秘书据此跳过该任务的重复进度与交互提示
+  useEffect(() => {
+    window.electronAPI.secretary.setMainActiveTask(
+      pageVisible && taskMode === 'chat' ? activeConversationId : null,
+    )
+  }, [pageVisible, taskMode, activeConversationId])
+
+  useEffect(() => () => { window.electronAPI.secretary.setMainActiveTask(null) }, [])
+
   // 稳定的场景默认模型（workbench 全局默认），作为未绑定模型对话的回退值。
   // 不使用可变的员工级 selectedLlmProviderId，避免 A 任务设置的模型串扰到未绑定的 B 任务
   const sceneDefaultModel = useMemo(() => getCachedSceneDefaultModel('workbench'), [])

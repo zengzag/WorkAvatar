@@ -113,6 +113,10 @@ class SecretaryWindowService {
   private pendingNotices: SecretaryNotifyPayload[] = []
   /** 面板未就绪期间积压的交互请求（主窗口失焦时转由面板弹确认框） */
   private pendingInteractions: InteractionRequest[] = []
+  /** 主窗口当前打开的任务会话：小秘书据此跳过该任务的进度提示与交互弹窗 */
+  private mainActiveTaskId: string | null = null
+  /** 上一次广播给面板的主窗口任务：可见性变化时去重 */
+  private notifiedMainActiveTaskId: string | null = null
 
   static getInstance(): SecretaryWindowService {
     if (!SecretaryWindowService.instance) {
@@ -131,6 +135,41 @@ class SecretaryWindowService {
 
   isEnabled(): boolean {
     return this.settings.enabled
+  }
+
+  /** 主窗口是否可见地打开着某个任务（隐藏 / 最小化都视为未打开） */
+  private isMainWindowOpen(): boolean {
+    const win = this.mainWindow
+    if (!win || win.isDestroyed()) return false
+    return win.isVisible() && !win.isMinimized()
+  }
+
+  /** 主窗口正在查看的任务会话；主窗口未打开或未定位到具体任务时为 null */
+  getMainActiveTaskId(): string | null {
+    return this.isMainWindowOpen() ? this.mainActiveTaskId : null
+  }
+
+  /** 该会话是否正由主窗口展示：是则小秘书不再重复提示其进度与交互 */
+  isConversationOpenInMain(conversationId?: string): boolean {
+    return !!conversationId && this.getMainActiveTaskId() === conversationId
+  }
+
+  private setMainActiveTask(conversationId: string | null): void {
+    const next = conversationId || null
+    if (next === this.mainActiveTaskId) return
+    this.mainActiveTaskId = next
+    this.notifyMainActiveTaskChanged()
+  }
+
+  private notifyMainActiveTaskChanged(): void {
+    const id = this.getMainActiveTaskId()
+    if (id === this.notifiedMainActiveTaskId) return
+    this.notifiedMainActiveTaskId = id
+    const panel = this.panelWin
+    if (!panel || panel.isDestroyed()) return
+    try {
+      panel.webContents.send(IPC_CHANNELS.SECRETARY_MAIN_ACTIVE_TASK_CHANGED, id)
+    } catch { /* 窗口正在销毁时忽略 */ }
   }
 
   /**
@@ -244,6 +283,18 @@ class SecretaryWindowService {
     this.mainWindow = mainWindow
     this.loadPersisted()
     this.registerIpc()
+    // 主窗口隐藏 / 最小化 / 恢复时重新判定「是否正在展示任务」，驱动小秘书恢复或停止提示
+    const notifyMainTask = () => this.notifyMainActiveTaskChanged()
+    mainWindow.on('show', notifyMainTask)
+    mainWindow.on('hide', notifyMainTask)
+    mainWindow.on('minimize', notifyMainTask)
+    mainWindow.on('restore', notifyMainTask)
+    mainWindow.on('closed', () => {
+      this.mainActiveTaskId = null
+      notifyMainTask()
+    })
+    // 页面重载时清掉旧任务，避免挂件按已失效的会话继续抑制提示
+    mainWindow.webContents.on('did-start-loading', () => this.setMainActiveTask(null))
     if (this.settings.enabled) {
       this.ensurePetWindow()
       // 面板窗是挂件状态的唯一数据源：隐藏常驻创建，未打开过面板时挂件也能收到主窗口任务进度
@@ -919,6 +970,7 @@ class SecretaryWindowService {
       hotkeyRegistered: !this.settings.hotkey || this.registeredHotkey === this.settings.hotkey,
       side: this.side,
       dockEdge: this.dockEdge,
+      mainActiveTaskId: this.getMainActiveTaskId(),
     }
   }
 
@@ -1022,6 +1074,12 @@ class SecretaryWindowService {
     ipcMain.on(IPC_CHANNELS.SECRETARY_SET_DOCK_EXPANDED, (event, expanded: boolean) => {
       if (event.sender !== this.petWin?.webContents) return
       this.dockExpanded = !!expanded
+    })
+
+    // 主窗口当前查看的任务：只有主窗口自己有资格上报，避免小秘书窗口误改
+    ipcMain.on(IPC_CHANNELS.SECRETARY_SET_MAIN_ACTIVE_TASK, (event, conversationId: string | null) => {
+      if (!this.mainWindow || this.mainWindow.isDestroyed() || event.sender !== this.mainWindow.webContents) return
+      this.setMainActiveTask(typeof conversationId === 'string' && conversationId ? conversationId : null)
     })
 
     ipcMain.on(IPC_CHANNELS.SECRETARY_SET_PANEL_SIZE, (

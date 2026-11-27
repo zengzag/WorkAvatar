@@ -441,6 +441,15 @@ const electronAPI = {
     /** 渲染端挂载完成：主进程据此开始投递通知（并补发加载期间积压的通知） */
     notifyReady: (kind: 'pet' | 'panel') =>
       ipcRenderer.send(IPC_CHANNELS.SECRETARY_WINDOW_READY, kind),
+    /** 主窗口上报当前正在查看的任务会话：小秘书据此停止该任务的重复进度与交互提示 */
+    setMainActiveTask: (conversationId: string | null) =>
+      ipcRenderer.send(IPC_CHANNELS.SECRETARY_SET_MAIN_ACTIVE_TASK, conversationId),
+    /** 主进程 → 面板窗：主窗口可查看的任务变化（隐藏 / 最小化 / 切换任务） */
+    onMainActiveTaskChanged: (callback: (conversationId: string | null) => void) => {
+      const handler = (_event: any, conversationId: string | null) => callback(conversationId ?? null)
+      ipcRenderer.on(IPC_CHANNELS.SECRETARY_MAIN_ACTIVE_TASK_CHANGED, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.SECRETARY_MAIN_ACTIVE_TASK_CHANGED, handler)
+    },
   },
 
   tool: {
