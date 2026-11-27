@@ -1,6 +1,6 @@
 ---
 name: plugin-dev
-description: "当用户想要为 WorkAvatar 开发、创建、编写插件（plugin），或询问插件开发机制（manifest、capabilities 能力声明、主进程入口、渲染端入口、构建打包 .wap、安装分发），或想要修改已安装插件的功能源码时使用此技能。指导从需求分析、能力选型、工程脚手架、manifest 编写、主进程/渲染端编码、构建打包到安装交付的完整流程，也覆盖对已安装插件（userData/plugins/<id>/，自带源码）的二次开发。不适用于宿主本身的功能开发（那是仓库内普通代码，不是插件）。"
+description: "指导为 WorkAvatar 开发插件：manifest、能力声明、主进程/渲染端入口、构建打包 .wap 与安装分发；也覆盖已安装插件的二次开发。不适用于宿主自身功能开发。"
 version: 1.2.0
 license: Proprietary
 ---
