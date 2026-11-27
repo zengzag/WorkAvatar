@@ -199,8 +199,8 @@ export function registerEmployeeHandlers(
     if (params.last_message_at !== undefined) {
       workspaceManager.updateConversation(params.id, { last_message_at: params.last_message_at })
       // 首条消息落库后会话才进入任务列表（message_count > 0），且活跃时间决定排序：
-      // 必须广播，否则各窗口的任务列表要等标题生成等无关事件才会重新排序
-      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id: params.id, action: 'update' })
+      // 必须广播并携带活跃时间，任务列表据此立即置顶，不必等回复结束
+      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id: params.id, action: 'update', last_message_at: params.last_message_at })
     }
     return { ok: true, seq }
   })
@@ -210,7 +210,7 @@ export function registerEmployeeHandlers(
     const seq = workspaceManager.upsertConversationMessage(params.id, params.message)
     if (params.last_message_at !== undefined) {
       workspaceManager.updateConversation(params.id, { last_message_at: params.last_message_at })
-      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id: params.id, action: 'update' })
+      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id: params.id, action: 'update', last_message_at: params.last_message_at })
     }
     return { ok: true, seq }
   })
@@ -250,7 +250,11 @@ export function registerEmployeeHandlers(
     // 只有影响任务列表展示的字段变更才广播：流式过程中每个 chunk 也会 update（写入 messages_json），
     // 若全部广播会让各窗口持续重拉列表
     if (ok && (data.title !== undefined || data.last_message_at !== undefined || data.employee_id !== undefined)) {
-      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id, action: 'update' })
+      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, {
+        id,
+        action: 'update',
+        ...(data.last_message_at !== undefined ? { last_message_at: data.last_message_at } : {}),
+      })
     }
     return ok
   })

@@ -45,6 +45,10 @@ const SidePanelIcon: React.FC<{ style?: React.CSSProperties }> = ({ style }) => 
   </svg>
 )
 
+/** 任务活跃时间排序：与服务端 ORDER BY COALESCE(last_message_at, created_at) DESC 保持一致 */
+const compareTaskActivity = (a: TaskWithEmployee, b: TaskWithEmployee): number =>
+  (b.last_message_at ?? b.created_at) - (a.last_message_at ?? a.created_at)
+
 const Tasks: React.FC = () => {
   const { message, modal, notification } = App.useApp()
   const navigate = useNavigate()
@@ -138,18 +142,23 @@ const Tasks: React.FC = () => {
   }, [message, t])
 
   // 加载任务列表：支持全量模式和分页模式（分页模式可带标题关键字）
-  const loadGlobalTasks = useCallback(async (opts?: { reset?: boolean; forceFull?: boolean; keyword?: string }) => {
+  const loadGlobalTasks = useCallback(async (opts?: { reset?: boolean; forceFull?: boolean; keyword?: string; immediate?: boolean }) => {
     const forceFull = !!opts?.forceFull
     // 非全量模式下默认沿用当前标题检索词，避免事件触发的刷新丢掉筛选条件
     const keyword = useFullLoad ? '' : (opts?.keyword ?? searchQuery.trim())
+    // 会话变更（如用户发送消息）触发的刷新要立即生效，不能被流式渲染的低优先更新拖延；
+    // 其余场景（输入检索等）仍走 transition，避免大量任务项渲染抢占输入
+    const commit = (fn: () => void) => {
+      if (opts?.immediate) fn()
+      else startTransition(fn)
+    }
     try {
       const full = forceFull || useFullLoad
       if (full) {
         // 全量模式：一次加载所有
         const result = await window.electronAPI.conversation.listAll()
         const arr = Array.isArray(result) ? result : []
-        // 列表刷新属于非紧急更新：放到 transition，避免大量任务项渲染时抢占输入
-        startTransition(() => {
+        commit(() => {
           setGlobalTasks(arr)
           setLoadedCount(arr.length)
           setHasMore(false)
@@ -160,7 +169,7 @@ const Tasks: React.FC = () => {
         const limit = opts?.reset ? PAGE_SIZE : Math.max(PAGE_SIZE, loadedCountRef.current)
         const result = await window.electronAPI.conversation.listAll({ limit, offset: 0, keyword: keyword || undefined })
         const arr = Array.isArray(result) ? result : []
-        startTransition(() => {
+        commit(() => {
           setGlobalTasks(arr)
           setLoadedCount(arr.length)
           setHasMore(arr.length === limit)
@@ -1163,10 +1172,27 @@ const Tasks: React.FC = () => {
   // 其他窗口（小秘书 / 自动化）创建、改名或删除任务：实时刷新列表，避免要等任务完成才能看到
   useEffect(() => {
     let timer: number | null = null
-    const off = window.electronAPI.conversation.onChanged(() => {
+    const off = window.electronAPI.conversation.onChanged((data) => {
       // 页面不可见时只标记待刷新，等切回任务页再拉取，避免后台页面占用主线程
       if (!pageVisibleRef.current) {
         pendingListRefreshRef.current = true
+        return
+      }
+      // 广播带活跃时间（用户发消息 / 回复收尾）：先就地按活跃时间置顶，
+      // 保证「发完消息任务立刻到前面」，而不是等流式结束后的整表刷新
+      if (data?.action === 'update' && typeof data.last_message_at === 'number') {
+        const id = data.id
+        const ts = data.last_message_at
+        setGlobalTasks(prev => {
+          const idx = prev.findIndex(t => t.id === id)
+          if (idx === -1 || (prev[idx].last_message_at ?? 0) >= ts) return prev
+          const next = prev.slice()
+          next[idx] = { ...next[idx], last_message_at: ts }
+          next.sort(compareTaskActivity)
+          return next
+        })
+        // 任务尚未加载到列表（如新任务/分页外）时，立即补一次不做低优先延迟的刷新
+        loadGlobalTasksRef.current({ immediate: true })
         return
       }
       if (timer) window.clearTimeout(timer)

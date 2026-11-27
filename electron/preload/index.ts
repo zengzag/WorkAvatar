@@ -192,9 +192,9 @@ const electronAPI = {
     delete: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_DELETE, id),
     deleteAll: (employeeId: string) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_DELETE_ALL, employeeId),
     searchGlobal: (params: ConversationSearchParams) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_SEARCH_GLOBAL, params),
-    /** 其他窗口创建的会话或列表相关字段变更（任务列表实时同步） */
-    onChanged: (callback: (data: { id: string; action: 'create' | 'update' | 'delete' | 'delete-all' }) => void) => {
-      const handler = (_event: any, data: { id: string; action: 'create' | 'update' | 'delete' | 'delete-all' }) => callback(data)
+    /** 其他窗口创建的会话或列表相关字段变更（任务列表实时同步）；last_message_at 用于任务按活跃时间立即置顶 */
+    onChanged: (callback: (data: { id: string; action: 'create' | 'update' | 'delete' | 'delete-all'; last_message_at?: number }) => void) => {
+      const handler = (_event: any, data: { id: string; action: 'create' | 'update' | 'delete' | 'delete-all'; last_message_at?: number }) => callback(data)
       ipcRenderer.on(IPC_CHANNELS.CONVERSATION_CHANGED, handler)
       return () => ipcRenderer.removeListener(IPC_CHANNELS.CONVERSATION_CHANGED, handler)
     },
