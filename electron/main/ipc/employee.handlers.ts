@@ -27,6 +27,19 @@ import type {
   EmployeeMemoryConsolidateParams,
   EmployeeMemoryStatsParams,
   EmployeeMemoryExtractConversationParams,
+  MemoryEntityListParams,
+  MemoryEntityGetParams,
+  MemoryEntityCreateParams,
+  MemoryEntityUpdateParams,
+  MemoryProjectBriefParams,
+  MemoryProfileRefreshParams,
+  MemoryProfileUpdateParams,
+  MemoryCardListParams,
+  MemoryCardGenerateParams,
+  MemoryCardDeleteParams,
+  MemoryCardsBackfillParams,
+  MemoryWorkLogParams,
+  MemoryWorkLogDeleteParams,
   MemoryScope,
 } from '../../shared/ipc-channels'
 import type WorkspaceManagerService from '../services/workspace-manager.service'
@@ -38,6 +51,9 @@ import EmployeeRegistryService from '../services/employee-registry.service'
 import UnifiedInteractionService from '../services/unified-interaction.service'
 import FilePermissionService from '../services/file-permission.service'
 import MemoryRefinementService from '../services/memory-refinement.service'
+import MemoryEntityService from '../services/memory/entity.service'
+import MemoryProfileService from '../services/memory/profile.service'
+import ConversationCardService from '../services/memory/conversation-card.service'
 import PluginHostService from '../services/plugin/plugin-host.service'
 import EmployeeAgentService from '../services/employee-agent.service'
 import AttachmentService from '../services/attachment.service'
@@ -505,5 +521,137 @@ export function registerEmployeeHandlers(
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
+  })
+
+  // ---------------------------------------------------------------- 分层记忆
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_LIST, (params: MemoryEntityListParams) => {
+    return MemoryEntityService.getInstance().listEntities(params?.employee_id, params?.limit ?? 50)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_GET, (id: MemoryEntityGetParams | string) => {
+    const entityId = typeof id === 'string' ? id : id?.id
+    return entityId ? MemoryEntityService.getInstance().getEntity(entityId) : null
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_CREATE, (params: MemoryEntityCreateParams) => {
+    return MemoryEntityService.getInstance().upsertEntity({
+      type: params.type ?? 'project',
+      name: params.name,
+      aliases: params.aliases,
+      summary: params.summary,
+      status: params.status,
+      employeeId: params.employee_id,
+      scope: 'user',
+    })
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_UPDATE, (params: MemoryEntityUpdateParams) => {
+    const { id, ...data } = params
+    return MemoryEntityService.getInstance().updateEntity(id, data)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_DELETE, (id: string) => {
+    return MemoryEntityService.getInstance().deleteEntity(id)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROJECT_BRIEF, (params: MemoryProjectBriefParams) => {
+    const entityService = MemoryEntityService.getInstance()
+    const resolved = entityService.resolveEntity(params.name_or_id, params.employee_id)
+    if (!resolved.entity) {
+      return { entity: null, candidates: resolved.candidates, brief: null }
+    }
+    return {
+      entity: resolved.entity,
+      candidates: [],
+      brief: entityService.getProjectBrief(resolved.entity.id) ?? null,
+    }
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_GET, () => {
+    return MemoryProfileService.getInstance().getProfile()
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_UPDATE, (params: MemoryProfileUpdateParams) => {
+    return MemoryProfileService.getInstance().saveProfile((params?.sections || {}) as any)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_LIST, (params: MemoryCardListParams) => {
+    return ConversationCardService.getInstance().listCards(params.employee_id, params.limit ?? 20)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_DELETE, (params: MemoryCardDeleteParams) => {
+    return ConversationCardService.getInstance().deleteCard(params.conversation_id)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARDS_BACKFILL, async (_, params: MemoryCardsBackfillParams) => {
+    try {
+      const result = await MemoryRefinementService.getInstance().backfillConversationCards(params?.limit ?? 10)
+      return { success: true, ...result }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_REFRESH, async (_, params: MemoryProfileRefreshParams) => {
+    try {
+      let providerId = params?.provider_id
+      let modelId = params?.model_id
+      if (!providerId) {
+        const resolved = await MemoryRefinementService.getInstance().resolveEmployeeLLM()
+        providerId = resolved?.providerId
+        modelId = resolved?.modelId
+      }
+      if (!providerId) return { success: false, error: 'NO_LLM_PROVIDER' }
+      const profile = await MemoryProfileService.getInstance().refreshProfile(providerId, modelId)
+      return { success: true, profile }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_GENERATE, async (_, params: MemoryCardGenerateParams) => {
+    try {
+      let providerId = params?.provider_id
+      let modelId = params?.model_id
+      if (!providerId) {
+        const resolved = await MemoryRefinementService.getInstance().resolveEmployeeLLM().catch(() => null)
+        providerId = resolved?.providerId
+        modelId = resolved?.modelId
+      }
+      const card = await ConversationCardService.getInstance().generateForConversation(
+        params.conversation_id,
+        providerId,
+        modelId,
+      )
+      return card ? { success: true, card } : { success: false, error: 'NO_MESSAGES' }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.EMPLOYEE_MEMORY_WORK_LOG, async (_, params: MemoryWorkLogParams) => {
+    try {
+      let providerId = params?.provider_id
+      let modelId = params?.model_id
+      if (params?.use_llm !== false && !providerId) {
+        const resolved = await MemoryRefinementService.getInstance().resolveEmployeeLLM().catch(() => null)
+        providerId = resolved?.providerId
+        modelId = resolved?.modelId
+      }
+      const digest = await MemoryProfileService.getInstance().getWorkLog(
+        params?.period ?? 'week',
+        params?.date,
+        providerId,
+        modelId,
+      )
+      return { success: true, digest }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_WORK_LOG_DELETE, (params: MemoryWorkLogDeleteParams) => {
+    return MemoryProfileService.getInstance().deleteWorkLog(params.period, params.date)
   })
 }

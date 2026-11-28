@@ -87,13 +87,17 @@ const TOOL_CATEGORY_DEFS: ToolCategoryDef[] = [
     id: 'conversation_memory',
     name: 'conversation_memory',
     title: '对话记忆',
-    description: '历史对话搜索、列表查询、对话详情查看与长期记忆检索',
+    description: '历史对话搜索、长期记忆读写、项目简报与工作日志',
     icon: 'message',
     toolIds: [
       'search_conversations',
       'list_conversations',
       'get_conversation_detail',
       'search_memories',
+      'memory_write',
+      'memory_forget',
+      'project_brief',
+      'work_log',
     ],
   },
   {
@@ -220,6 +224,10 @@ function getToolLookupMap(): Map<string, { id: string; name: string; title: stri
     { id: 'list_conversations', name: 'list_conversations', title: '列出对话', description: '列出该数字员工的任务列表', category: 'conversation', onDemand: false },
     { id: 'get_conversation_detail', name: 'get_conversation_detail', title: '查看对话详情', description: '获取指定任务的完整消息历史', category: 'conversation', onDemand: false },
     { id: 'search_memories', name: 'search_memories', title: '搜索长期记忆', description: '检索跨任务长期记忆（偏好、约束、踩坑、结论）', category: 'conversation', onDemand: false },
+    { id: 'memory_write', name: 'memory_write', title: '写入长期记忆', description: '用户明确要求记住时，写入一条长期偏好/约束/踩坑/结论', category: 'conversation', onDemand: false },
+    { id: 'memory_forget', name: 'memory_forget', title: '遗忘长期记忆', description: '用户明确要求遗忘时，删除对应长期记忆', category: 'conversation', onDemand: false },
+    { id: 'project_brief', name: 'project_brief', title: '查看项目简报', description: '按名称/别名解析项目，返回目标、状态、关键事实、产物与近期工作', category: 'conversation', onDemand: false },
+    { id: 'work_log', name: 'work_log', title: '查看工作日志', description: '按日/周/月汇总用户做过的工作', category: 'conversation', onDemand: false },
   ]
   const map = new Map<string, { id: string; name: string; title: string; description: string; category: string; onDemand: boolean }>()
   for (const t of catalog) map.set(t.id, t)

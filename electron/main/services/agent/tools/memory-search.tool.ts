@@ -22,7 +22,7 @@ export function createMemorySearchTool(employeeId: string): import('./types').To
     title: '搜索长期记忆',
     summary: 'Search long-term cross-task memory (user preferences, hard constraints, pitfalls, conclusions).',
     description: [
-      'Search durable cross-task memory (preferences, constraints, pitfalls, conclusions, environment facts). The <memory> block holds only pinned and critical entries; use this for the rest.',
+      'Search durable cross-task memory (preferences, constraints, pitfalls, conclusions, environment facts). The <memory> block holds the user profile, active projects, and pinned/critical entries; use this for the rest.',
       '',
       'Query: 1-3 distinctive terms — they are OR-matched and BM25-ranked. If a query returns nothing, retry with fewer terms and never invent a memory. For raw wording use search_conversations / get_conversation_detail.',
     ].join('\n'),

@@ -60,6 +60,25 @@ export const EMPLOYEE_CHANNELS = {
   EMPLOYEE_MEMORY_RESTORE: 'employee:memory-restore',
   EMPLOYEE_MEMORY_PURGE: 'employee:memory-purge',
   EMPLOYEE_MEMORY_EMPTY_TRASH: 'employee:memory-empty-trash',
+  /** 实体卡（项目/客户/人/文档）列表与详情 */
+  EMPLOYEE_MEMORY_ENTITY_LIST: 'employee:memory-entity-list',
+  EMPLOYEE_MEMORY_ENTITY_GET: 'employee:memory-entity-get',
+  EMPLOYEE_MEMORY_ENTITY_CREATE: 'employee:memory-entity-create',
+  EMPLOYEE_MEMORY_ENTITY_UPDATE: 'employee:memory-entity-update',
+  EMPLOYEE_MEMORY_ENTITY_DELETE: 'employee:memory-entity-delete',
+  EMPLOYEE_MEMORY_PROJECT_BRIEF: 'employee:memory-project-brief',
+  /** 用户画像读取/刷新/编辑 */
+  EMPLOYEE_MEMORY_PROFILE_GET: 'employee:memory-profile-get',
+  EMPLOYEE_MEMORY_PROFILE_REFRESH: 'employee:memory-profile-refresh',
+  EMPLOYEE_MEMORY_PROFILE_UPDATE: 'employee:memory-profile-update',
+  /** 会话卡列表/生成/删除/回填 */
+  EMPLOYEE_MEMORY_CARD_LIST: 'employee:memory-card-list',
+  EMPLOYEE_MEMORY_CARD_GENERATE: 'employee:memory-card-generate',
+  EMPLOYEE_MEMORY_CARD_DELETE: 'employee:memory-card-delete',
+  EMPLOYEE_MEMORY_CARDS_BACKFILL: 'employee:memory-cards-backfill',
+  /** 日/周/月工作日志 */
+  EMPLOYEE_MEMORY_WORK_LOG: 'employee:memory-work-log',
+  EMPLOYEE_MEMORY_WORK_LOG_DELETE: 'employee:memory-work-log-delete',
 } as const
 
 export interface EmployeeListParams {
@@ -237,6 +256,12 @@ export interface EmployeeMemoryCreateParams {
   is_pinned?: boolean
   source?: 'auto' | 'manual'
   importance?: 'critical' | 'normal' | 'low'
+  /** 记忆类型：fact / preference / constraint / pitfall / conclusion */
+  memory_type?: string
+  /** 来源：conversation / manual / import */
+  source_kind?: string
+  source_id?: string
+  confidence?: number
 }
 
 export interface EmployeeMemoryUpdateParams {
@@ -246,6 +271,8 @@ export interface EmployeeMemoryUpdateParams {
   content?: string
   is_pinned?: boolean
   importance?: 'critical' | 'normal' | 'low'
+  /** 记忆类型：fact / preference / constraint / pitfall / conclusion */
+  memory_type?: string
 }
 
 export interface EmployeeMemorySearchParams {
@@ -277,4 +304,77 @@ export interface EmployeeMemoryStatsParams {
 
 export interface EmployeeMemoryExtractConversationParams {
   conversation_id: string
+}
+
+export interface MemoryEntityListParams {
+  employee_id?: string
+  limit?: number
+}
+
+export interface MemoryEntityGetParams {
+  id: string
+}
+
+export interface MemoryEntityCreateParams {
+  type?: 'project' | 'client' | 'person' | 'team' | 'document' | 'tool' | 'topic'
+  name: string
+  aliases?: string[]
+  summary?: string
+  status?: string
+  employee_id?: string
+}
+
+export interface MemoryEntityUpdateParams {
+  id: string
+  name?: string
+  aliases?: string[]
+  summary?: string
+  status?: string
+}
+
+export interface MemoryProjectBriefParams {
+  name_or_id: string
+  employee_id?: string
+}
+
+export interface MemoryProfileRefreshParams {
+  provider_id?: string
+  model_id?: string
+}
+
+export interface MemoryProfileUpdateParams {
+  sections: Record<string, unknown>
+}
+
+export interface MemoryCardListParams {
+  employee_id: string
+  limit?: number
+}
+
+export interface MemoryCardGenerateParams {
+  conversation_id: string
+  provider_id?: string
+  model_id?: string
+}
+
+export interface MemoryCardDeleteParams {
+  conversation_id: string
+}
+
+export interface MemoryCardsBackfillParams {
+  limit?: number
+}
+
+export interface MemoryWorkLogDeleteParams {
+  period: 'day' | 'week' | 'month'
+  date?: string
+}
+
+export interface MemoryWorkLogParams {
+  period: 'day' | 'week' | 'month'
+  date?: string
+  provider_id?: string
+  model_id?: string
+  /** false = 只用启发式汇总（打开面板时默认），true = 允许调用 LLM 生成摘要 */
+  use_llm?: boolean
 }

@@ -1,5 +1,6 @@
 import { segmentMemoryText } from './employee-memory-fts'
 import type { EmployeeMemory } from './employee-memory-types'
+import { migrateLayeredMemorySchema } from './memory/memory-schema'
 import { createLogger } from './logger'
 
 const logger = createLogger('MemoryMigration')
@@ -40,6 +41,8 @@ export function migrateMemorySchema(db: MigrationDatabase): void {
   ensureMemoryFtsDeleteTrigger(db)
   ensureMemoryVectorTable(db)
   reindexMemoryFtsSegmented(db)
+  // 分层记忆：会话卡、实体卡、用户画像、工作日志（独立表，不改变旧表语义）
+  migrateLayeredMemorySchema(db)
 }
 
 function migrateConversationMemoryAttempts(db: MigrationDatabase): void {

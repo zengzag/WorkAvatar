@@ -7,6 +7,13 @@ import ConversationMessageStore from './conversation-message-store.service'
 import { ScheduledTaskBase } from './scheduled-task-base'
 import { createLogger } from './logger'
 import { EXTRACTION_MAX_ATTEMPTS } from './employee-memory-types'
+import ConversationCardService from './memory/conversation-card.service'
+import MemoryProfileService from './memory/profile.service'
+import {
+  CARD_BATCH_SIZE,
+  CARD_IDLE_SECONDS,
+  CARD_RECENT_WINDOW_SECONDS,
+} from './memory/memory-types'
 
 const logger = createLogger('MemoryRefinement')
 
@@ -41,6 +48,19 @@ class MemoryRefinementService extends ScheduledTaskBase {
     // 向量回填与员工开关无关（未配置 embedding 时内部直接跳过），先补齐再走提取
     await this.backfillMemoryVectors()
 
+    // 事实提取（仅开启记忆的员工）
+    await this.extractMemoriesForEnabledEmployees()
+
+    // 会话卡独立于记忆开关：保证每个会话都有「干了什么」的结构化摘要
+    const resolved = await this.resolveEmployeeLLM().catch(() => null)
+    await this.generateConversationCards(resolved)
+
+    // 用户画像低频刷新（内部有 7 天冷却）
+    await this.refreshUserProfileIfNeeded(resolved)
+  }
+
+  /** 现有事实提取流程：只处理开启记忆的员工 */
+  private async extractMemoriesForEnabledEmployees(): Promise<void> {
     const enabledEmployeeIds = this.getMemoryEnabledEmployeeIds()
     if (enabledEmployeeIds.length === 0) return
 
@@ -67,9 +87,84 @@ class MemoryRefinementService extends ScheduledTaskBase {
     if (candidates.length === 0) return
 
     logger.info(`Found ${candidates.length} conversation(s) pending memory extraction`)
-
     for (const conv of candidates) {
       await this.extractMemoriesForConversation(conv)
+    }
+  }
+
+  /**
+   * 会话卡生成：不受 memory_enabled 限制，只要求会话已空闲。
+   * 每批最多 3 个，避免启动或定时检查时长时间占用 LLM。
+   */
+  private async generateConversationCards(
+    resolved: { providerId: string; modelId: string } | null,
+  ): Promise<void> {
+    const now = Math.floor(Date.now() / 1000)
+    const idleCutoff = now - CARD_IDLE_SECONDS
+    const recentCutoff = now - CARD_RECENT_WINDOW_SECONDS
+
+    const candidates = this.db.getDb().prepare(`
+      SELECT c.id, c.title, c.message_count
+      FROM conversations c
+      LEFT JOIN memory_conversation_cards card ON card.conversation_id = c.id
+      WHERE c.last_message_at IS NOT NULL
+        AND c.last_message_at < ?
+        AND c.last_message_at > ?
+        AND c.message_count > 0
+        AND (card.conversation_id IS NULL OR card.source_message_count < c.message_count)
+      ORDER BY c.last_message_at DESC
+      LIMIT ?
+    `).all(idleCutoff, recentCutoff, CARD_BATCH_SIZE) as Array<{ id: string; title: string; message_count: number }>
+
+    if (candidates.length === 0) return
+
+    logger.info(`Generating ${candidates.length} conversation card(s)`)
+
+    const cardService = ConversationCardService.getInstance()
+    for (const conv of candidates) {
+      try {
+        await cardService.generateForConversation(conv.id, resolved?.providerId, resolved?.modelId)
+      } catch (err: any) {
+        logger.warn(`会话卡生成失败: conversation=${conv.id}, reason=${err?.message || err}`)
+      }
+    }
+  }
+
+  /** 手动回填会话卡：不限 7 天窗口，按最近会话优先补卡片 */
+  async backfillConversationCards(limit = 10): Promise<{ generated: number; total: number }> {
+    const safeLimit = Math.max(1, Math.min(Math.floor(limit) || 10, 50))
+    const candidates = this.db.getDb().prepare(`
+      SELECT c.id
+      FROM conversations c
+      LEFT JOIN memory_conversation_cards card ON card.conversation_id = c.id
+      WHERE c.message_count > 0 AND card.conversation_id IS NULL
+      ORDER BY c.last_message_at DESC
+      LIMIT ?
+    `).all(safeLimit) as Array<{ id: string }>
+
+    const resolved = await this.resolveEmployeeLLM().catch(() => null)
+    const cardService = ConversationCardService.getInstance()
+    let generated = 0
+    for (const conv of candidates) {
+      try {
+        const card = await cardService.generateForConversation(conv.id, resolved?.providerId, resolved?.modelId)
+        if (card) generated++
+      } catch (err: any) {
+        logger.warn(`会话卡回填失败: conversation=${conv.id}, reason=${err?.message || err}`)
+      }
+    }
+    return { generated, total: candidates.length }
+  }
+
+  /** 画像刷新：没有可用模型时跳过，避免无证据推断 */
+  private async refreshUserProfileIfNeeded(
+    resolved: { providerId: string; modelId: string } | null,
+  ): Promise<void> {
+    if (!resolved) return
+    try {
+      await MemoryProfileService.getInstance().refreshProfile(resolved.providerId, resolved.modelId)
+    } catch (err: any) {
+      logger.warn(`用户画像刷新失败: ${err?.message || err}`)
     }
   }
 

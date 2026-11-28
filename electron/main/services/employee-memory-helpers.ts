@@ -8,6 +8,7 @@ import {
   MEMORY_SEARCH_MAX_TERMS,
   MEMORY_BOUND_TOOL_IDS,
 } from './employee-memory-types'
+import { isAlwaysOnEligible } from '../../shared/memory-always-on'
 
 /** 重要性排序权重（critical 最靠前） */
 const IMPORTANCE_ORDER: Record<EmployeeMemory['importance'], number> = {
@@ -105,10 +106,10 @@ export function formatMemoriesForPrompt(memories: EmployeeMemory[], maxChars?: n
 }
 
 /**
- * 挑选"常驻注入"的记忆：置顶 + 关键（critical）。
+ * 挑选"常驻注入"的记忆：置顶 + 通用关键记忆（见 isAlwaysOnEligible）。
  *
  * 全量快照注入会随记忆增长挤爆上下文，且超出字符上限的条目对 agent 永久不可见。
- * 因此只常驻高价值少量记忆，其余交给 search_memories 工具按需检索（渐进披露）。
+ * 因此只常驻少量「几乎每个任务都用得上」的记忆，其余交给 search_memories 工具按需检索（渐进披露）。
  */
 export function selectAlwaysOnMemories(
   memories: EmployeeMemory[],
@@ -117,7 +118,7 @@ export function selectAlwaysOnMemories(
   const maxCount = options?.maxCount ?? MEMORY_ALWAYS_ON_MAX_COUNT
   if (maxCount <= 0) return []
   return memories
-    .filter(m => m.is_pinned === 1 || m.importance === 'critical')
+    .filter(m => isAlwaysOnEligible(m))
     .sort((a, b) => {
       if (a.is_pinned !== b.is_pinned) return b.is_pinned - a.is_pinned
       if (IMPORTANCE_ORDER[a.importance] !== IMPORTANCE_ORDER[b.importance]) {
@@ -135,13 +136,17 @@ export function selectAlwaysOnMemories(
  * - 有记忆但无常驻项：仅给检索提示，引导 agent 主动调用 search_memories
  * - 有常驻项：列出行 + 检索提示（说明本块只含置顶/关键记忆）
  */
-export function buildMemoryPromptBlock(alwaysOn: EmployeeMemory[], totalCount: number): string {
+export function buildMemoryPromptBlock(
+  alwaysOn: EmployeeMemory[],
+  totalCount: number,
+  maxChars?: number,
+): string {
   if (totalCount <= 0) return ''
-  const lines = formatMemoriesForPrompt(alwaysOn, MEMORY_ALWAYS_ON_MAX_CHARS)
-  const header = 'Core memories (durable cross-task facts, injected automatically):'
-  const hint = 'Only pinned and critical memories are shown; use search_memories for other preferences, constraints, pitfalls, and conclusions.'
+  const lines = formatMemoriesForPrompt(alwaysOn, maxChars ?? MEMORY_ALWAYS_ON_MAX_CHARS)
+  const header = 'Core memories (universal cross-task preferences and constraints, injected automatically):'
+  const hint = 'Only pinned and universal critical memories are shown; use search_memories for project-specific details and other preferences, constraints, pitfalls, and conclusions.'
   if (!lines) {
-    return `${header}\n(no pinned or critical memories)\n${hint}`
+    return `${header}\n(no pinned or universal critical memories)\n${hint}`
   }
   return `${header}\n${lines}\n${hint}`
 }
