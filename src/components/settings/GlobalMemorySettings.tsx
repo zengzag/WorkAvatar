@@ -1,6 +1,7 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import MemoryManager from '../employee-settings/MemoryManager'
+import MemoryOverview from '../employee-settings/MemoryOverview'
 /**
  * 设置页「记忆」Tab：管理全局记忆。
  *
@@ -11,11 +12,14 @@ const GlobalMemorySettings: React.FC = () => {
   const { t } = useTranslation()
 
   return (
-    <MemoryManager
-      scope="global"
-      title={t('settings.globalMemoryTitle')}
-      hint={t('settings.globalMemoryHint')}
-    />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <MemoryManager
+        scope="global"
+        title={t('settings.globalMemoryTitle')}
+        hint={t('settings.globalMemoryHint')}
+      />
+      <MemoryOverview />
+    </div>
   )
 }
 

@@ -1,6 +1,7 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import MemoryManager from './MemoryManager'
+import MemoryOverview from './MemoryOverview'
 
 interface MemorySectionProps {
   employeeId: string
@@ -23,15 +24,18 @@ const MemorySection: React.FC<MemorySectionProps> = ({
   const { t } = useTranslation()
 
   return (
-    <MemoryManager
-      scope="employee"
-      employeeId={employeeId}
-      readonly={readonly}
-      showEnableSwitch
-      enabled={memoryEnabled}
-      onEnabledChange={onMemoryEnabledChange}
-      title={t('employeeSettings.memoryTitle')}
-    />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <MemoryManager
+        scope="employee"
+        employeeId={employeeId}
+        readonly={readonly}
+        showEnableSwitch
+        enabled={memoryEnabled}
+        onEnabledChange={onMemoryEnabledChange}
+        title={t('employeeSettings.memoryTitle')}
+      />
+      <MemoryOverview employeeId={employeeId} readonly={readonly} />
+    </div>
   )
 }
 
