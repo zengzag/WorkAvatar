@@ -10,7 +10,12 @@ import {
   getConsolidationCandidates,
   hideMemoryBoundCategories,
 } from '../../../electron/main/services/employee-memory-helpers'
-import { MEMORY_SEARCH_MAX_TERMS, MEMORY_BOUND_TOOL_IDS } from '../../../electron/main/services/employee-memory-types'
+import {
+  MEMORY_SEARCH_MAX_TERMS,
+  MEMORY_BOUND_TOOL_IDS,
+  EXTRACTION_MAX_EXISTING_MEMORIES,
+  CONSOLIDATION_CANDIDATE_MAX,
+} from '../../../electron/main/services/employee-memory-types'
 import type { EmployeeMemory } from '../../../electron/main/services/employee-memory-types'
 
 function makeMemory(partial: Partial<EmployeeMemory>): EmployeeMemory {
@@ -85,13 +90,44 @@ describe('employee-memory-helpers / applyScoreFloor', () => {
 })
 
 describe('employee-memory-helpers / selectAlwaysOnMemories', () => {
-  it('只保留置顶与关键记忆，置顶优先', () => {
+  it('只保留置顶与通用的关键记忆，置顶优先', () => {
     const picked = selectAlwaysOnMemories([
       makeMemory({ id: '1', content: '普通' }),
-      makeMemory({ id: '2', content: '关键', importance: 'critical' }),
+      makeMemory({ id: '2', content: '关键', importance: 'critical', memory_type: 'constraint' }),
       makeMemory({ id: '3', content: '置顶', is_pinned: 1, importance: 'low' }),
     ])
     expect(picked.map(m => m.id)).toEqual(['3', '2'])
+  })
+
+  it('关键但非通用类型（事实/踩坑/结论）不常驻', () => {
+    const picked = selectAlwaysOnMemories([
+      makeMemory({ id: 'fact', importance: 'critical', memory_type: 'fact' }),
+      makeMemory({ id: 'pitfall', importance: 'critical', memory_type: 'pitfall' }),
+      makeMemory({ id: 'conclusion', importance: 'critical', memory_type: 'conclusion' }),
+    ])
+    expect(picked).toEqual([])
+  })
+
+  it('绑定具体项目实体或置信度不足的关键记忆不常驻', () => {
+    const picked = selectAlwaysOnMemories([
+      makeMemory({ id: 'project', importance: 'critical', memory_type: 'preference', entity_id: 'p1' }),
+      makeMemory({ id: 'weak', importance: 'critical', memory_type: 'preference', confidence: 0.5 }),
+    ])
+    expect(picked).toEqual([])
+  })
+
+  it('置顶不受通用性限制，仍可常驻', () => {
+    const picked = selectAlwaysOnMemories([
+      makeMemory({ id: 'pinned-fact', is_pinned: 1, importance: 'normal', memory_type: 'fact', entity_id: 'p1' }),
+    ])
+    expect(picked.map(m => m.id)).toEqual(['pinned-fact'])
+  })
+
+  it('过期记忆不常驻', () => {
+    const picked = selectAlwaysOnMemories([
+      makeMemory({ id: 'expired', is_pinned: 1, valid_to: Math.floor(Date.now() / 1000) - 10 }),
+    ])
+    expect(picked).toEqual([])
   })
 
   it('超出条数上限时截断', () => {
@@ -182,22 +218,22 @@ describe('employee-memory-helpers / formatMemoriesForPrompt', () => {
 
 describe('employee-memory-helpers / getExtractionRelevantMemories', () => {
   it('不超过上限时原样返回', () => {
-    const list = Array.from({ length: 12 }, (_, i) => makeMemory({ id: String(i) }))
-    expect(getExtractionRelevantMemories(list, '任何文本')).toHaveLength(12)
+    const list = Array.from({ length: EXTRACTION_MAX_EXISTING_MEMORIES }, (_, i) => makeMemory({ id: String(i) }))
+    expect(getExtractionRelevantMemories(list, '任何文本')).toHaveLength(EXTRACTION_MAX_EXISTING_MEMORIES)
   })
 
-  it('超限时按相关性取前 12', () => {
-    const list = Array.from({ length: 30 }, (_, i) =>
+  it('超限时按相关性取上限条数', () => {
+    const list = Array.from({ length: EXTRACTION_MAX_EXISTING_MEMORIES + 20 }, (_, i) =>
       makeMemory({ id: String(i), content: i < 5 ? `python 相关${i}` : `无关内容${i}`, updated_at: 1000 })
     )
     const picked = getExtractionRelevantMemories(list, 'python 编程 教程')
-    expect(picked).toHaveLength(12)
+    expect(picked).toHaveLength(EXTRACTION_MAX_EXISTING_MEMORIES)
     const ids = picked.map(m => m.id)
     for (let i = 0; i < 5; i++) expect(ids).toContain(String(i))
   })
 
   it('pinned 与 critical 加分靠前', () => {
-    const list = Array.from({ length: 30 }, (_, i) => makeMemory({ id: `x${i}`, updated_at: 1000 }))
+    const list = Array.from({ length: EXTRACTION_MAX_EXISTING_MEMORIES + 20 }, (_, i) => makeMemory({ id: `x${i}`, updated_at: 1000 }))
     list.push(makeMemory({ id: 'pin', is_pinned: 1, updated_at: 1000 }))
     const picked = getExtractionRelevantMemories(list, '')
     expect(picked[0].id).toBe('pin')
@@ -206,18 +242,18 @@ describe('employee-memory-helpers / getExtractionRelevantMemories', () => {
 
 describe('employee-memory-helpers / getConsolidationCandidates', () => {
   it('不超过上限原样返回', () => {
-    const list = Array.from({ length: 15 }, (_, i) => makeMemory({ id: String(i) }))
-    expect(getConsolidationCandidates(list)).toHaveLength(15)
+    const list = Array.from({ length: CONSOLIDATION_CANDIDATE_MAX }, (_, i) => makeMemory({ id: String(i) }))
+    expect(getConsolidationCandidates(list)).toHaveLength(CONSOLIDATION_CANDIDATE_MAX)
   })
 
   it('超限时 pinned 优先、其次 recent/critical、最后 old', () => {
     const now = Math.floor(Date.now() / 1000)
     const list: EmployeeMemory[] = []
-    for (let i = 0; i < 20; i++) list.push(makeMemory({ id: `old${i}`, updated_at: now - 60 * 86400 }))
+    for (let i = 0; i < CONSOLIDATION_CANDIDATE_MAX + 20; i++) list.push(makeMemory({ id: `old${i}`, updated_at: now - 60 * 86400 }))
     list.push(makeMemory({ id: 'pin1', is_pinned: 1, updated_at: now - 60 * 86400 }))
     list.push(makeMemory({ id: 'recent1', updated_at: now - 86400 }))
     const picked = getConsolidationCandidates(list)
-    expect(picked).toHaveLength(15)
+    expect(picked).toHaveLength(CONSOLIDATION_CANDIDATE_MAX)
     expect(picked.map(m => m.id)).toContain('pin1')
     expect(picked.map(m => m.id)).toContain('recent1')
   })

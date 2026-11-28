@@ -88,6 +88,21 @@ vi.mock('../../../electron/main/services/employee-memory.service', () => ({
     }),
   },
 }))
+vi.mock('../../../electron/main/services/memory/prompt.service', () => ({
+  default: { getInstance: () => ({ buildCoreMemoryPrompt: vi.fn(() => undefined) }) },
+}))
+vi.mock('../../../electron/main/services/memory/retrieval.service', () => ({
+  default: { getInstance: () => ({ buildRecalledPrompt: vi.fn(async () => undefined) }) },
+}))
+vi.mock('../../../electron/main/services/agent/tools/project-brief.tool', () => ({
+  createProjectBriefTool: vi.fn(() => [{ id: 'project_brief' }]),
+}))
+vi.mock('../../../electron/main/services/agent/tools/work-log.tool', () => ({
+  createWorkLogTool: vi.fn(() => [{ id: 'work_log' }]),
+}))
+vi.mock('../../../electron/main/services/agent/tools/memory-write.tool', () => ({
+  createMemoryWriteTool: vi.fn(() => [{ id: 'memory_write' }, { id: 'memory_forget' }]),
+}))
 vi.mock('../../../electron/main/services/mcp-registry.service', () => ({
   default: {
     getInstance: () => ({ buildAgentTools: vi.fn(async () => ({ tools: [], release: vi.fn() })) }),
