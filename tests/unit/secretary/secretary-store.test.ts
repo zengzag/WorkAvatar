@@ -116,6 +116,15 @@ describe('secretary.store 通知操作', () => {
     expect(useSecretaryStore.getState().notices.map((n) => n.id)).toEqual(['n1'])
   })
 
+  it('clearNotices 清空全部通知且不影响任务', () => {
+    useSecretaryStore.getState().addTask(makeTask('t1', 'done') as any)
+    useSecretaryStore.getState().addNotice({ id: 'n1', title: 'T', body: 'B', createdAt: 1, viewed: false })
+    useSecretaryStore.getState().addNotice({ id: 'n2', title: 'T', body: 'B', createdAt: 2, viewed: true })
+    useSecretaryStore.getState().clearNotices()
+    expect(useSecretaryStore.getState().notices).toEqual([])
+    expect(useSecretaryStore.getState().tasks.map((t) => t.id)).toEqual(['t1'])
+  })
+
   it('未读通知计入挂件角标，但不改变任务状态', () => {
     const summary = selectBusSummary([], [
       { id: 'n1', title: 'T', body: 'B', createdAt: 1, viewed: false },

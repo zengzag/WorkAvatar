@@ -103,6 +103,7 @@ interface SecretaryStore {
   addNotice: (notice: SecretaryNotice) => void
   markNoticeViewed: (id: string) => void
   removeNotice: (id: string) => void
+  clearNotices: () => void
 }
 
 export const useSecretaryStore = create<SecretaryStore>((set) => ({
@@ -127,6 +128,7 @@ export const useSecretaryStore = create<SecretaryStore>((set) => ({
     notices: s.notices.map((n) => (n.id === id ? { ...n, viewed: true } : n)),
   })),
   removeNotice: (id) => set((s) => ({ notices: s.notices.filter((n) => n.id !== id) })),
+  clearNotices: () => set({ notices: [] }),
 }))
 
 useSecretaryStore.subscribe((state, prev) => {

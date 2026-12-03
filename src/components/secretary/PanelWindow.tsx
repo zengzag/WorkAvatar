@@ -16,6 +16,7 @@ import {
   RobotOutlined,
   CheckOutlined,
   BellOutlined,
+  ClearOutlined,
   UnorderedListOutlined,
   ExportOutlined,
   ArrowLeftOutlined,
@@ -167,6 +168,7 @@ const SecretaryPanel: React.FC = () => {
   const addNotice = useSecretaryStore((s) => s.addNotice)
   const markNoticeViewed = useSecretaryStore((s) => s.markNoticeViewed)
   const removeNotice = useSecretaryStore((s) => s.removeNotice)
+  const clearNotices = useSecretaryStore((s) => s.clearNotices)
   /** 本地任务 + 主窗口任务镜像：面板里统一展示，来源只影响点击/停止/完成的行为 */
   const allTasks = useMemo(() => [...remoteTasks, ...tasks], [remoteTasks, tasks])
   const running = useMemo(
@@ -801,6 +803,22 @@ const SecretaryPanel: React.FC = () => {
     }
   }, [removeTask, activeTaskId])
 
+  /** 清空任务面板里已结束的任务（执行中 / 等待确认的任务保留） */
+  const clearFinishedTasks = useCallback(() => {
+    const state = useSecretaryStore.getState()
+    const isFinished = (task: SecretaryTask) => task.status === 'done' || task.status === 'failed'
+    for (const task of state.remoteTasks) if (isFinished(task)) dismissRemoteTask(task)
+    for (const task of state.tasks) if (isFinished(task)) state.removeTask(task.id)
+    if (activeTaskId) {
+      const current = state.tasks.find((t) => t.id === activeTaskId)
+        || state.remoteTasks.find((t) => t.id === activeTaskId)
+      if (!current || isFinished(current)) {
+        setActiveTaskId(null)
+        setView('tasks')
+      }
+    }
+  }, [activeTaskId])
+
   /** 停止任务：主窗口发起的任务用它的运行会话中止 */
   const stopTask = useCallback((task: SecretaryTask) => {
     if (task.origin === 'main') void abortRemoteTask(task)
@@ -1265,6 +1283,43 @@ const SecretaryPanel: React.FC = () => {
         ) : (
           <div className="secretary-stage">
             <div className="secretary-overlay">
+              {view === 'tasks' && finished.length > 0 && (
+                <div className="secretary-overlay-head">
+                  <span className="secretary-overlay-title" style={{ color: token.colorText }}>
+                    {t('secretary.tasks')}
+                  </span>
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<ClearOutlined />}
+                    data-testid="secretary-clear-tasks"
+                    style={{ color: token.colorTextTertiary, fontSize: 11 }}
+                    onClick={clearFinishedTasks}
+                  >
+                    {t('secretary.clearFinished')}
+                  </Button>
+                </div>
+              )}
+              {view === 'notices' && notices.length > 0 && (
+                <div className="secretary-overlay-head">
+                  <span className="secretary-overlay-title" style={{ color: token.colorText }}>
+                    {t('secretary.notices')}
+                  </span>
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<ClearOutlined />}
+                    data-testid="secretary-clear-notices"
+                    style={{ color: token.colorTextTertiary, fontSize: 11 }}
+                    onClick={() => {
+                      clearNotices()
+                      clearPopup()
+                    }}
+                  >
+                    {t('secretary.clearNotices')}
+                  </Button>
+                </div>
+              )}
               <div className="secretary-overlay-body is-fixed">
                 {view === 'tasks' && (running.length === 0 && finished.length === 0 ? (
                   <div className="secretary-empty" style={{ color: token.colorTextQuaternary }}>
