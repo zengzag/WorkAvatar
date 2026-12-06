@@ -64,6 +64,7 @@ When unsure, always use "employee".
 - Preserve exact values verbatim: paths, ports, IDs, version pins, command flags, names. Never paraphrase them.
 - Convert relative time ("yesterday", "next month") to an absolute date when the fact is time-bound.
 - key is short, unique, and stable, e.g. "writing_style", "no_ppt_animation".
+- Classify each memory: preference (style/format/tone), constraint (hard rule/prohibition), pitfall (failure + fix), conclusion (durable decision), fact (other stable fact). Default to fact.
 - Merge similar preferences of the same category into one item; never open a second key for an existing rule.
 - Budget: at most 3 new items per extraction — keep the highest-value ones and drop the rest.
 
@@ -91,7 +92,7 @@ Context:
 ${contextParts.join('\n---\n')}
 
 Output JSON:
-{"memories":[{"key":"unique id","topic":"category label","content":"durable fact, ≤150 characters","scope":"employee|global"}],"delete_keys":["key to delete"],"update_memories":[{"key":"key","content":"full updated content (≤150 characters)","topic":"optional new topic","scope":"employee|global"}],"summary":"running summary in the user's language, <150 characters, covering the conversation summary and the new messages"}`
+{"memories":[{"key":"unique id","topic":"category label","content":"durable fact, ≤150 characters","scope":"employee|global","memory_type":"fact|preference|constraint|pitfall|conclusion"}],"delete_keys":["key to delete"],"update_memories":[{"key":"key","content":"full updated content (≤150 characters)","topic":"optional new topic","scope":"employee|global"}],"summary":"running summary in the user's language, <150 characters, covering the conversation summary and the new messages"}`
 }
 
 /** 构建记忆合并整理 prompt
@@ -119,7 +120,7 @@ Value order: hard constraints and pitfalls > preferences and role facts > tempor
   ✓ "Weekly reports use PDF; the manager needs iPad annotation"
 - Merge similar preferences of the same category into one item.
 - Write preferences declaratively ("The user prefers X"); write hard constraints and pitfalls imperatively ("Do not use X instead of Y").
-- importance: critical = hard constraints, key pitfalls, core role traits; normal = regular preferences, stable environment facts; low = minor details.
+- importance: critical = universal hard constraints or working-style rules that hold across nearly every task and are not tied to any specific project, customer, or event; normal = regular preferences, environment facts, project decisions; low = minor details. Never mark project-, customer-, or event-specific items as critical.
 - Keep the total within ${MEMORY_CONSOLIDATION_TARGET_COUNT} items / ${MEMORY_CONSOLIDATION_TARGET_CHARS} characters (count a CJK character as 1 and any other character as 0.5); delete low-value items to make room.
 
 ## Output language

@@ -1,4 +1,5 @@
 import DatabaseService from '../../database.service'
+import ConversationMessageStore from '../../conversation-message-store.service'
 import { parseNaturalTime } from './utils'
 import type { ToolDefinition } from './types'
 
@@ -31,10 +32,9 @@ function formatMsgTime(ms?: number): string {
   return new Date(ms).toLocaleString('zh-CN')
 }
 
-/** 从 messages_json 中抽取干净的对话文本：仅保留 user/assistant 的 answer 内容，剥离 thinking/tool_call */
-function extractConversationEntries(messagesJson: string): ConvEntry[] {
+/** 从消息数组抽取干净的对话文本：仅保留 user/assistant 的 answer 内容，剥离 thinking/tool_call */
+function extractConversationEntries(messages: any[]): ConvEntry[] {
   try {
-    const messages = JSON.parse(messagesJson || '[]')
     if (!Array.isArray(messages)) return []
     const entries: ConvEntry[] = []
     for (const m of messages) {
@@ -138,14 +138,7 @@ export function createConversationListTool(employeeId: string): ToolDefinition[]
     title: '列出历史对话',
     summary: 'List conversation metadata (title, id, message count) filtered by employee or time range, with pagination. For browsing, not keyword search.',
     description: [
-      'List conversation metadata (id, title, summary, message count, last message time, employee) filtered by employee and time range; the conversation body is not returned.',
-      'Use it to browse conversations in a period, then read the body of a specific conversation_id with get_conversation_detail.',
-      'Difference from search_conversations: this is a filtered list, not keyword matching; use search_conversations for content search.',
-      '',
-      'Employee filter:',
-      '- No employee_ids and include_all_employees=false (default): current employee only.',
-      '- employee_ids: the specified employees only.',
-      '- include_all_employees=true: all employees (employee_ids ignored).',
+      'List conversation metadata (id, title, summary, message count, last message time, employee) filtered by employee and time range; the body is not returned. Read a chosen conversation with get_conversation_detail; for keyword search use search_conversations.',
       '',
       TIME_HINT,
       'Pagination: limit + offset; the result includes total and hasMore.',
@@ -306,17 +299,9 @@ export function createConversationListTool(employeeId: string): ToolDefinition[]
     title: '获取对话详情',
     summary: 'Read one conversation\'s text (user/assistant only, no tools or reasoning), with incremental continuation.',
     description: [
-      'Get the detailed content of one conversation by conversation_id (the employee\'s task detail).',
-      'Only user and assistant answer text is returned; thinking and tool_call segments are stripped so they do not pollute the context.',
-      'Each message is tagged with its send time (formatted from the message timestamp).',
+      'Read one conversation\'s user/assistant text by conversation_id; thinking and tool calls are stripped. Each message is tagged with its send time.',
       '',
-      'Incremental reads:',
-      '- max_chars caps the characters returned per call (default 8000, max 30000).',
-      '- When the content is not exhausted, nextCursor is returned; pass it back unchanged as cursor.',
-      '- hasMore=false means the end has been reached.',
-      '- An over-long single message is split internally; nextCursor points to the remainder.',
-      '',
-      'Get conversation_id from list_conversations or search_conversations first.',
+      'Paginate with max_chars + cursor: pass nextCursor back unchanged; stop when hasMore=false. Get conversation_id from list_conversations or search_conversations first.',
     ].join('\n'),
     parameters: {
       type: 'object',
@@ -356,7 +341,6 @@ export function createConversationListTool(employeeId: string): ToolDefinition[]
             c.title,
             c.summary,
             c.message_count,
-            c.messages_json,
             c.last_message_at,
             c.created_at,
             c.employee_id,
@@ -371,7 +355,9 @@ export function createConversationListTool(employeeId: string): ToolDefinition[]
           return { success: false, error: `未找到 conversation_id=${conversationId} 的对话` }
         }
 
-        const entries = extractConversationEntries(row.messages_json || '[]')
+        const entries = extractConversationEntries(
+          ConversationMessageStore.getInstance().getAll(conversationId)
+        )
         const totalEntries = entries.length
         const slice = sliceEntries(entries, cursor, maxChars)
 

@@ -34,6 +34,19 @@ export type {
   EmployeeMemoryConsolidateParams,
   EmployeeMemoryStatsParams,
   EmployeeMemoryExtractConversationParams,
+  MemoryEntityListParams,
+  MemoryEntityGetParams,
+  MemoryEntityCreateParams,
+  MemoryEntityUpdateParams,
+  MemoryProjectBriefParams,
+  MemoryProfileRefreshParams,
+  MemoryProfileUpdateParams,
+  MemoryCardListParams,
+  MemoryCardGenerateParams,
+  MemoryCardDeleteParams,
+  MemoryCardsBackfillParams,
+  MemoryWorkLogParams,
+  MemoryWorkLogDeleteParams,
   MemoryScope,
 } from './channels/employee'
 export type {
@@ -130,6 +143,7 @@ export type {
 } from './channels/notification'
 export type {
   AttachmentSaveResult,
+  AttachmentCopyImageResult,
 } from './channels/attachment'
 export type {
   ShellBgStatus,

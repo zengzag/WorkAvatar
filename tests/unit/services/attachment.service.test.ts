@@ -49,6 +49,37 @@ vi.mock('../../../electron/main/services/database.service', () => ({
 /** 极简 sqlite 打桩：按 SQL 关键字路由到内存 Map */
 const fakeDb = {
   prepare(sql: string) {
+    if (sql === 'SELECT messages_migrated, messages_json FROM conversations WHERE id = ?') {
+      // 会话消息行存储桩：视为已完成迁移，消息直接取自 messages_json fixture
+      return { get: () => ({ messages_migrated: 1 }) }
+    }
+    if (sql.startsWith('SELECT data_json FROM conversation_messages WHERE conversation_id = ?')) {
+      return {
+        all: (id: string) => {
+          const json = mockState.rows.get(id)
+          return json === undefined ? [] : [{ data_json: json }]
+        },
+      }
+    }
+    if (sql.startsWith('SELECT conversation_id, message_id, data_json FROM conversation_messages')) {
+      return {
+        all: () => {
+          const rows: Array<{ conversation_id: string; message_id: string; data_json: string }> = []
+          for (const [id, json] of mockState.rows) {
+            if (json.includes('data:image/')) rows.push({ conversation_id: id, message_id: `${id}:0`, data_json: json })
+          }
+          return rows
+        },
+      }
+    }
+    if (sql.startsWith('UPDATE conversation_messages')) {
+      return {
+        run: (dataJson: string, conversationId: string) => {
+          mockState.rows.set(conversationId, dataJson)
+          return { changes: 1 }
+        },
+      }
+    }
     if (sql.includes('settings WHERE key = ?') && sql.startsWith('SELECT')) {
       return {
         get: (key: string) => {
@@ -103,6 +134,22 @@ const fakeDb = {
 
 const PNG_1PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 const PNG_1PX_BUF = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+
+/** 生成一张超过压缩阈值的噪声 PNG（尺寸超过 LLM 变体上限，便于断言缩放） */
+let noisyPngCache: Buffer | null = null
+async function getNoisyPng(): Promise<Buffer> {
+  if (noisyPngCache) return noisyPngCache
+  const sharpMod = await import('sharp')
+  const sharp = (sharpMod as unknown as { default: (input: Buffer, options?: any) => any }).default
+  const width = 1800
+  const height = 1200
+  const raw = Buffer.alloc(width * height * 3)
+  for (let i = 0; i < raw.length; i++) raw[i] = Math.imul(i, 2654435761) >>> 24
+  noisyPngCache = await sharp(raw, { raw: { width, height, channels: 3 } })
+    .png({ compressionLevel: 1 })
+    .toBuffer()
+  return noisyPngCache
+}
 
 type AttachmentServiceInstance = ReturnType<
   typeof import('../../../electron/main/services/attachment.service').default.getInstance
@@ -165,6 +212,67 @@ describe('attachment.service', () => {
     const missing = service.resolve('wa-attachment://local/' + '0'.repeat(64) + '.png')
     expect(missing).toBeNull()
   })
+
+  it('saveDataUrlWithLlmVariant 生成受限 WebP 变体，原图保留且 LLM 优先读变体', async () => {
+    const service = await freshService()
+    const png = await getNoisyPng()
+    const ref = (await service.saveDataUrlWithLlmVariant(`data:image/png;base64,${png.toString('base64')}`))!
+    expect(ref).toMatch(/^wa-attachment:\/\/local\/[a-f0-9]{64}\.png$/)
+
+    // 原图完整保留（界面/复制/导出仍用原图）
+    expect(fs.readFileSync(service.getFilePathFromRef(ref)!).equals(png)).toBe(true)
+
+    const variantPath = service.getLlmVariantPathFromRef(ref)!
+    expect(fs.existsSync(variantPath)).toBe(true)
+    const variant = fs.readFileSync(variantPath)
+    expect(variant.length).toBeLessThan(png.length)
+
+    const sharpMod = await import('sharp')
+    const sharp = (sharpMod as unknown as { default: (input: Buffer) => any }).default
+    const meta = await sharp(variant).metadata()
+    expect(meta.format).toBe('webp')
+    expect(Math.max(meta.width, meta.height)).toBeLessThanOrEqual(1568)
+    expect(meta.width * meta.height).toBeLessThanOrEqual(1_150_000)
+
+    const resolved = service.resolve(ref)
+    expect(resolved?.mimeType).toBe('image/webp')
+    expect(resolved?.base64).toBe(variant.toString('base64'))
+  }, 20000)
+
+  it('历史附件懒压缩：首次 resolve 回退原图，变体生成后优先返回变体', async () => {
+    const service = await freshService()
+    const png = await getNoisyPng()
+    const ref = service.saveDataUrl(`data:image/png;base64,${png.toString('base64')}`)!
+    const variantPath = service.getLlmVariantPathFromRef(ref)!
+    expect(fs.existsSync(variantPath)).toBe(false)
+
+    expect(service.resolve(ref)?.mimeType).toBe('image/png')
+    await service.ensureLlmVariant(ref)
+    expect(fs.existsSync(variantPath)).toBe(true)
+    expect(service.resolve(ref)?.mimeType).toBe('image/webp')
+  }, 20000)
+
+  it('gcOrphans 清理无引用的 LLM 变体，保留被对话引用的变体', async () => {
+    const service = await freshService()
+    const png = await getNoisyPng()
+    const ref = (await service.saveDataUrlWithLlmVariant(`data:image/png;base64,${png.toString('base64')}`))!
+    const variantPath = service.getLlmVariantPathFromRef(ref)!
+    const originalPath = service.getFilePathFromRef(ref)!
+    mockState.rows.set('conv-llm', JSON.stringify({ images: [ref] }))
+    fs.utimesSync(variantPath, new Date(0), new Date(0))
+    fs.utimesSync(originalPath, new Date(0), new Date(0))
+
+    service.gcOrphans()
+    expect(fs.existsSync(variantPath)).toBe(true)
+
+    // 无引用的孤儿变体（超 24h）应被清理
+    const orphanHash = 'c'.repeat(64)
+    const orphanPath = path.join(path.dirname(variantPath), `${orphanHash}.llm.webp`)
+    fs.writeFileSync(orphanPath, Buffer.from('orphan'))
+    fs.utimesSync(orphanPath, new Date(0), new Date(0))
+    service.gcOrphans()
+    expect(fs.existsSync(orphanPath)).toBe(false)
+  }, 20000)
 
   it('非法输入安全返回 null：非图片 data URL / 坏数据', async () => {
     const service = await freshService()

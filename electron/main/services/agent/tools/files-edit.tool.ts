@@ -28,19 +28,9 @@ export const filesEditTool: ToolDefinition = {
   name: 'files_edit',
   title: '修改文件',
   summary: 'Edit one or more files precisely (exact replacements or whole-file writes) under a single confirmation; a change that cannot be applied aborts the whole call.',
-  description: `Edit existing files in place with exact text replacements, or write whole file contents, in one atomic call.
+  description: `Edit one or more files atomically with exact replacements or whole-file content. All changes are planned and shown as a single diff behind one confirmation; if any change cannot be applied, nothing is written.
 
-Use this for targeted changes instead of rewriting a file with file_write. All changes are planned and shown as one combined diff behind a single confirmation; if any change cannot be applied during planning, nothing is written.
-
-Each item in changes[] is one file:
-- { path, edits: [{ old_string, new_string, replace_all? }] }: exact replacements applied in order. old_string must match the file exactly (including indentation and newlines) and be unique unless replace_all=true. To insert, include an anchor line in old_string and repeat it plus the new content in new_string. To delete text, set new_string to "".
-- { path, content }: write the whole file (create or overwrite); parent directories are created.
-
-Constraints:
-- edits require an existing file; to create one use content or file_write.
-- Binary or non-UTF-8 files are refused (writing back would corrupt them).
-- At most ${MAX_CHANGES} files per call; files outside the workspace need confirmation.
-- Deleting files is not supported — use file_delete.`,
+Each changes[] item is { path, edits: [{ old_string, new_string, replace_all? }] } or { path, content }. old_string must match exactly and be unique unless replace_all=true; use content (or file_write) to create a file. Binary files and deletions are refused; at most ${MAX_CHANGES} files per call; targets outside the workspace need confirmation.`,
   parameters: {
     type: 'object',
     properties: {

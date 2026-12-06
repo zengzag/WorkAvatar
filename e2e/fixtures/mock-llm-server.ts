@@ -23,8 +23,8 @@ export interface RecordedLlmRequest {
 export interface MockLlmServer {
   baseUrl: string
   requests: RecordedLlmRequest[]
-  /** 让接下来的 N 次 chat/completions 返回 500（用于验证错误提示与原地重试） */
-  failNext: (count: number) => void
+  /** 让接下来的 N 次 chat/completions 返回指定状态码（默认 500，用于验证错误提示与原地重试） */
+  failNext: (count: number, status?: number) => void
   reset: () => void
   close: () => Promise<void>
 }
@@ -108,6 +108,7 @@ function resolveToolCall(userText: string): ToolInvocation | null {
 export async function startMockLlmServer(): Promise<MockLlmServer> {
   const requests: RecordedLlmRequest[] = []
   let pendingFailures = 0
+  let pendingFailureStatus = 500
 
   const server = http.createServer((req, res) => {
     const url = req.url || '/'
@@ -165,8 +166,9 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
       // 只让“真实对话流式请求”消费失败配额：自动标题生成不应把用于验证重试的失败次数提前用掉。
       const shouldFail = (pendingFailures > 0 && stream && !isTitleRequest) || userText.includes('[[http-error]]')
       if (shouldFail) {
+        const status = pendingFailures > 0 && stream && !isTitleRequest ? pendingFailureStatus : 500
         if (pendingFailures > 0 && stream && !isTitleRequest) pendingFailures -= 1
-        res.writeHead(500, { 'Content-Type': 'application/json' })
+        res.writeHead(status, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: { message: 'E2E injected upstream failure', type: 'server_error' } }))
         return
       }
@@ -283,8 +285,8 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
   return {
     baseUrl,
     requests,
-    failNext: (count: number) => { pendingFailures = count },
-    reset: () => { requests.length = 0; pendingFailures = 0 },
+    failNext: (count: number, status = 500) => { pendingFailures = count; pendingFailureStatus = status },
+    reset: () => { requests.length = 0; pendingFailures = 0; pendingFailureStatus = 500 },
     close: () => new Promise<void>((resolve) => {
       server.closeAllConnections?.()
       server.close(() => resolve())

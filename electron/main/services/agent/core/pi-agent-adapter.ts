@@ -5,6 +5,7 @@ import {
   type Message as PiMessage,
   type UserMessage,
   type AssistantMessage as PiAssistantMessage,
+  type AssistantMessageEvent,
   type AssistantMessageEventStream,
   type ToolResultMessage,
   type TextContent,
@@ -40,6 +41,7 @@ import type {
 import { createLogger } from '../../logger'
 import { buildPiModel, normalizeApiFormat, resolvePiApi, resolvePiStreamFn } from '../llm/api-format'
 import { buildPiStreamOptions } from '../llm/pi-stream-options'
+import { LLM_RETRY_DELAYS_MS, isRetryableLlmError, sleepWithSignal } from '../llm/llm-retry'
 import AttachmentService, { ATTACHMENT_REF_PATTERN, describeImageForLog } from '../../attachment.service'
 import LLMLoggerService from '../../llm-logger.service'
 import type { GeneratedFileInfo } from '../../../../shared/types'
@@ -96,6 +98,7 @@ function createStreamFn(config: AgentConfig): StreamFn {
   const piModel = createPiModel(config)
   const piStream = resolvePiStreamFn(config.apiFormat)
   const apiKey = config.apiKey
+  const retryDelays = config.llmRetryDelaysMs ?? LLM_RETRY_DELAYS_MS
   return (_model, context, options) => {
     const startTime = Date.now()
     // 立即快照 context.messages：pi-agent-core 在流式过程中会往 context.messages
@@ -117,31 +120,157 @@ function createStreamFn(config: AgentConfig): StreamFn {
       } else {
         const onAbort = () => loopAbort.abort()
         externalSignal.addEventListener('abort', onAbort, { once: true })
-        // 配对移除：流结束后调用，避免外部 signal 与每次 LLM 请求间的监听器堆积
+        // 配对移除：整个请求（含重试）结束后调用，避免外部 signal 与每次 LLM 请求间的监听器堆积
         detachExternalAbort = () => externalSignal.removeEventListener('abort', onAbort)
       }
     }
-    const innerStream = piStream(piModel, context, buildPiStreamOptions({
-      providerType: config.providerType,
-      modelId: config.model,
-      apiFormat: config.apiFormat,
-      apiKey,
-      sessionId: options?.sessionId ?? config.sessionId,
+    const createAttempt = () => {
+      const innerStream = piStream(piModel, context, buildPiStreamOptions({
+        providerType: config.providerType,
+        modelId: config.model,
+        apiFormat: config.apiFormat,
+        apiKey,
+        sessionId: options?.sessionId ?? config.sessionId,
+        signal: loopAbort.signal,
+        streaming: true,
+        enableThinking: config.enableThinking,
+        ...stream,
+        temperature: stream.temperature ?? options?.temperature,
+        maxTokens: stream.maxTokens ?? options?.maxTokens,
+      }) as any)
+      return wrapStreamWithLogging(innerStream, {
+        model: config.model,
+        providerType: config.providerType,
+        apiFormat: config.apiFormat,
+        context: contextSnapshot,
+        options,
+        startTime,
+      }, loopAbort)
+    }
+    return wrapStreamWithRetry(createAttempt(), createAttempt, {
       signal: loopAbort.signal,
-      streaming: true,
-      enableThinking: config.enableThinking,
-      ...stream,
-      temperature: stream.temperature ?? options?.temperature,
-      maxTokens: stream.maxTokens ?? options?.maxTokens,
-    }) as any)
-    return wrapStreamWithLogging(innerStream, {
-      model: config.model,
-      providerType: config.providerType,
-      apiFormat: config.apiFormat,
-      context: contextSnapshot,
-      options,
-      startTime,
-    }, loopAbort, detachExternalAbort)
+      delays: retryDelays,
+      onEnd: () => detachExternalAbort?.(),
+      onRetry: (error, retryIndex, delayMs) => {
+        logger.warn(`LLM request failed, retrying in ${delayMs}ms (retry ${retryIndex + 1}/${retryDelays.length}): ${(error as Error)?.message || String(error)}`)
+      },
+    })
+  }
+}
+
+/** 首个内容增量之前的事件（start / *_start），失败重试时直接丢弃，不转发给调用方 */
+function isContentEvent(event: AssistantMessageEvent): boolean {
+  return event.type === 'text_delta'
+    || event.type === 'thinking_delta'
+    || event.type === 'toolcall_delta'
+    || event.type === 'toolcall_end'
+}
+
+/**
+ * 在首个内容增量之前失败时自动重试的流包装：
+ * 首个请求按原有时机创建（保持调用即发请求），失败重试时再按需创建新请求；
+ * 缓冲 start 等前置事件，一旦产出内容则原样透传且不再重试（避免重复输出）；
+ * 重试耗尽后转发缓冲事件与最终 error/done，result() 始终跟随最后一次尝试。
+ */
+function wrapStreamWithRetry(
+  firstAttempt: AssistantMessageEventStream,
+  createAttempt: () => AssistantMessageEventStream,
+  opts: {
+    signal?: AbortSignal
+    delays: readonly number[]
+    onRetry?: (error: unknown, retryIndex: number, delayMs: number) => void
+    onEnd?: () => void
+  },
+): AssistantMessageEventStream {
+  let activeInner: AssistantMessageEventStream | undefined
+  let ended = false
+  const finish = () => {
+    if (ended) return
+    ended = true
+    opts.onEnd?.()
+  }
+
+  const wrapped = {
+    async *[Symbol.asyncIterator]() {
+      try {
+        for (let attempt = 0; ; attempt++) {
+          const inner = attempt === 0 ? firstAttempt : createAttempt()
+          activeInner = inner
+          const buffered: AssistantMessageEvent[] = []
+          let contentStarted = false
+          let terminal: AssistantMessageEvent | undefined
+
+          try {
+            for await (const event of inner) {
+              if (event.type === 'done' || event.type === 'error') {
+                terminal = event
+                break
+              }
+              if (!contentStarted && isContentEvent(event)) {
+                contentStarted = true
+                for (const pending of buffered) yield pending
+                buffered.length = 0
+                yield event
+              } else if (contentStarted) {
+                yield event
+              } else {
+                buffered.push(event)
+              }
+            }
+          } catch (error) {
+            terminal = {
+              type: 'error',
+              reason: 'error',
+              error: { ...createEmptyAssistantMessage(), stopReason: 'error', errorMessage: (error as Error)?.message || String(error) },
+            }
+          }
+
+          if (terminal?.type === 'done') {
+            for (const pending of buffered) yield pending
+            yield terminal
+            return
+          }
+
+          const errorMessage = terminal?.type === 'error'
+            ? terminal.error?.errorMessage || 'LLM 流式请求失败'
+            : undefined
+          const canRetry = !!terminal
+            && !contentStarted
+            && !opts.signal?.aborted
+            && attempt < opts.delays.length
+            && isRetryableLlmError(terminal.type === 'error' ? new Error(errorMessage!) : undefined)
+          if (canRetry) {
+            const delayMs = opts.delays[attempt]
+            opts.onRetry?.(new Error(errorMessage!), attempt, delayMs)
+            await sleepWithSignal(delayMs, opts.signal)
+            continue
+          }
+
+          for (const pending of buffered) yield pending
+          if (terminal) yield terminal
+          return
+        }
+      } finally {
+        finish()
+      }
+    },
+    result() {
+      return activeInner ? activeInner.result() : Promise.resolve(createEmptyAssistantMessage())
+    },
+  }
+  return wrapped as unknown as AssistantMessageEventStream
+}
+
+function createEmptyAssistantMessage(): PiAssistantMessage {
+  return {
+    role: 'assistant',
+    content: [],
+    api: 'openai-completions',
+    provider: 'openai',
+    model: '',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: 'stop',
+    timestamp: Date.now(),
   }
 }
 
@@ -230,8 +359,6 @@ function wrapStreamWithLogging(
     startTime: number
   },
   loopAbort?: AbortController,
-  /** 流结束后清理回调：配对移除外部 signal 上的 abort 监听 */
-  onStreamEnd?: () => void,
 ): AssistantMessageEventStream {
   let content = ''
   let reasoningContent = ''
@@ -386,7 +513,6 @@ function wrapStreamWithLogging(
         }
       } finally {
         writeLog()
-        onStreamEnd?.()
       }
     },
     result() {
@@ -981,23 +1107,35 @@ export async function runPiAgentLoop(params: RunPiAgentLoopParams): Promise<RunP
       // ask_user 返回代表新的用户输入，需要再次注入记忆/知识库范围；普通工具轮次不重复。
       const lastMsg = msgs[msgs.length - 1] as PiMessage | undefined
       const afterUserInteraction = lastMsg?.role === 'toolResult' && (lastMsg as any).toolName === 'ask_user'
+      const extras: PiMessage[] = []
       if (requestTail && (requestNumber === 1 || afterUserInteraction)) {
-        converted.push({
+        extras.push({
           role: 'user',
           timestamp: Date.now(),
           content: requestTail,
         } as PiMessage)
       }
-      // 节流提醒：append-only，放在最后（每请求变化，不影响任务上下文的复用）
       if (getLoopReminder) {
         const reminder = getLoopReminder(requestNumber, maxIterations)
         if (reminder) {
-          converted.push({
+          extras.push({
             role: 'user',
             timestamp: Date.now(),
             content: reminder,
           } as PiMessage)
         }
+      }
+      if (extras.length > 0) {
+        // 首次请求把任务上下文与提醒插到最后一条真实 user 消息之前，确保用户诉求最后被看到；
+        // 工具轮次（末尾是 toolResult）没有可插位置，保持追加。
+        let lastUserIndex = -1
+        if (requestNumber === 1 && lastMsg?.role === 'user') {
+          for (let i = converted.length - 1; i >= 0; i--) {
+            if (converted[i].role === 'user') { lastUserIndex = i; break }
+          }
+        }
+        if (lastUserIndex >= 0) converted.splice(lastUserIndex, 0, ...extras)
+        else converted.push(...extras)
       }
       return converted
     },

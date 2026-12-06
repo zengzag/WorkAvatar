@@ -116,6 +116,15 @@ describe('secretary.store 通知操作', () => {
     expect(useSecretaryStore.getState().notices.map((n) => n.id)).toEqual(['n1'])
   })
 
+  it('clearNotices 清空全部通知且不影响任务', () => {
+    useSecretaryStore.getState().addTask(makeTask('t1', 'done') as any)
+    useSecretaryStore.getState().addNotice({ id: 'n1', title: 'T', body: 'B', createdAt: 1, viewed: false })
+    useSecretaryStore.getState().addNotice({ id: 'n2', title: 'T', body: 'B', createdAt: 2, viewed: true })
+    useSecretaryStore.getState().clearNotices()
+    expect(useSecretaryStore.getState().notices).toEqual([])
+    expect(useSecretaryStore.getState().tasks.map((t) => t.id)).toEqual(['t1'])
+  })
+
   it('未读通知计入挂件角标，但不改变任务状态', () => {
     const summary = selectBusSummary([], [
       { id: 'n1', title: 'T', body: 'B', createdAt: 1, viewed: false },
@@ -136,6 +145,21 @@ describe('secretary.store 通知操作', () => {
     expect(summary.unreadTaskCount).toBe(1)
     expect(summary.unreadNoticeCount).toBe(1)
     expect(summary.unreadCount).toBe(2)
+  })
+
+  it('主窗口正在查看的任务不计入挂件进度与未读', () => {
+    const running = { id: 't1', title: 'T', employee: { id: 'e1', name: '员工' }, status: 'running', step: '处理中', startedAt: 2, viewed: true, conversationId: 'c1' } as any
+    const done = { id: 't2', title: 'T', employee: { id: 'e1', name: '员工' }, status: 'done', step: '', startedAt: 1, viewed: false, conversationId: 'c2' } as any
+
+    const hideRunning = selectBusSummary([running, done], [], 'c1')
+    expect(hideRunning.status).toBe('done')
+    expect(hideRunning.runningCount).toBe(0)
+    expect(hideRunning.unreadTaskCount).toBe(1)
+
+    const hideDone = selectBusSummary([running, done], [], 'c2')
+    expect(hideDone.status).toBe('running')
+    expect(hideDone.latest?.id).toBe('t1')
+    expect(hideDone.unreadTaskCount).toBe(0)
   })
 })
 

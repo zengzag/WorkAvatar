@@ -49,7 +49,7 @@ export const readImageTool: ToolDefinition = {
       const buf = await fs.promises.readFile(resolved)
       // 图片以附件引用返回（落盘 hash 去重，前端/历史回放经协议或读盘拿到内容）；落盘失败回退 data URL
       const dataUrl = `data:${mime};base64,${buf.toString('base64')}`
-      const ref = AttachmentService.getInstance().saveDataUrl(dataUrl)
+      const ref = await AttachmentService.getInstance().saveDataUrlWithLlmVariant(dataUrl)
       // 模型不支持视觉时输出与实际一致的降级文案，避免"已提供给你"与"看不到图"的矛盾
       const output = context?.imageSupport === false
         ? `Image file read: ${resolved}\nThis model does not support image input, so the image was not sent with the request. Use ocr_image to extract text from it.`

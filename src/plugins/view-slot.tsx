@@ -51,6 +51,19 @@ export function getPluginViews(view: string): Array<{ pluginId: string; componen
   return result
 }
 
+/** 订阅式查询注入点组件：视图增删后自动重渲染（用于决定是否显示入口） */
+export function usePluginViews(view: string): Array<{ pluginId: string; component: React.ComponentType<{ context?: unknown }> }> {
+  useSyncExternalStore(
+    (cb) => {
+      subscribers.add(cb)
+      return () => { subscribers.delete(cb) }
+    },
+    () => viewVersion,
+    () => viewVersion,
+  )
+  return getPluginViews(view)
+}
+
 /** 宿主界面注入点容器：渲染所有插件贡献到指定 view 的组件（视图增删后自动重渲染） */
 export function PluginViewSlot({ view, context }: { view: string; context?: unknown }): React.ReactElement | null {
   useSyncExternalStore(

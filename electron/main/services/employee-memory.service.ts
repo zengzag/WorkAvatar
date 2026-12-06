@@ -149,7 +149,7 @@ class EmployeeMemoryService {
   listMemoriesForInjection(employeeId: string): EmployeeMemory[] {
     return this.db.getDb().prepare(
       `SELECT * FROM employee_memories
-       WHERE deleted_at IS NULL AND (
+       WHERE deleted_at IS NULL AND (valid_to IS NULL OR valid_to > unixepoch()) AND (
          (scope = ? AND employee_id = ?) OR scope = ?
        )
        ORDER BY is_pinned DESC, updated_at DESC`
@@ -158,15 +158,15 @@ class EmployeeMemoryService {
 
   /**
    * 构建注入到任务上下文的常驻记忆块：
-   * 仅置顶 + 关键记忆入 prompt，其余交给 search_memories 工具按需检索。
+   * 仅置顶 + 通用关键记忆入 prompt（见 isAlwaysOnEligible），其余交给 search_memories 工具按需检索。
    */
-  buildInjectionMemoryPrompt(employeeId: string): string | undefined {
+  buildInjectionMemoryPrompt(employeeId: string, maxChars?: number): string | undefined {
     const memories = this.listMemoriesForInjection(employeeId)
     const alwaysOn = selectAlwaysOnMemories(memories, { maxCount: MEMORY_ALWAYS_ON_MAX_COUNT })
     // 没有置顶/关键记忆时不注入空占位块：避免每次请求都带一段“暂无记忆”的无效 token。
     // 其他记忆仍可通过 search_memories 工具按需检索。
     if (alwaysOn.length === 0) return undefined
-    const block = buildMemoryPromptBlock(alwaysOn, memories.length)
+    const block = buildMemoryPromptBlock(alwaysOn, memories.length, maxChars)
     return block || undefined
   }
 
@@ -193,7 +193,8 @@ class EmployeeMemoryService {
         .map(r => r.memoryId)
       if (picked.length > 0) {
         this.touchMemories(picked)
-        return this.getMemoriesByIds(picked)
+        const now = Math.floor(Date.now() / 1000)
+        return this.getMemoriesByIds(picked).filter(m => !m.valid_to || m.valid_to > now)
       }
     }
 
@@ -274,8 +275,8 @@ class EmployeeMemoryService {
     const key = (params.key || '').trim()
       || this.generateMemoryKey({ scope, employeeId: employeeId ?? undefined }, content)
     this.db.getDb().prepare(
-      `INSERT INTO employee_memories (id, employee_id, scope, key, topic, content, is_pinned, source, importance, created_at, updated_at, last_referenced_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO employee_memories (id, employee_id, scope, key, topic, content, is_pinned, source, importance, memory_type, confidence, source_kind, source_id, valid_from, created_at, updated_at, last_referenced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       employeeId,
@@ -286,6 +287,11 @@ class EmployeeMemoryService {
       params.is_pinned ? 1 : 0,
       params.source || 'manual',
       params.importance || 'normal',
+      params.memory_type || 'fact',
+      typeof params.confidence === 'number' ? params.confidence : 1,
+      params.source_kind || '',
+      params.source_id || '',
+      now,
       now,
       now,
       now
@@ -309,6 +315,7 @@ class EmployeeMemoryService {
     if (params.content !== undefined) { sets.push('content = ?'); values.push(clampContent(params.content)) }
     if (params.is_pinned !== undefined) { sets.push('is_pinned = ?'); values.push(params.is_pinned ? 1 : 0) }
     if (params.importance !== undefined) { sets.push('importance = ?'); values.push(params.importance) }
+    if (params.memory_type !== undefined) { sets.push('memory_type = ?'); values.push(params.memory_type || 'fact') }
 
     if (sets.length === 0) return existing
 
@@ -386,7 +393,9 @@ class EmployeeMemoryService {
     const unique = Array.from(new Set(ids.filter(Boolean)))
     if (unique.length === 0) return
     const now = Math.floor(Date.now() / 1000)
-    const stmt = this.db.getDb().prepare('UPDATE employee_memories SET last_referenced_at = ? WHERE id = ?')
+    const stmt = this.db.getDb().prepare(
+      'UPDATE employee_memories SET last_referenced_at = ?, usage_count = COALESCE(usage_count, 0) + 1 WHERE id = ?'
+    )
     const tx = this.db.getDb().transaction(() => {
       for (const id of unique) stmt.run(now, id)
     })
@@ -402,7 +411,8 @@ class EmployeeMemoryService {
   searchScopeMemories(bucket: MemoryBucket, query: string, limit: number = 10): EmployeeMemory[] {
     const owner = this.ownerClause(bucket)
     const pinned = this.db.getDb().prepare(
-      `SELECT * FROM employee_memories WHERE ${owner.sql} AND is_pinned = 1 AND deleted_at IS NULL ORDER BY updated_at DESC`
+      `SELECT * FROM employee_memories WHERE ${owner.sql} AND is_pinned = 1 AND deleted_at IS NULL
+         AND (valid_to IS NULL OR valid_to > unixepoch()) ORDER BY updated_at DESC`
     ).all(...owner.params) as EmployeeMemory[]
 
     // JOIN 中 FTS 表同样含 employee_id 列，归属条件必须带 m. 前缀消除歧义
@@ -464,7 +474,7 @@ class EmployeeMemoryService {
       `SELECT m.*, bm25(employee_memories_fts) AS raw_score
        FROM employee_memories_fts f
        JOIN employee_memories m ON m.id = f.memory_id
-       WHERE m.deleted_at IS NULL AND ${ownerSql}
+       WHERE m.deleted_at IS NULL AND (m.valid_to IS NULL OR m.valid_to > unixepoch()) AND ${ownerSql}
          AND employee_memories_fts MATCH ?
        ORDER BY raw_score ASC
        LIMIT ?`
@@ -602,7 +612,7 @@ class EmployeeMemoryService {
         const bucket: MemoryBucket = isGlobalScope(memory.scope)
           ? { scope: MEMORY_SCOPE_GLOBAL }
           : { scope: MEMORY_SCOPE_EMPLOYEE, employeeId }
-        this.upsertExtractedMemory(bucket, memory, now)
+        this.upsertExtractedMemory(bucket, memory, now, conversationId)
       }
 
       for (const key of (parsed.delete_keys || [])) {
@@ -619,7 +629,7 @@ class EmployeeMemoryService {
               { scope: MEMORY_SCOPE_EMPLOYEE, employeeId },
               { scope: MEMORY_SCOPE_GLOBAL },
             ]
-        const applied = this.applyExtractedUpdate(candidateScopes, update, now)
+        const applied = this.applyExtractedUpdate(candidateScopes, update, now, conversationId)
         if (applied) logger.info(`Updated memory key=${update.key} for employee ${employeeId}`)
       }
 
@@ -640,7 +650,7 @@ class EmployeeMemoryService {
   }
 
   /** 按 key 在指定作用域内 upsert 一条提取结果 */
-  private upsertExtractedMemory(bucket: MemoryBucket, memory: ExtractedMemory, now: number): void {
+  private upsertExtractedMemory(bucket: MemoryBucket, memory: ExtractedMemory, now: number, conversationId?: string): void {
     const owner = this.ownerClause(bucket)
     const existing = this.db.getDb().prepare(
       `SELECT * FROM employee_memories WHERE ${owner.sql} AND key = ? AND deleted_at IS NULL`
@@ -649,8 +659,8 @@ class EmployeeMemoryService {
     if (existing) {
       const content = clampContent(memory.content)
       this.db.getDb().prepare(
-        'UPDATE employee_memories SET content = ?, topic = ?, updated_at = ?, last_referenced_at = ? WHERE id = ?'
-      ).run(content, memory.topic, now, now, existing.id)
+        'UPDATE employee_memories SET content = ?, topic = ?, memory_type = ?, updated_at = ?, last_referenced_at = ? WHERE id = ?'
+      ).run(content, memory.topic, memory.memory_type || existing.memory_type || 'fact', now, now, existing.id)
       this.syncMemoryFTS(existing.id, existing.employee_id, existing.key, memory.topic, content)
       return
     }
@@ -662,6 +672,9 @@ class EmployeeMemoryService {
       topic: memory.topic,
       content: memory.content,
       source: 'auto',
+      memory_type: memory.memory_type || 'fact',
+      source_kind: conversationId ? 'conversation' : '',
+      source_id: conversationId || '',
     })
   }
 
@@ -669,7 +682,8 @@ class EmployeeMemoryService {
   private applyExtractedUpdate(
     scopes: MemoryBucket[],
     update: { key: string; content: string; topic?: string },
-    now: number
+    now: number,
+    conversationId?: string,
   ): boolean {
     for (const bucket of scopes) {
       const owner = this.ownerClause(bucket)
@@ -680,8 +694,8 @@ class EmployeeMemoryService {
       const topic = update.topic || existing.topic
       const content = clampContent(update.content)
       this.db.getDb().prepare(
-        'UPDATE employee_memories SET content = ?, topic = ?, updated_at = ?, last_referenced_at = ? WHERE id = ?'
-      ).run(content, topic, now, now, existing.id)
+        'UPDATE employee_memories SET content = ?, topic = ?, updated_at = ?, last_referenced_at = ?, source_kind = ?, source_id = ? WHERE id = ?'
+      ).run(content, topic, now, now, conversationId ? 'conversation' : existing.source_kind || '', conversationId || existing.source_id || '', existing.id)
       this.syncMemoryFTS(existing.id, existing.employee_id, existing.key, topic, content)
       return true
     }

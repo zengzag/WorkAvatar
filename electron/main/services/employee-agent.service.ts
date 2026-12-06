@@ -20,7 +20,13 @@ import SubAgentProfileService from './sub-agent-profile.service'
 import { createConversationSearchTool } from './agent/tools/conversation-search.tool'
 import { createConversationListTool } from './agent/tools/conversation-list.tool'
 import { createMemorySearchTool } from './agent/tools/memory-search.tool'
+import { createMemoryWriteTool } from './agent/tools/memory-write.tool'
 import { MEMORY_BOUND_TOOL_IDS } from './employee-memory-types'
+import MemoryPromptService from './memory/prompt.service'
+import MemoryRetrievalService from './memory/retrieval.service'
+import { resolveMemoryBudget } from './memory/memory-types'
+import { createProjectBriefTool } from './agent/tools/project-brief.tool'
+import { createWorkLogTool } from './agent/tools/work-log.tool'
 import { resolveImageSupport } from './agent/llm/provider-compat'
 import type { Message } from './agent/core/types'
 import { parseEmployeeDelegation } from '../../shared/types'
@@ -252,7 +258,10 @@ class EmployeeAgentService {
 
     const memoryEnabled = this.isMemoryEnabled(employeeId, emp)
     const memoryPrompt = memoryEnabled
-      ? this.memoryService.buildInjectionMemoryPrompt(employeeId)
+      ? MemoryPromptService.getInstance().buildCoreMemoryPrompt(
+          employeeId,
+          resolveMemoryBudget(contextWindowTokens).coreChars,
+        )
       : undefined
 
     // 委托能力：由员工级 delegation_json 单独控制（默认开启）。
@@ -403,6 +412,9 @@ class EmployeeAgentService {
     // 长期记忆检索工具：仅在记忆开启时注册（记忆关闭时无记忆可检索）
     if (memoryEnabled && toolModes.get('search_memories') !== 'off') {
       agent.registerTools(this.applyToolModes(createMemorySearchTool(employeeId), toolModes))
+      agent.registerTools(this.applyToolModes(createMemoryWriteTool(employeeId), toolModes))
+      agent.registerTools(this.applyToolModes(createProjectBriefTool(employeeId), toolModes))
+      agent.registerTools(this.applyToolModes(createWorkLogTool(employeeId), toolModes))
     }
 
     // 注入员工已启用的外部 MCP server 工具（标记为按需工具）
@@ -481,7 +493,7 @@ class EmployeeAgentService {
     const current = this.memoryService.getRevision()
     if (entry.memoryRevision === current) return
     entry.agent.updateMemoryPrompt(
-      entry.memoryEnabled ? this.memoryService.buildInjectionMemoryPrompt(employeeId) : undefined
+      entry.memoryEnabled ? MemoryPromptService.getInstance().buildCoreMemoryPrompt(employeeId) : undefined
     )
     entry.memoryRevision = current
   }
@@ -705,7 +717,7 @@ class EmployeeAgentService {
       // 语义召回与系统提示词/迭代数解析并发：embedding 调用不串行叠加到首字延迟上；
       // 任何失败都降级为不注入，不影响本轮对话。
       const recalledMemoryPromise = (entry.memoryEnabled && !agent.getMinimalMode() && query.trim())
-        ? this.memoryService.buildRecalledMemoryPrompt(employee_id, query).catch(() => undefined)
+        ? MemoryRetrievalService.getInstance().buildRecalledPrompt(employee_id, query).catch(() => undefined)
         : Promise.resolve(undefined)
 
       const systemPromptCached = system

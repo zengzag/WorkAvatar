@@ -1,13 +1,14 @@
-import { Input, Button, theme, Dropdown, Typography, Popover, Tag, Checkbox, Tooltip } from 'antd'
+import { Input, Button, theme, Dropdown, Typography, Popover, Tag, Checkbox, Tooltip, App } from 'antd'
 import { SendOutlined, StopOutlined, PaperClipOutlined, CloseOutlined, SwapOutlined, CheckOutlined, RobotOutlined, SearchOutlined, DatabaseOutlined, ToolOutlined, UnlockOutlined, SafetyOutlined, MessageOutlined, BulbOutlined, BulbFilled, LoadingOutlined, ScissorOutlined, CopyOutlined, SnippetsOutlined, SelectOutlined, FolderOutlined, FolderOpenOutlined, DownOutlined, EditOutlined, DeleteOutlined, ClockCircleOutlined } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import { useMemo, useRef, useCallback, useState, useEffect, memo } from 'react'
 import { getProviderModels, DOMESTIC_PROVIDERS, LOCAL_PROVIDERS, supportsReasoningEffort, supportsThinking } from '../../utils/llm'
 import { getDirName } from '../../utils/format'
+import { splitMessageMarkers, getBaseName } from '../../utils/message-markers'
 import { PluginViewSlot } from '../../plugins/view-slot'
 import { useTaskPermissionStore } from '../../stores/task-permission.store'
 import EmployeeAvatar from '../common/EmployeeAvatar'
-import { useLiquidGlass } from '../../hooks/useLiquidGlass'
+import CopyImageButton from '../common/CopyImageButton'
 import type { Employee, ThinkingLevel } from '../../types'
 
 const { Text } = Typography
@@ -104,6 +105,19 @@ const blobToDataUrl = (blob: Blob): Promise<string> =>
 const xmlEscape = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+/** HTML 转义：把粘贴的纯文本安全地拼进 insertHTML 片段 */
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const textToHtml = (s: string) => escapeHtml(s).replace(/\n/g, '<br>')
+
+/** 从图片引用推断展示名（data URL 统一用 image.png） */
+const getImageName = (src: string): string => {
+  if (src.startsWith('data:')) return 'image.png'
+  const base = src.split('?')[0].split(/[\\/]/).pop() || ''
+  return base.includes('.') ? base : 'image.png'
+}
+
 /**
  * 将包含文件令牌的编辑器内容，转换为最终发送给 LLM 的纯文本（文件令牌替换为绝对路径）
  *
@@ -141,6 +155,43 @@ const extractContentFromEditor = (editor: HTMLElement): string => {
   }
   walk(editor.childNodes)
   return result
+}
+
+/**
+ * 读取编辑器选区文本：区间内的文件令牌输出绝对路径（而不是令牌里显示的文件名），
+ * 让 Ctrl+C / 右键复制的结果可以直接粘贴到终端或其他应用。
+ */
+export const extractSelectionText = (editor: HTMLElement): string => {
+  const sel = window.getSelection()
+  if (!sel || sel.rangeCount === 0) return ''
+  const range = sel.getRangeAt(0)
+  if (range.collapsed || !editor.contains(range.commonAncestorContainer)) return ''
+  const fragment = range.cloneContents()
+  let result = ''
+  const walk = (nodes: NodeListOf<ChildNode> | ArrayLike<ChildNode>) => {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]
+      if (node.nodeType === Node.TEXT_NODE) {
+        result += node.nodeValue || ''
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as HTMLElement
+        if (el.classList?.contains(FILE_TOKEN_CLASS)) {
+          result += el.getAttribute('data-path') || ''
+          continue
+        }
+        if (el.tagName === 'BR') {
+          result += '\n'
+          continue
+        }
+        if (el.tagName === 'DIV' || el.tagName === 'P') {
+          if (result && !result.endsWith('\n')) result += '\n'
+        }
+        walk(el.childNodes)
+      }
+    }
+  }
+  walk(fragment.childNodes)
+  return result.replace(ZERO_WIDTH_CHARS, '').replace(/\n{3,}/g, '\n\n').trim()
 }
 
 /**
@@ -270,6 +321,68 @@ const insertSlashCommand = (editor: HTMLElement, insertText: string, replaceSlas
 }
 
 const FILE_TOKEN_CLOSE_CLASS = 'chat-input-file-token-close'
+const FILE_TOKEN_NAME_CLASS = 'chat-input-file-token-name'
+
+/** 令牌文件名宽度：完整展示上限 / 贴合行尾时可压缩到的下限 */
+const TOKEN_NAME_MAX_WIDTH = 180
+const TOKEN_NAME_MIN_WIDTH = 64
+
+/** 仅由零宽/空格组成、不包含换行的文本节点（令牌间填充的零宽空格） */
+const isSoftWhitespaceText = (text: string) => /^[\u200B-\u200D\uFEFF \t]*$/.test(text)
+
+/** 取令牌前一个可见字符（或相邻令牌）的矩形；显式换行/块级分隔返回 null */
+const getTokenAnchorRect = (tokenEl: HTMLElement): DOMRect | null => {
+  let anchor: Node | null = tokenEl.previousSibling
+  while (anchor && anchor.nodeType === Node.TEXT_NODE && isSoftWhitespaceText(anchor.textContent || '')) {
+    anchor = anchor.previousSibling
+  }
+  if (!anchor) return null
+  if (anchor.nodeType === Node.TEXT_NODE) {
+    const text = anchor.textContent || ''
+    let index = -1
+    for (let i = text.length - 1; i >= 0; i--) {
+      const ch = text[i]
+      if (/[\u200B-\u200D\uFEFF]/.test(ch)) continue
+      // 显式换行（Shift+Enter 产生），换行是用户本意，不压缩
+      if (ch === '\n' || ch === '\r') return null
+      if (/\s/.test(ch)) continue
+      index = i
+      break
+    }
+    if (index < 0) return null
+    const range = document.createRange()
+    range.setStart(anchor, index)
+    range.setEnd(anchor, index + 1)
+    return range.getBoundingClientRect()
+  }
+  if (anchor.nodeType === Node.ELEMENT_NODE && (anchor as HTMLElement).classList?.contains(FILE_TOKEN_CLASS)) {
+    return (anchor as HTMLElement).getBoundingClientRect()
+  }
+  return null
+}
+
+/**
+ * 令牌被挤到下一行时，按上一行剩余宽度压缩文件名，让它尽量紧贴正文。
+ * 仅当上一行还有空间但不足以容纳完整令牌时生效；空间过小或显式换行则保持换行。
+ */
+const fitTokenIntoPreviousLine = (editor: HTMLElement, tokenEl: HTMLElement) => {
+  const nameEl = tokenEl.querySelector<HTMLElement>(`.${FILE_TOKEN_NAME_CLASS}`)
+  if (!nameEl) return
+  const tokenRect = tokenEl.getBoundingClientRect()
+  const anchorRect = getTokenAnchorRect(tokenEl)
+  if (!anchorRect) return
+  // 令牌底部与前一个字符同行：前一字符底边会低于令牌顶边
+  if (anchorRect.bottom > tokenRect.top + 1) return
+  const editorRect = editor.getBoundingClientRect()
+  // 内容右边界（clientWidth 含内边距、不含边框与纵向滚动条）
+  const contentRight = editorRect.left + editor.clientLeft + editor.clientWidth
+  const available = contentRight - anchorRect.right - 4 // 令牌左右各 2px margin
+  const overhead = tokenRect.width - nameEl.getBoundingClientRect().width
+  const fitWidth = Math.floor(available - overhead) - 1
+  if (fitWidth >= TOKEN_NAME_MIN_WIDTH && fitWidth < TOKEN_NAME_MAX_WIDTH) {
+    nameEl.style.maxWidth = `${fitWidth}px`
+  }
+}
 
 /** 创建文件令牌 DOM 元素（不含交互事件绑定，绑定见 bindFileTokenElement） */
 const createFileTokenElement = (
@@ -299,8 +412,9 @@ const createFileTokenElement = (
 
   // 文件名
   const nameSpan = document.createElement('span')
+  nameSpan.className = FILE_TOKEN_NAME_CLASS
   nameSpan.textContent = name
-  nameSpan.style.maxWidth = '180px'
+  nameSpan.style.maxWidth = `${TOKEN_NAME_MAX_WIDTH}px`
   nameSpan.style.overflow = 'hidden'
   nameSpan.style.textOverflow = 'ellipsis'
   nameSpan.style.whiteSpace = 'nowrap'
@@ -386,6 +500,7 @@ const ChatInput: React.FC<{
 }> = ({ onSend, onStop, isStreaming, placeholder, providers, attachedImages, onImagesChange, selectedModels, onModelsChange, selectedCollectionIds, onSelectedCollectionIdsChange, allCollections, minimalMode, onMinimalModeChange, canToggleMinimalMode, conversationId, getInitialDraft, onDraftChange, draftRestoreKey, availableSkills, centerMode, showEmployeeSelector, workspaceSelector, employees, selectedEmployeeId, onSelectEmployee, defaultProviderId, defaultModelId, onDefaultModelChange, enableThinking, onThinkingChange, isCompacting, hideToolbar, approvalSlot }) => {
   const { token } = theme.useToken()
   const { t } = useTranslation()
+  const { message: messageApi } = App.useApp()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dragDepthRef = useRef(0)
   const [isDragOver, setIsDragOver] = useState(false)
@@ -401,7 +516,6 @@ const ChatInput: React.FC<{
     if (conversationId) setDraftFullAllow(false)
   }, [conversationId])
   const editorRef = useRef<HTMLDivElement>(null)
-  const composerGlassRef = useLiquidGlass<HTMLDivElement>()
   /** 编辑器内容是否为空（控制 placeholder） */
   const [editorEmpty, setEditorEmpty] = useState(true)
 
@@ -471,6 +585,8 @@ const ChatInput: React.FC<{
     const editor = editorRef.current
     if (!editor) return
     deserializeDraftToEditor(editor, draftStr || '', token, removeFileById)
+    // 草稿恢复后同样按行尾剩余宽度贴合，避免切回任务时令牌又落到下一行
+    editor.querySelectorAll<HTMLElement>(`.${FILE_TOKEN_CLASS}`).forEach(el => fitTokenIntoPreviousLine(editor, el))
     // 以恢复后的真实内容判断是否为空：空白字符/孤立 <br> 一律清空，保证 placeholder 可见
     const empty = isEditorEffectivelyEmpty(editor)
     if (empty) {
@@ -538,6 +654,7 @@ const ChatInput: React.FC<{
         sel.removeAllRanges()
         sel.addRange(range)
       }
+      fitTokenIntoPreviousLine(editor, lastTokenEl)
     }
 
     emitDraftChange()
@@ -854,6 +971,44 @@ const ChatInput: React.FC<{
     emitDraftChange()
   }, [emitDraftChange])
 
+  /** 粘贴文本：把 <path>/<image> 标记还原成文件令牌与图片附件，其余文字保持原样 */
+  const insertTextWithFilePaths = useCallback((text: string) => {
+    const editor = editorRef.current
+    if (!editor) return
+    const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    const parts = splitMessageMarkers(normalized)
+    if (!parts) {
+      insertPlainTextAtCursor(normalized)
+      return
+    }
+
+    const imageUrls = parts.filter((part) => part.type === 'image').map((part) => part.value)
+    const contentParts = parts.filter((part) => part.type !== 'image')
+
+    editor.focus()
+    const html = contentParts.map((part) => {
+      if (part.type === 'text') return textToHtml(part.value)
+      const tokenEl = createFileTokenElement(genFileId(), getBaseName(part.value), part.value, token)
+      return `${tokenEl.outerHTML}\u200B`
+    }).join('')
+    if (html) {
+      document.execCommand('insertHTML', false, html)
+      editor.querySelectorAll(`.${FILE_TOKEN_CLASS}`).forEach(node => {
+        bindFileTokenElement(node as HTMLElement, token, removeFileById)
+      })
+    }
+
+    if (imageUrls.length > 0) {
+      const restored: AttachedImage[] = imageUrls.map((src, index) => ({
+        id: `img_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 6)}`,
+        dataUrl: src,
+        name: getImageName(src),
+      }))
+      onImagesChange([...attachedImagesRef.current, ...restored])
+    }
+    emitDraftChange()
+  }, [insertPlainTextAtCursor, token, removeFileById, emitDraftChange, onImagesChange])
+
   const handlePaste = useCallback((e: React.ClipboardEvent) => {
     const items = e.clipboardData?.items
     if (!items) return
@@ -904,16 +1059,27 @@ const ChatInput: React.FC<{
       return
     }
 
-    // 非图片/文件场景：拦截默认粘贴，仅插入纯文本，去除 Word 等复制的富文本格式
+    // 非图片/文件场景：拦截默认粘贴，仅插入纯文本，去除 Word 等复制的富文本格式；
+    // 文本中的 <path> 标记自动还原成文件令牌
     const text = e.clipboardData?.getData('text/plain')
     if (text != null) {
       e.preventDefault()
-      insertPlainTextAtCursor(text)
+      insertTextWithFilePaths(text)
     }
-  }, [onImagesChange, insertFileTokenAtCursor, insertPlainTextAtCursor])
+  }, [onImagesChange, insertFileTokenAtCursor, insertTextWithFilePaths])
 
-  /** 编辑器右键菜单：记录弹出位置、当前选区（供剪切/复制恢复）与选区是否存在 */
-  const [editorContextMenu, setEditorContextMenu] = useState<{ x: number; y: number; hasSelection: boolean } | null>(null)
+  /** 复制选区：文件令牌写绝对路径，避免 Ctrl+C 后只得到令牌显示名或被整段丢弃 */
+  const handleEditorCopy = useCallback((e: React.ClipboardEvent) => {
+    const editor = editorRef.current
+    if (!editor || !e.clipboardData) return
+    const text = extractSelectionText(editor)
+    if (!text) return
+    e.preventDefault()
+    e.clipboardData.setData('text/plain', text)
+  }, [])
+
+  /** 编辑器右键菜单：记录弹出位置、当前选区（供剪切/复制恢复）、选区是否存在，以及右键命中的文件令牌路径 */
+  const [editorContextMenu, setEditorContextMenu] = useState<{ x: number; y: number; hasSelection: boolean; tokenPath?: string } | null>(null)
   const editorMenuRef = useRef<HTMLDivElement>(null)
   const editorMenuRangeRef = useRef<Range | null>(null)
 
@@ -921,6 +1087,7 @@ const ChatInput: React.FC<{
     const editor = editorRef.current
     if (!editor || isCompacting) return
     e.preventDefault()
+    const tokenEl = (e.target as HTMLElement | null)?.closest(`.${FILE_TOKEN_CLASS}`) as HTMLElement | null
     const sel = window.getSelection()
     let range: Range | null = null
     let hasSelection = false
@@ -932,7 +1099,12 @@ const ChatInput: React.FC<{
       }
     }
     editorMenuRangeRef.current = range
-    setEditorContextMenu({ x: e.clientX, y: e.clientY, hasSelection })
+    setEditorContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      hasSelection,
+      tokenPath: tokenEl?.getAttribute('data-path') || undefined,
+    })
   }, [isCompacting])
 
   /** 恢复右键时的选区：点击菜单项会使编辑器失焦并丢失选区，剪切/复制前需还原 */
@@ -1033,11 +1205,37 @@ const ChatInput: React.FC<{
     if (texts.length > 0) {
       // 有选区时按选区替换插入，否则回到编辑器光标处追加
       if (!restoreEditorSelection()) editor.focus()
-      insertPlainTextAtCursor(texts.join('\n'))
+      insertTextWithFilePaths(texts.join('\n'))
     }
-  }, [onImagesChange, insertPlainTextAtCursor, restoreEditorSelection])
+  }, [onImagesChange, insertTextWithFilePaths, restoreEditorSelection])
+
+  /** 文件令牌右键：复制绝对路径（令牌本身不可选中，不能依赖选区复制） */
+  const handleCopyTokenPath = useCallback(async () => {
+    const path = editorContextMenu?.tokenPath
+    setEditorContextMenu(null)
+    if (!path) return
+    try {
+      await navigator.clipboard.writeText(path)
+      messageApi.success(t('workbench.pathCopied'))
+    } catch {
+      messageApi.error(t('workbench.copyPathFailed'))
+    }
+  }, [editorContextMenu?.tokenPath, messageApi, t])
+
+  /** 文件令牌右键：在文件管理器中定位 */
+  const handleRevealToken = useCallback(() => {
+    const path = editorContextMenu?.tokenPath
+    setEditorContextMenu(null)
+    if (path) window.electronAPI?.kms?.openFileDir(path)
+  }, [editorContextMenu?.tokenPath])
 
   const editorContextMenuItems = useMemo(() => {
+    if (editorContextMenu?.tokenPath) {
+      return [
+        { key: 'copyPath', icon: <CopyOutlined />, label: t('workbench.copyPath'), disabled: false, onClick: handleCopyTokenPath },
+        { key: 'reveal', icon: <FolderOpenOutlined />, label: t('workbench.openInExplorer'), disabled: false, onClick: handleRevealToken },
+      ]
+    }
     const noSelection = !editorContextMenu?.hasSelection
     return [
       { key: 'cut', icon: <ScissorOutlined />, label: t('common.cut'), disabled: noSelection, onClick: handleMenuCut },
@@ -1045,7 +1243,7 @@ const ChatInput: React.FC<{
       { key: 'paste', icon: <SnippetsOutlined />, label: t('common.paste'), disabled: false, onClick: handleMenuPaste },
       { key: 'selectAll', icon: <SelectOutlined />, label: t('common.selectAll'), disabled: false, onClick: handleMenuSelectAll },
     ]
-  }, [editorContextMenu?.hasSelection, t, handleMenuCut, handleMenuCopy, handleMenuPaste, handleMenuSelectAll])
+  }, [editorContextMenu?.tokenPath, editorContextMenu?.hasSelection, t, handleCopyTokenPath, handleRevealToken, handleMenuCut, handleMenuCopy, handleMenuPaste, handleMenuSelectAll])
 
   /** 统一的文件选择（PaperClip 按钮）：同时支持图片与普通文件，按类型自动分流
    * - image/*：走原图片逻辑（FileReader→dataUrl→顶部缩略图→images 数组发消息）
@@ -1782,8 +1980,13 @@ const ChatInput: React.FC<{
       {attachedImages.length > 0 && (
         <div style={{ display: 'flex', gap: 6, padding: '4px 0 6px', flexWrap: 'wrap' }}>
           {attachedImages.map(img => (
-            <div key={img.id} style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--wa-glass-border)' }}>
+            <div key={img.id} className="wa-image-thumb" style={{ border: '1px solid var(--wa-glass-border)' }}>
               <img src={img.dataUrl} alt={img.name} style={{ width: 72, height: 72, objectFit: 'cover', display: 'block' }} />
+              <CopyImageButton
+                src={img.dataUrl}
+                dataTestId="chat-attached-image-copy"
+                style={{ position: 'absolute', right: 2, bottom: 2, zIndex: 2 }}
+              />
               <Button type="text" size="small" icon={<CloseOutlined style={{ fontSize: 10 }} />}
                 onClick={() => removeImage(img.id)}
                 style={{ position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,0.5)', color: '#fff', borderRadius: 3, padding: 0, width: 16, height: 16, minWidth: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }} />
@@ -1977,7 +2180,7 @@ const ChatInput: React.FC<{
           })}
         </div>
       )}
-      <div ref={composerGlassRef} className="wa-composer" style={{ position: 'relative', display: 'flex', gap: 10, alignItems: 'flex-end', borderRadius: 20, padding: '10px 10px 10px 16px', border: `1px solid ${isDragOver ? token.colorPrimary : 'var(--wa-glass-border)'}`, transition: 'border-color 0.2s, box-shadow 0.2s' }}
+      <div className="wa-composer" style={{ position: 'relative', display: 'flex', gap: 10, alignItems: 'flex-end', borderRadius: 20, padding: '10px 10px 10px 16px', border: `1px solid ${isDragOver ? token.colorPrimary : 'var(--wa-glass-border)'}`, transition: 'border-color 0.2s, box-shadow 0.2s' }}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -2009,6 +2212,7 @@ const ChatInput: React.FC<{
             suppressContentEditableWarning
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
+            onCopy={handleEditorCopy}
             onContextMenu={handleEditorContextMenu}
             onInput={emitDraftChange}
             spellCheck={false}

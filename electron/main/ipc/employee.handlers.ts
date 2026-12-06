@@ -27,6 +27,19 @@ import type {
   EmployeeMemoryConsolidateParams,
   EmployeeMemoryStatsParams,
   EmployeeMemoryExtractConversationParams,
+  MemoryEntityListParams,
+  MemoryEntityGetParams,
+  MemoryEntityCreateParams,
+  MemoryEntityUpdateParams,
+  MemoryProjectBriefParams,
+  MemoryProfileRefreshParams,
+  MemoryProfileUpdateParams,
+  MemoryCardListParams,
+  MemoryCardGenerateParams,
+  MemoryCardDeleteParams,
+  MemoryCardsBackfillParams,
+  MemoryWorkLogParams,
+  MemoryWorkLogDeleteParams,
   MemoryScope,
 } from '../../shared/ipc-channels'
 import type WorkspaceManagerService from '../services/workspace-manager.service'
@@ -38,11 +51,19 @@ import EmployeeRegistryService from '../services/employee-registry.service'
 import UnifiedInteractionService from '../services/unified-interaction.service'
 import FilePermissionService from '../services/file-permission.service'
 import MemoryRefinementService from '../services/memory-refinement.service'
+import MemoryEntityService from '../services/memory/entity.service'
+import MemoryProfileService from '../services/memory/profile.service'
+import ConversationCardService from '../services/memory/conversation-card.service'
 import PluginHostService from '../services/plugin/plugin-host.service'
 import EmployeeAgentService from '../services/employee-agent.service'
 import AttachmentService from '../services/attachment.service'
 import BackgroundShellService from '../services/background-shell.service'
 import { broadcastToRenderers, safeHandle } from './_shared'
+import {
+  getCompactMessagesJson,
+  compactMessagesForView,
+  findSegmentSubSegments,
+} from '../services/conversation-messages.compact'
 
 /** 删除某员工所有顶层会话及其子会话，并清理授权缓存和插件关联记录（与 CONVERSATION_DELETE 一致） */
 function deleteAllConversationsOfEmployee(workspaceManager: WorkspaceManagerService, employeeId: string): void {
@@ -160,7 +181,66 @@ export function registerEmployeeHandlers(
   })
 
   safeHandle(IPC_CHANNELS.CONVERSATION_GET, (id: string) => {
-    return workspaceManager.getConversation(id)
+    const conv = workspaceManager.getConversationWithMessages(id)
+    if (!conv) return conv
+    // 大任务会话只回传渲染所需视图：已完成委托的子过程按需拉取，避免十几 MB JSON 阻塞渲染进程
+    return { ...conv, messages_json: getCompactMessagesJson(id, conv.messages_json || '[]') }
+  })
+
+  safeHandle(IPC_CHANNELS.CONVERSATION_OPEN_VIEW, (params: { id: string; limit?: number }) => {
+    const conv = workspaceManager.getConversationMeta(params?.id)
+    if (!conv) return null
+    const page = workspaceManager.getConversationMessagesPage(params.id, params.limit ?? 40)
+    compactMessagesForView(page.messages)
+    const { messages_json: _omit, ...meta } = conv as any
+    return { conversation: meta, ...page }
+  })
+
+  safeHandle(IPC_CHANNELS.CONVERSATION_LOAD_OLDER, (params: { id: string; before_seq: number; limit?: number }) => {
+    if (!params?.id || params.before_seq === undefined) return { messages: [], total: 0, hasOlder: false, oldestSeq: null }
+    const page = workspaceManager.getConversationMessagesPage(params.id, params.limit ?? 40, params.before_seq)
+    compactMessagesForView(page.messages)
+    return page
+  })
+
+  safeHandle(IPC_CHANNELS.CONVERSATION_GET_MESSAGES, (id: string) => {
+    const messages = workspaceManager.getConversationMessages(id)
+    compactMessagesForView(messages)
+    return { messages, total: messages.length }
+  })
+
+  safeHandle(IPC_CHANNELS.CONVERSATION_APPEND_MESSAGE, (params: { id: string; message: any; last_message_at?: number }) => {
+    if (!params?.id || !params?.message?.id) return { ok: false }
+    const seq = workspaceManager.appendConversationMessage(params.id, params.message)
+    if (params.last_message_at !== undefined) {
+      workspaceManager.updateConversation(params.id, { last_message_at: params.last_message_at })
+      // 首条消息落库后会话才进入任务列表（message_count > 0），且活跃时间决定排序：
+      // 必须广播并携带活跃时间，任务列表据此立即置顶，不必等回复结束
+      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id: params.id, action: 'update', last_message_at: params.last_message_at })
+    }
+    return { ok: true, seq }
+  })
+
+  safeHandle(IPC_CHANNELS.CONVERSATION_UPSERT_MESSAGE, (params: { id: string; message: any; last_message_at?: number }) => {
+    if (!params?.id || !params?.message?.id) return { ok: false }
+    const seq = workspaceManager.upsertConversationMessage(params.id, params.message)
+    if (params.last_message_at !== undefined) {
+      workspaceManager.updateConversation(params.id, { last_message_at: params.last_message_at })
+      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id: params.id, action: 'update', last_message_at: params.last_message_at })
+    }
+    return { ok: true, seq }
+  })
+
+  safeHandle(IPC_CHANNELS.CONVERSATION_GET_ARTIFACTS, (id: string) => {
+    if (!id) return []
+    return workspaceManager.getConversationArtifacts(id)
+  })
+
+  safeHandle(IPC_CHANNELS.CONVERSATION_GET_DELEGATION_DETAIL, (params: { conversation_id: string; message_id: string; segment_id: string }) => {
+    if (!params?.conversation_id || !params?.message_id || !params?.segment_id) return { subSegments: [] }
+    const message = workspaceManager.getConversationMessage(params.conversation_id, params.message_id)
+    if (!message) return { subSegments: [] }
+    return { subSegments: findSegmentSubSegments([message], params.message_id, params.segment_id) || [] }
   })
 
   safeHandle(IPC_CHANNELS.CONVERSATION_CREATE, (params: ConversationCreateParams) => {
@@ -181,11 +261,16 @@ export function registerEmployeeHandlers(
 
   safeHandle(IPC_CHANNELS.CONVERSATION_UPDATE, (params: { id: string; title?: string; messages_json?: string; message_count?: number; status?: string; minimal_mode?: boolean; last_message_at?: number; employee_id?: string; context_stats_json?: string; default_model_json?: string; collection_ids_json?: string }) => {
     const { id, ...data } = params
+    // 消息全量写入由行存储处理：按消息 id 还原裁剪视图外置的子过程后再落库
     const ok = workspaceManager.updateConversation(id, data)
     // 只有影响任务列表展示的字段变更才广播：流式过程中每个 chunk 也会 update（写入 messages_json），
     // 若全部广播会让各窗口持续重拉列表
     if (ok && (data.title !== undefined || data.last_message_at !== undefined || data.employee_id !== undefined)) {
-      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id, action: 'update' })
+      broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, {
+        id,
+        action: 'update',
+        ...(data.last_message_at !== undefined ? { last_message_at: data.last_message_at } : {}),
+      })
     }
     return ok
   })
@@ -436,5 +521,137 @@ export function registerEmployeeHandlers(
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
+  })
+
+  // ---------------------------------------------------------------- 分层记忆
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_LIST, (params: MemoryEntityListParams) => {
+    return MemoryEntityService.getInstance().listEntities(params?.employee_id, params?.limit ?? 50)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_GET, (id: MemoryEntityGetParams | string) => {
+    const entityId = typeof id === 'string' ? id : id?.id
+    return entityId ? MemoryEntityService.getInstance().getEntity(entityId) : null
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_CREATE, (params: MemoryEntityCreateParams) => {
+    return MemoryEntityService.getInstance().upsertEntity({
+      type: params.type ?? 'project',
+      name: params.name,
+      aliases: params.aliases,
+      summary: params.summary,
+      status: params.status,
+      employeeId: params.employee_id,
+      scope: 'user',
+    })
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_UPDATE, (params: MemoryEntityUpdateParams) => {
+    const { id, ...data } = params
+    return MemoryEntityService.getInstance().updateEntity(id, data)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_DELETE, (id: string) => {
+    return MemoryEntityService.getInstance().deleteEntity(id)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROJECT_BRIEF, (params: MemoryProjectBriefParams) => {
+    const entityService = MemoryEntityService.getInstance()
+    const resolved = entityService.resolveEntity(params.name_or_id, params.employee_id)
+    if (!resolved.entity) {
+      return { entity: null, candidates: resolved.candidates, brief: null }
+    }
+    return {
+      entity: resolved.entity,
+      candidates: [],
+      brief: entityService.getProjectBrief(resolved.entity.id) ?? null,
+    }
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_GET, () => {
+    return MemoryProfileService.getInstance().getProfile()
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_UPDATE, (params: MemoryProfileUpdateParams) => {
+    return MemoryProfileService.getInstance().saveProfile((params?.sections || {}) as any)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_LIST, (params: MemoryCardListParams) => {
+    return ConversationCardService.getInstance().listCards(params.employee_id, params.limit ?? 20)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_DELETE, (params: MemoryCardDeleteParams) => {
+    return ConversationCardService.getInstance().deleteCard(params.conversation_id)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARDS_BACKFILL, async (_, params: MemoryCardsBackfillParams) => {
+    try {
+      const result = await MemoryRefinementService.getInstance().backfillConversationCards(params?.limit ?? 10)
+      return { success: true, ...result }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_REFRESH, async (_, params: MemoryProfileRefreshParams) => {
+    try {
+      let providerId = params?.provider_id
+      let modelId = params?.model_id
+      if (!providerId) {
+        const resolved = await MemoryRefinementService.getInstance().resolveEmployeeLLM()
+        providerId = resolved?.providerId
+        modelId = resolved?.modelId
+      }
+      if (!providerId) return { success: false, error: 'NO_LLM_PROVIDER' }
+      const profile = await MemoryProfileService.getInstance().refreshProfile(providerId, modelId)
+      return { success: true, profile }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_GENERATE, async (_, params: MemoryCardGenerateParams) => {
+    try {
+      let providerId = params?.provider_id
+      let modelId = params?.model_id
+      if (!providerId) {
+        const resolved = await MemoryRefinementService.getInstance().resolveEmployeeLLM().catch(() => null)
+        providerId = resolved?.providerId
+        modelId = resolved?.modelId
+      }
+      const card = await ConversationCardService.getInstance().generateForConversation(
+        params.conversation_id,
+        providerId,
+        modelId,
+      )
+      return card ? { success: true, card } : { success: false, error: 'NO_MESSAGES' }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.EMPLOYEE_MEMORY_WORK_LOG, async (_, params: MemoryWorkLogParams) => {
+    try {
+      let providerId = params?.provider_id
+      let modelId = params?.model_id
+      if (params?.use_llm !== false && !providerId) {
+        const resolved = await MemoryRefinementService.getInstance().resolveEmployeeLLM().catch(() => null)
+        providerId = resolved?.providerId
+        modelId = resolved?.modelId
+      }
+      const digest = await MemoryProfileService.getInstance().getWorkLog(
+        params?.period ?? 'week',
+        params?.date,
+        providerId,
+        modelId,
+      )
+      return { success: true, digest }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_WORK_LOG_DELETE, (params: MemoryWorkLogDeleteParams) => {
+    return MemoryProfileService.getInstance().deleteWorkLog(params.period, params.date)
   })
 }

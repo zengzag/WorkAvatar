@@ -58,7 +58,7 @@ describe('BaseAgent / 配置归一化与 getter', () => {
   it('缺省 name/instructions/maxIterations/logLevel/debug 被补全', async () => {
     const agent = makeAgent()
     expect(agent.name).toMatch(/^Agent_[0-9a-f]{24}$/)
-    expect(agent.instructions).toBe('You are a helpful assistant.')
+    expect(agent.instructions).toBe('')
     expect(agent.version).toBe('2.0.0')
     await agent.run({ query: 'q' })
     expect(h.calls[0].maxIterations).toBe(100)
@@ -455,13 +455,17 @@ describe('BaseAgent / compactConversation', () => {
     expect(res.summary).toContain('讨论了 1 个话题')
   })
 
-  it('已有 memory stats 时复用（不被回退 stats 覆盖）', async () => {
+  it('压缩后 stats 反映压缩结果，不复用上一轮占用', async () => {
     const agent = makeAgent()
     ;(agent as any).llmProvider = fakeProvider(async () => ({ content: 'S' }))
     await agent.run({ query: 'q' })
     const statsBefore = agent.getContextStats()
     const res = await agent.compactConversation([{ role: 'user', content: 'u' }, { role: 'assistant', content: 'a' }])
-    expect(res.stats).toEqual(statsBefore)
+    expect(res.stats).not.toBe(statsBefore)
+    expect(res.stats.actualPromptTokens).toBeUndefined()
+    expect(res.stats.totalMessages).toBe(2)
+    expect(res.stats.estimatedTokens).toBeGreaterThan(0)
+    expect(res.stats.utilizationPercent).toBe(Math.round((res.stats.estimatedTokens / res.stats.maxTokens) * 100))
   })
 
   it('压缩调用：system 复用主会话系统提示词，压缩指令作为最后一条 user 消息', async () => {

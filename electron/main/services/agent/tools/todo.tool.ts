@@ -115,12 +115,10 @@ export function createTodoWriteTool(store: TodoStore): ToolDefinition {
     name: 'todo_write',
     title: '更新任务清单',
     summary: 'Create or replace the multi-step task list for the current task',
-    description: `Create or replace the task list tracking the current multi-step task. The list is visible to the user as your working plan.
-- Send the COMPLETE list on every call; it replaces the previous list wholesale.
-- Use this tool for any non-trivial multi-step task; skip it for trivial single-step requests.
-- Add concrete actionable items before starting work; keep exactly one item in_progress while work remains; mark an item completed as soon as it is done.
-- Each item has content (string), status ("pending" | "in_progress" | "completed", default "pending"), and priority ("high" | "medium" | "low", default "medium").
-- Maximum ${MAX_TODO_ITEMS} items; merge duplicates; keep content under ${MAX_CONTENT_CHARS} characters.`,
+    description: `Create or replace the task list for the current multi-step task; the user sees it as your plan.
+- Send the COMPLETE list on every call; it replaces the previous list.
+- Use it for non-trivial multi-step work; keep exactly one item in_progress and mark items completed immediately.
+- Maximum ${MAX_TODO_ITEMS} items; merge duplicates and keep each item concrete.`,
     parameters: {
       type: 'object',
       properties: {

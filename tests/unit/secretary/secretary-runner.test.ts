@@ -100,6 +100,7 @@ describe('secretary-runner', () => {
   beforeEach(() => {
     useSecretaryStore.setState({ tasks: [] })
     conversationUpdates.length = 0
+    lastCreatedTitle = ''
     chatResult = { success: false }
     abortChat.mockClear()
   })

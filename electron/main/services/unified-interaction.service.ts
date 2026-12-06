@@ -40,6 +40,8 @@ export interface InteractionRequest {
   taskFullAccess?: boolean
   /** 发起请求的会话 id：前端据此把"本轮任务不再提醒"的高权限状态标记到对应会话 */
   conversationId?: string
+  /** 小秘书转交请求时面板原本是否未打开（由主进程判定，避免渲染端可见性事件时序误判） */
+  panelAutoOpened?: boolean
 }
 
 export interface InteractionResponse {
@@ -232,7 +234,10 @@ class UnifiedInteractionService {
   ): void {
     try {
       const secretaryWindow = require('./secretary-window.service').default
-      if (secretaryWindow.getInstance().isPanelWebContents(sender)) return
+      const secretary = secretaryWindow.getInstance()
+      if (secretary.isPanelWebContents(sender)) return
+      // 该任务正由主窗口展示：确认框已在主窗口可见，小秘书不再重复提醒
+      if (secretary.isConversationOpenInMain(request.conversationId)) return
       const notificationService = require('./notification.service').default.getInstance()
       if (!notificationService.isMainWindowInactive()) return
       const title = request.title || mainUiI18n.t('askUserNotifyTitle')
@@ -250,12 +255,14 @@ class UnifiedInteractionService {
   /**
    * 主窗口不在前台时，把交互请求同步转给面板窗直接弹确认框：
    * 用户可以就地完成授权 / 选择，不必先把主窗口叫出来。
+   * 该任务已在主窗口打开时跳过：主窗口里的确认框本身就是用户要处理的那一个。
    */
   private maybeRelayToSecretary(request: InteractionRequest, sender: Electron.WebContents): void {
     try {
       const secretaryWindow = require('./secretary-window.service').default
       const secretary = secretaryWindow.getInstance()
       if (!secretary.isEnabled() || secretary.isPanelWebContents(sender)) return
+      if (secretary.isConversationOpenInMain(request.conversationId)) return
       const notificationService = require('./notification.service').default.getInstance()
       if (!notificationService.isMainWindowInactive()) return
       secretary.relayInteraction(request)

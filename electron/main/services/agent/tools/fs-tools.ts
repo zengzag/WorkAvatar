@@ -115,12 +115,7 @@ export const fileDeleteTool: ToolDefinition = {
   name: 'file_delete',
   title: '删除文件/文件夹',
   summary: 'Delete files or folders; supports multiple paths and * ? ** wildcards in one call.',
-  description: `Delete files or directories. On systems with a trash they are moved there (recoverable); otherwise they are permanently deleted.
-
-- path or paths: several targets may be passed at once; each may contain the wildcards * ? ** and every real match is deleted.
-- recursive=true is required to delete a non-empty directory; without it you get an error rather than a silent delete.
-- Drive roots, filesystem roots, and the workspace root (or any ancestor of it) are refused.
-- Targets outside the workspace need confirmation. Deletion may be permanent, so the confirmation cannot be covered by "always allow".`,
+  description: `Delete files or directories (moved to the trash when available). path/paths accept several targets and * ? ** wildcards; recursive=true is required for a non-empty directory. Drive roots, filesystem roots and the workspace root are refused; targets outside the workspace need confirmation, which cannot be covered by "always allow".`,
   parameters: {
     type: 'object',
     properties: {
@@ -156,14 +151,7 @@ export const fileCopyTool: ToolDefinition = {
   name: 'file_copy',
   title: '复制文件/文件夹',
   summary: 'Copy a file or directory to a destination (directories recursively); use it to deliver finished artifacts from the workspace to the user\'s folder (outside-workspace copies need one confirmation).',
-  description: `Copy a file or a directory to a destination — use it to deliver a finished artifact from the workspace to the user's folder.
-
-- source / destination: absolute, or relative to the workspace.
-- source may be a file or a directory; directories are copied recursively.
-- If destination is an existing directory, the source is copied into it keeping its own name.
-- overwrite=true replaces an existing target (an existing directory is moved to the trash first); default false reports the conflict instead.
-- The destination may be outside the workspace: the user is asked once and can allow the whole folder for later copies.
-- A directory cannot be copied into itself or one of its subdirectories.`,
+  description: `Copy a file or directory (recursively) to a destination — use it to deliver an artifact outside the workspace. If destination is an existing directory, the source is copied into it. overwrite=true replaces an existing target; a destination outside the workspace needs one confirmation. A directory cannot be copied into itself.`,
   parameters: {
     type: 'object',
     properties: {

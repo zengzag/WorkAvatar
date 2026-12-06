@@ -5,10 +5,10 @@
  * 因此容量统一按「字符当量」计量：CJK 字符计 1，其余字符计 0.5（即英文 2 字符 = 1 当量）。
  */
 
-/** 记忆库条数上限：仅用于触发整理，不约束写入；常驻注入另有 MEMORY_ALWAYS_ON_MAX_COUNT */
-export const MEMORY_MAX_COUNT = 50
-/** 记忆库容量上限（字符当量）：仅用于触发整理，注入上限见 MEMORY_ALWAYS_ON_MAX_CHARS */
-export const MEMORY_MAX_CHARS = 4000
+/** 记忆库条数软上限：只触发整理，不约束注入；注入另有 MEMORY_ALWAYS_ON_MAX_COUNT */
+export const MEMORY_MAX_COUNT = 500
+/** 记忆库容量软上限（字符当量）：只触发整理，注入上限见 MEMORY_ALWAYS_ON_MAX_CHARS */
+export const MEMORY_MAX_CHARS = 60000
 /** 常驻注入的记忆条数上限（pinned + critical） */
 export const MEMORY_ALWAYS_ON_MAX_COUNT = 12
 /** 常驻注入的记忆字符上限（pinned 不受该上限约束） */

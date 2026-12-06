@@ -14,6 +14,17 @@ const mockState = vi.hoisted(() => {
   const updates: Array<{ sql: string; args: any[]; text: string }> = []
   const candidateRows: any[] = []
   const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
+  /** 行存储桩：会话消息从 fixtures（conversations / candidateRows）的 messages_json 还原 */
+  const messageRows = (id: string) => {
+    const raw = conversations.get(id)?.messages_json
+      ?? candidateRows.find(r => r.id === id)?.messages_json
+    try {
+      const parsed = JSON.parse(raw || '[]')
+      return Array.isArray(parsed) ? parsed.map((m: any) => ({ data_json: JSON.stringify(m) })) : []
+    } catch {
+      return []
+    }
+  }
 
   const db = {
     prepare(sql: string) {
@@ -21,7 +32,16 @@ const mockState = vi.hoisted(() => {
       if (s.startsWith('SELECT c.id, c.employee_id') && s.includes('FROM conversations c')) {
         return { all: (..._args: any[]) => candidateRows }
       }
+      if (s === 'SELECT messages_migrated, messages_json FROM conversations WHERE id = ?') {
+        return { get: () => ({ messages_migrated: 1 }) }
+      }
+      if (s.startsWith('SELECT data_json FROM conversation_messages WHERE conversation_id = ?')) {
+        return { all: (id: string) => messageRows(id) }
+      }
       if (s === 'SELECT id, employee_id, title, messages_json, message_count, memory_extracted_message_count FROM conversations WHERE id = ?') {
+        return { get: (id: string) => conversations.get(id) }
+      }
+      if (s === 'SELECT id, employee_id, title, message_count, memory_extracted_message_count FROM conversations WHERE id = ?') {
         return { get: (id: string) => conversations.get(id) }
       }
       if (s === 'SELECT memory_enabled FROM employees WHERE id = ?') {
@@ -39,6 +59,19 @@ const mockState = vi.hoisted(() => {
       }
       if (s === 'SELECT id FROM llm_providers ORDER BY is_default DESC LIMIT 1') {
         return { get: () => providers[0] }
+      }
+      // 分层记忆后台流水线：本测试只关注事实提取，卡片/画像候选返回空
+      if (s.startsWith('SELECT c.id, c.title, c.message_count FROM conversations c LEFT JOIN memory_conversation_cards')) {
+        return { all: () => [] }
+      }
+      if (s === "SELECT sections_json, version, updated_at FROM memory_user_profile WHERE id = 'default'") {
+        return { get: () => undefined }
+      }
+      if (s.startsWith('SELECT conversation_id, title, summary, outcome, tags_json, conversation_at, updated_at FROM memory_conversation_cards')) {
+        return { all: () => [] }
+      }
+      if (s.startsWith('SELECT content, topic, importance FROM employee_memories')) {
+        return { all: () => [] }
       }
       // 成功/放弃：推进指针并清零失败计数
       if (s.startsWith('UPDATE conversations SET memory_extracted_at = unixepoch(), memory_extracted_message_count = ?')) {

@@ -28,6 +28,15 @@ export interface EmployeeMemory {
   updated_at: number
   last_referenced_at: number | null
   deleted_at: number | null
+  /** 分层记忆扩展列（旧库迁移后存在） */
+  memory_type?: 'fact' | 'preference' | 'constraint' | 'pitfall' | 'conclusion' | 'profile' | 'episode'
+  valid_from?: number | null
+  valid_to?: number | null
+  confidence?: number
+  source_kind?: string
+  source_id?: string
+  entity_id?: string | null
+  usage_count?: number
 }
 
 export interface ExtractedMemory {
@@ -36,6 +45,8 @@ export interface ExtractedMemory {
   content: string
   /** 提取器判定的作用域；缺省按 employee 处理 */
   scope?: MemoryScope
+  /** 记忆类型；缺省按 fact 处理 */
+  memory_type?: 'fact' | 'preference' | 'constraint' | 'pitfall' | 'conclusion'
 }
 
 export interface ExtractionResult {
@@ -86,13 +97,13 @@ export const MEMORY_CONSOLIDATION_THRESHOLD = 0.6
  * 整理 prompt 的软性总量目标（低于触发阈值）：给 LLM 明确的精简方向并留出缓冲，
  * 避免"整理后仍高于触发阈值 → 立即再次触发整理"的抖动。
  */
-export const MEMORY_CONSOLIDATION_TARGET_COUNT = 30
-export const MEMORY_CONSOLIDATION_TARGET_CHARS = 2000
+export const MEMORY_CONSOLIDATION_TARGET_COUNT = 300
+export const MEMORY_CONSOLIDATION_TARGET_CHARS = 30000
 export const STALE_MEMORY_DAYS = 90
 export const CONSOLIDATION_COOLDOWN_SECONDS = 3600
 /** 限制注入的现有记忆条数，促使 LLM 聚焦精炼而非穷举 */
-export const EXTRACTION_MAX_EXISTING_MEMORIES = 12
-export const CONSOLIDATION_CANDIDATE_MAX = 15
+export const EXTRACTION_MAX_EXISTING_MEMORIES = 20
+export const CONSOLIDATION_CANDIDATE_MAX = 60
 /** 单次提取连续失败多少次后放弃并推进指针，避免永久重试同一对话 */
 export const EXTRACTION_MAX_ATTEMPTS = 3
 
@@ -137,6 +148,10 @@ export const MEMORY_BOUND_TOOL_IDS: readonly string[] = [
   'list_conversations',
   'get_conversation_detail',
   'search_memories',
+  'memory_write',
+  'memory_forget',
+  'project_brief',
+  'work_log',
 ]
 
 export function isGlobalScope(scope: MemoryScope | undefined): boolean {

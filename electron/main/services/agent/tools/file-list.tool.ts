@@ -20,12 +20,7 @@ export const fileListTool: ToolDefinition = {
   name: 'file_list',
   title: '列出文件',
   summary: 'List files and directories by path or glob to understand project structure and locate files.',
-  description: `List a directory's contents, or find files by glob pattern. Use this tool instead of shell ls / find / dir for directory browsing and file lookup.
-
-- path: directory to list (default: current workspace). A file path returns that file's details.
-- pattern: optional glob relative to path (* ? [abc] and ** across segments, e.g. "**/*.ts"). Without it, direct children are listed.
-- Heavy directories (node_modules, .git, dist, build) are skipped; dot-entries are hidden unless show_hidden=true.
-- Returned paths are relative to path; directories end with "/". At most max_items entries are returned, with a truncation notice.`,
+  description: `List a directory's contents or find files by glob. Use this instead of shell ls/find. Heavy directories (node_modules, .git, dist, build) and dot-entries are skipped by default; returned paths are relative to path and directories end with "/". At most max_items entries are returned, with a truncation notice.`,
   parameters: {
     type: 'object',
     properties: {

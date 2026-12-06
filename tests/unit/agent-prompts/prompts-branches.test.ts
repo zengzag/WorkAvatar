@@ -73,17 +73,17 @@ describe('buildCapabilitiesPrompt 补充分支', () => {
     const list = 'a\nb,' + 'c'.repeat(500)
     const p = buildCapabilitiesPrompt({ onDemandToolList: list })!
     expect(p).toContain(list)
-    expect(p.startsWith('Capabilities:')).toBe(true)
+    expect(p.startsWith('<capabilities>')).toBe(true)
   })
 
   it('hasSkills 显式 false 与缺省一致', () => {
     expect(buildCapabilitiesPrompt({ hasSkills: false })).toBeUndefined()
   })
 
-  it('仅技能时输出两行（标题 + 一条）', () => {
+  it('仅技能时输出开闭标签 + 一条声明', () => {
     const p = buildCapabilitiesPrompt({ hasSkills: true })!
-    expect(p.split('\n')).toHaveLength(2)
-    expect(p.split('\n').every(l => l.trim().length > 0)).toBe(true)
+    expect(p.split('\n')).toHaveLength(3)
+    expect(p.endsWith('</capabilities>')).toBe(true)
   })
 })
 

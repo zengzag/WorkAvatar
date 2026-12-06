@@ -39,7 +39,7 @@ export function resolveDelegationTarget(args: Record<string, any>): {
 
 /**
  * 在委托类工具（delegate_to_employee / launch_agents）的 JSON Schema 上注入
- * 委托目标与子智能体模板的枚举，并在参数描述中列出候选名称。
+ * 委托目标与子智能体模板的枚举，候选名称与描述只在 <delegation> 段维护一份。
  *
  * 动机：target_employee_id / subagent_profile_id 原为自由字符串，模型必须先读懂
  * 稳定上下文 [DELEGATION] 段才能猜出可用 id，是「委托几乎不触发」的重要原因之一。
@@ -67,12 +67,12 @@ export function applyDelegationEnums(
       const target = props.target_employee_id
       if (target && targets.length > 0) {
         target.enum = targets.map(t => t.id)
-        target.description = `Executor option 1 of 3: existing employee id. Available: ${targets.map(t => `${t.name} (id=${t.id})`).join(', ')}`
+        target.description = 'Executor option 1 of 3: existing employee id (candidates are listed in <delegation>)'
       }
       const profile = props.subagent_profile_id
       if (profile && profiles.length > 0) {
         profile.enum = profiles.map(p => p.id)
-        profile.description = `Executor option 3 of 3: reusable sub-agent profile id. Available: ${profiles.map(p => `${p.name} (id=${p.id})`).join(', ')}`
+        profile.description = 'Executor option 3 of 3: reusable sub-agent profile id (candidates are listed in <delegation>)'
       }
       for (const key of Object.keys(props)) visit(props[key])
     }
@@ -110,9 +110,7 @@ export const listSubagentsTool: ToolDefinition = {
   name: 'list_subagents',
   title: '查看子任务列表',
   summary: 'List the sub-task runs started in this conversation (active and recently completed) with status and liveness.',
-  description: `List sub-task runs started in this conversation (active and recently completed) with each run's runId, executor, status, liveness (progressing / stalled / idle), and result summary.
-Arguments: none (automatically scoped to this conversation).
-Use it to check progress before or after a parallel dispatch; a stalled run can be cancelled with cancel_subagent and re-dispatched.`,
+  description: `List sub-task runs started in this conversation (active and recently completed) with runId, executor, status, liveness and result summary. Use it to check progress before or after a parallel dispatch; cancel a stalled run with cancel_subagent.`,
   parameters: NO_PARAMS,
   handler: async () => {
     const store = interactionContext.getStore()
@@ -136,9 +134,7 @@ export const getSubagentStatusTool: ToolDefinition = {
   name: 'get_subagent_status',
   title: '查询子任务状态',
   summary: 'Get a sub-task\'s detailed status (liveness, summary, deliverables, error) by runId.',
-  description: `Get the detailed status of one sub-task run by runId (state, liveness, result summary, deliverable files, error).
-Parameters:
-- run_id: sub-task run id (returned by the delegate / launch tools).`,
+  description: 'Get one sub-task run\'s detailed status by runId: state, liveness, summary, deliverable files and error.',
   parameters: {
     type: 'object',
     properties: { run_id: { type: 'string', description: 'Sub-task run id' } },
@@ -170,9 +166,7 @@ export const cancelSubagentTool: ToolDefinition = {
   name: 'cancel_subagent',
   title: '取消子任务',
   summary: 'Cancel a running sub-task (its nested sub-tasks are cancelled too).',
-  description: `Cancel a running or queued sub-task, including its nested sub-tasks. A finished run returns success with no side effect.
-Parameters:
-- run_id: sub-task run id.`,
+  description: 'Cancel a running or queued sub-task, including its nested sub-tasks. A finished run returns success with no side effect.',
   parameters: {
     type: 'object',
     properties: { run_id: { type: 'string', description: 'Sub-task run id' } },
@@ -239,10 +233,7 @@ export const taskItemCreateTool: ToolDefinition = {
   name: 'task_item_create',
   title: '登记子任务台账项',
   summary: 'Register a trackable task item for a delegated sub-task (the completion gate uses these).',
-  description: `Register an item that a sub-task (runId) must complete. The sub-task is asked to close each item with task_item_update; unclosed items trigger a completion gate and appear in the incomplete list.
-Parameters:
-- run_id: sub-task run id (returned by delegate / launch)
-- title: item description (one checklist item per call).`,
+  description: 'Register one checklist item that a sub-task (runId) must complete; unclosed items trigger a completion gate. The sub-task closes items with task_item_update.',
   parameters: {
     type: 'object',
     properties: {
@@ -265,10 +256,7 @@ export const taskItemUpdateTool: ToolDefinition = {
   name: 'task_item_update',
   title: '更新台账项状态',
   summary: 'Update a task item\'s status from inside the sub-task session.',
-  description: `Update one task item owned by this sub-task. Before the final reply, every item must be completed or blocked.
-Parameters:
-- task_id: item id (list them with task_item_list after receiving the task)
-- status: completed / blocked (needs external input) / in_progress / open (back to pending).`,
+  description: 'Update one task item owned by this sub-task; before the final reply every item must be completed or blocked. List items with task_item_list.',
   parameters: {
     type: 'object',
     properties: {
@@ -321,9 +309,7 @@ export const submitStructuredResultTool: ToolDefinition = {
   name: 'submit_structured_result',
   title: '上报结构化结果',
   summary: 'Report the structured result required by the delegation contract (from inside the sub-task session).',
-  description: `When the delegation instruction supplies a JSON Schema contract, report the complete result object with this tool. Call it once; this is the structured result separate from the plain-text report. The result value is passed through as JSON.
-Parameters:
-- result: JSON object that satisfies the contract schema.`,
+  description: 'Report the structured result required by the delegation contract (JSON Schema), once, separately from the plain-text report.',
   parameters: {
     type: 'object',
     properties: {

@@ -62,6 +62,8 @@ const mockState = vi.hoisted(() => {
     registry,
     skills,
     shortcuts,
+    /** services.windows.create 构造出的窗口实例（按创建顺序） */
+    createdWindows: [] as Array<{ options: Record<string, any> }>,
     getCurrentUserData: () => currentUserData,
     setCurrentUserData: (v: string) => { currentUserData = v },
     getCurrentDataDir: () => currentDataDir,
@@ -106,7 +108,7 @@ vi.mock('electron', () => ({
   BrowserWindow: class extends EventEmitter {
     destroyed = false
     webContents = { send: vi.fn() }
-    constructor(public options: Record<string, unknown>) { super() }
+    constructor(public options: Record<string, unknown>) { super(); mockState.createdWindows.push(this) }
     isDestroyed() { return this.destroyed }
     destroy() { if (!this.destroyed) { this.destroyed = true; this.emit('closed') } }
     close() { this.destroy() }
@@ -158,6 +160,8 @@ type FixtureCfg = {
   registerCommand?: boolean
   registerView?: boolean
   createWindow?: boolean
+  /** 创建窗口时加载的 URL（用于 preload 注入策略断言） */
+  windowUrl?: string
   registerShortcut?: boolean
   throw?: boolean
   throwMessage?: string
@@ -188,7 +192,8 @@ module.exports = {
     if (config.scheduler) ctx.services.scheduler.every(600000, () => {})
     if (config.registerCommand) ctx.contributions.registerCommand({ id: 'cmd1', title: 'Cmd', handler: () => 'ok' })
     if (config.registerView) ctx.contributions.registerView({ view: 'chat.toolbar', component: {} })
-    if (config.createWindow) ctx.services.windows.create({ width: 200, height: 200 })
+    if (config.windowUrl) ctx.services.windows.create({ width: 200, height: 200, url: config.windowUrl })
+    else if (config.createWindow) ctx.services.windows.create({ width: 200, height: 200 })
     if (config.registerShortcut) ctx.contributions.registerGlobalShortcuts([{ accelerator: 'CommandOrControl+Alt+X', handler: () => {} }])
     if (config.kvSet) { void ctx.storage.set(config.kvSet.key, config.kvSet.value) }
     if (config.throw) throw new Error(config.throwMessage || 'activate boom')
@@ -252,7 +257,7 @@ function writePlugin(
 function capsFor(cfg: FixtureCfg): Record<string, unknown>[] {
   const features = new Set<string>()
   if (cfg.scheduler) features.add('scheduler')
-  if (cfg.createWindow) features.add('windows')
+  if (cfg.createWindow || cfg.windowUrl) features.add('windows')
   if (cfg.registerShortcut) features.add('globalShortcuts')
   const caps: Record<string, unknown>[] = []
   if (cfg.subscribeEvents) caps.push({ domain: 'events', subscribe: ['kernel:evt'] })
@@ -324,6 +329,7 @@ function makeWin() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockState.createdWindows.length = 0
   installServiceLoadInterceptor()
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-host-test-'))
   dataDir = path.join(root, 'data')
@@ -921,6 +927,37 @@ describe('插件员工与技能生命周期', () => {
     host.setEnabled('emp', false)
     expect(mockState.skills.markPluginSkillsInactive).toHaveBeenCalledWith('emp')
     expect(mockState.registry.unregisterPluginEmployees).toHaveBeenCalledWith('emp')
+  })
+})
+
+// ====== 插件窗口 preload 注入策略 ======
+
+describe('services.windows.create preload 注入策略', () => {
+  /** 按窗口标题（默认取插件名）定位创建出的窗口 */
+  const preloadOf = (id: string) =>
+    mockState.createdWindows.find(w => w.options.title === `Plugin ${id}`)?.options.webPreferences?.preload
+
+  it('内联 data: 页面注入宿主 preload（悬浮字幕依赖 electronAPI.plugin.onEvent）', () => {
+    writePlugin('inline', {
+      cfg: { windowUrl: 'data:text/html,<p>hi</p>' },
+      capabilities: capsFor({ windowUrl: 'data:text/html,<p>hi</p>' }),
+    })
+    makeHost().init()
+    expect(preloadOf('inline')).toBeTruthy()
+  })
+
+  it('远程 http(s) 不注入 preload，file: 本地页面注入', () => {
+    writePlugin('remote', {
+      cfg: { windowUrl: 'https://example.com/oauth' },
+      capabilities: capsFor({ windowUrl: 'https://example.com/oauth' }),
+    })
+    writePlugin('local', {
+      cfg: { windowUrl: 'file:///tmp/page.html' },
+      capabilities: capsFor({ windowUrl: 'file:///tmp/page.html' }),
+    })
+    makeHost().init()
+    expect(preloadOf('remote')).toBeUndefined()
+    expect(preloadOf('local')).toBeTruthy()
   })
 })
 

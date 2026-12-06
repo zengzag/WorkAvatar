@@ -15,6 +15,9 @@ function createDb(): DbType {
       key TEXT, topic TEXT, content TEXT, is_pinned INTEGER DEFAULT 0,
       source TEXT DEFAULT 'manual', importance TEXT DEFAULT 'normal',
       last_referenced_at INTEGER, deleted_at INTEGER,
+      memory_type TEXT DEFAULT 'fact', confidence REAL DEFAULT 1,
+      source_kind TEXT DEFAULT '', source_id TEXT DEFAULT '', entity_id TEXT,
+      usage_count INTEGER DEFAULT 0, valid_from INTEGER, valid_to INTEGER,
       created_at INTEGER, updated_at INTEGER
     );
     CREATE VIRTUAL table employee_memories_fts USING fts5(
@@ -151,6 +154,14 @@ describe('读取 / 更新 / 删除', () => {
     expect(updated.content).toBe('updated text value')
   })
 
+  it('updateMemory 支持修改记忆类型', () => {
+    const m = seed()
+    const svc = EmployeeMemoryService.getInstance()
+    const updated = svc.updateMemory(m.id, { memory_type: 'constraint' })
+    expect(updated.memory_type).toBe('constraint')
+    expect(svc.getMemory(m.id).memory_type).toBe('constraint')
+  })
+
   it('deleteMemory 软删除并移除 FTS；二次删除 false', () => {
     const m = seed()
     const svc = EmployeeMemoryService.getInstance()
@@ -239,8 +250,8 @@ describe('统计 / 对话摘要', () => {
     const m = EmployeeMemoryService.getInstance().createMemory(base())
     expect(EmployeeMemoryService.getInstance().needsConsolidation({ scope: 'employee', employeeId: 'e1' })).toBe(false)
 
-    // createMemory 会把 content 截断到 160；直接改库构造超量
-    dbState.db.prepare('UPDATE employee_memories SET content = ? WHERE id = ?').run('x'.repeat(5000), m.id)
+    // createMemory 会把 content 截断到 160；直接改库构造超量（阈值 60000 字符当量 × 60%）
+    dbState.db.prepare('UPDATE employee_memories SET content = ? WHERE id = ?').run('x'.repeat(80000), m.id)
     expect(EmployeeMemoryService.getInstance().needsConsolidation({ scope: 'employee', employeeId: 'e1' })).toBe(true)
   })
 

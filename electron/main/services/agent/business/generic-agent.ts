@@ -2,6 +2,7 @@ import { BaseAgent } from '../core/base-agent'
 import type { AgentConfig, AgentRunOptions } from '../core/types'
 import type { BaseAgentOptions } from '../core/base-agent'
 import { SkillManager } from '../skill-manager'
+import type { SkillSearchResult } from '../skill-manager'
 import type { ToolDefinition, OpenAIToolDefinition } from '../tools/types'
 import { createListAvailableToolsTool, createInvokeToolTool } from '../tools/meta-tools'
 import { createTodoWriteTool, TodoStore, buildTodoReminderIfDue } from '../tools/todo.tool'
@@ -252,10 +253,11 @@ export class GenericAgent extends BaseAgent {
    * 在调用父类执行前，把动态上下文拆成两组：
    * 1) contextHead 稳定上下文：技能清单 / Capabilities / Delegation —— 锚定在 history 之前，
    *    首次构建后字节冻结，构成可复用的 KV cache 前缀；
-   * 2) requestTail 任务上下文：记忆 / 知识库范围 —— 作为「本次 run 首次请求末尾追加的文本」
-   *    注入，既不在 history 里，也不写入 pi 上下文。跨 run 重建 history 时前缀不会因它错位；
-   *    同一 run 的后续工具轮次不再重复注入（ask_user 返回后的请求会再次注入），避免每轮多出一段未缓存 token。
-   * 真实 query 始终独占末尾 user 消息，语义边界清晰。
+   * 2) requestTail 任务上下文：记忆 / 知识库范围 —— 只在本次 run 首次请求注入，
+   *    插在真实 query 之前、history 之后，既不在 history 里，也不写入 pi 上下文。
+   *    跨 run 重建 history 时前缀不会因它错位；同一 run 的后续工具轮次不再重复注入
+   *    （ask_user 返回后的请求会再次注入），避免每轮多出一段未缓存 token。
+   * 真实 query 始终是最后一条 user 消息，模型优先响应用户诉求。
    */
   private patchOptionsWithDynamicContext(options: AgentRunOptions): AgentRunOptions {
     const useSkills = options.useSkills !== false && !this.minimalMode
@@ -328,6 +330,55 @@ export class GenericAgent extends BaseAgent {
     }
     tools.push(activateSkill)
 
+    const searchSkills: ToolDefinition = {
+      id: 'search_skills',
+      name: 'search_skills',
+      title: '搜索技能',
+      description: 'Search the available skills by task description using exact name/alias matching plus keyword relevance. When one match is clearly best it is activated automatically and its full instructions are returned; otherwise ranked candidates are returned for you to choose with activate_skill. Use it when no listed skill clearly matches or you are unsure which skill applies.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Task description: the action, input, desired output and audience when those details are known',
+          },
+        },
+        required: ['query'],
+      },
+      handler: (args: any) => {
+        const query = String(args?.query ?? '').trim()
+        if (!query) {
+          return { success: false, error: 'query 不能为空' }
+        }
+        const results = this.skillManager.searchSkills(query)
+        if (results.length === 0) {
+          const names = this.skillManager.getSkillNames()
+          return {
+            success: true,
+            output: names.length === 0
+              ? 'No skills are enabled for this agent.'
+              : `No skill matched "${query}". Enabled skills: ${names.join(', ')}`,
+          }
+        }
+        const summary = this.formatSkillSearchResults(results)
+        if (this.skillManager.shouldAutoActivate(results)) {
+          const top = results[0]
+          const instructions = this.skillManager.activateSkill(top.name)
+          return {
+            success: true,
+            output: `${summary}\n\nActivated skill "${top.name}". Follow its instructions:\n\n${instructions}`,
+          }
+        }
+        return {
+          success: true,
+          output: `${summary}\n\nCall activate_skill with the exact name of the skill to load its instructions.`,
+        }
+      },
+      source: 'skill',
+      permission: 'safe',
+    }
+    tools.push(searchSkills)
+
     const readReference: ToolDefinition = {
       id: 'read_reference',
       name: 'read_reference',
@@ -361,6 +412,22 @@ export class GenericAgent extends BaseAgent {
     tools.push(readReference)
 
     return tools
+  }
+
+  private formatSkillSearchResults(results: SkillSearchResult[]): string {
+    const lines = [`Matched ${results.length} skill${results.length === 1 ? '' : 's'}:`]
+    results.forEach((result, index) => {
+      const description = result.description.length > 300
+        ? `${result.description.slice(0, 300)}…`
+        : result.description
+      lines.push(
+        '',
+        `${index + 1}. ${result.name} (score ${result.score.toFixed(3)})`,
+        `   ${description}`,
+        `   ${result.reason}`,
+      )
+    })
+    return lines.join('\n')
   }
 
   private registerSkillTools(): void {

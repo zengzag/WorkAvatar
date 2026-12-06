@@ -120,5 +120,20 @@ test.describe('任务消息操作', () => {
 
     await expect(tasks.assistantMessages).toHaveCount(2, { timeout: 45_000 })
     await expect(tasks.assistantMessages.last()).toContainText('E2E 回复')
+
+    // 压缩后再发送：LLM 只应收到压缩 checkpoint 与新消息，旧历史不得全量重发
+    app.mock.reset()
+    await tasks.send('压缩后继续提问')
+    await tasks.waitForReplyContains('E2E 回复')
+    await tasks.waitForIdle()
+
+    const streamRequest = [...app.mock.requests].reverse().find((request) => request.body?.stream === true
+      && !JSON.stringify(request.body?.messages?.[0]?.content || '').includes('title generator'))
+    expect(streamRequest).toBeTruthy()
+    const historyMessages: any[] = streamRequest!.body.messages
+    const userTexts = historyMessages.filter((m) => m.role === 'user').map((m) => String(m.content || ''))
+    // 旧用户消息不再作为独立历史出现，只保留压缩 checkpoint
+    expect(userTexts.some((text) => text.includes('compacted_checkpoint'))).toBe(true)
+    expect(userTexts.some((text) => text.trim() === '请回复 E2E 压缩测试')).toBe(false)
   })
 })

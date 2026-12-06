@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc-channels'
-import type { SecretaryCharacterId, SecretaryNotifyDismissPayload, SecretaryNotifyPayload } from '../shared/channels/secretary'
+import type { SecretaryCharacterId, SecretaryDockEdge, SecretaryNotifyDismissPayload, SecretaryNotifyPayload } from '../shared/channels/secretary'
 import type {
   WorkspaceOpenInExplorerParams,
   WorkspaceListFilesParams,
@@ -20,6 +20,7 @@ import type {
   ConversationCreateParams,
   ConversationSearchParams,
   AttachmentSaveResult,
+  AttachmentCopyImageResult,
   AppShowOpenDialogParams,
   AppShowSaveDialogParams,
   StorageCategoryKey,
@@ -48,6 +49,19 @@ import type {
   EmployeeMemoryConsolidateParams,
   EmployeeMemoryStatsParams,
   EmployeeMemoryExtractConversationParams,
+  MemoryEntityListParams,
+  MemoryEntityGetParams,
+  MemoryEntityCreateParams,
+  MemoryEntityUpdateParams,
+  MemoryProjectBriefParams,
+  MemoryProfileRefreshParams,
+  MemoryProfileUpdateParams,
+  MemoryCardListParams,
+  MemoryCardGenerateParams,
+  MemoryCardDeleteParams,
+  MemoryCardsBackfillParams,
+  MemoryWorkLogParams,
+  MemoryWorkLogDeleteParams,
   KMSAddDirParams,
   KMSUpdateDirParams,
   KMSAddSearchDirParams,
@@ -163,21 +177,51 @@ const electronAPI = {
     restoreMemory: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_RESTORE, id),
     purgeMemory: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_PURGE, id),
     emptyTrash: (params: EmployeeMemoryListParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_EMPTY_TRASH, params),
+    listMemoryEntities: (params?: MemoryEntityListParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_LIST, params),
+    getMemoryEntity: (params: MemoryEntityGetParams | string) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_GET, params),
+    createMemoryEntity: (params: MemoryEntityCreateParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_CREATE, params),
+    updateMemoryEntity: (params: MemoryEntityUpdateParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_UPDATE, params),
+    deleteMemoryEntity: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_DELETE, id),
+    getProjectBrief: (params: MemoryProjectBriefParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_PROJECT_BRIEF, params),
+    getMemoryProfile: () => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_GET),
+    refreshMemoryProfile: (params?: MemoryProfileRefreshParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_REFRESH, params),
+    updateMemoryProfile: (params: MemoryProfileUpdateParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_UPDATE, params),
+    listMemoryCards: (params: MemoryCardListParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_LIST, params),
+    generateMemoryCard: (params: MemoryCardGenerateParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_GENERATE, params),
+    deleteMemoryCard: (params: MemoryCardDeleteParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_DELETE, params),
+    backfillMemoryCards: (params?: MemoryCardsBackfillParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_CARDS_BACKFILL, params),
+    getMemoryWorkLog: (params: MemoryWorkLogParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_WORK_LOG, params),
+    deleteMemoryWorkLog: (params: MemoryWorkLogDeleteParams) => ipcRenderer.invoke(IPC_CHANNELS.EMPLOYEE_MEMORY_WORK_LOG_DELETE, params),
   },
 
   conversation: {
     list: (params: ConversationListParams) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_LIST, params),
     listAll: (params?: ConversationListWithEmployeeParams) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_LIST_ALL, params),
     get: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_GET, id),
+    /** 打开会话：元信息 + 最近 N 条消息（切换任务恒定开销） */
+    openView: (params: { id: string; limit?: number }) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_OPEN_VIEW, params),
+    /** 向上补载更早的消息 */
+    loadOlder: (params: { id: string; before_seq: number; limit?: number }) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_LOAD_OLDER, params),
+    /** 读取全部消息（发送/编辑/分支/导出等需要完整历史的操作） */
+    getMessages: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_GET_MESSAGES, id),
+    /** 追加一条消息 */
+    appendMessage: (params: { id: string; message: any; last_message_at?: number }) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_APPEND_MESSAGE, params),
+    /** 更新单条消息 */
+    upsertMessage: (params: { id: string; message: any; last_message_at?: number }) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_UPSERT_MESSAGE, params),
+    /** 会话产物聚合（任务侧栏） */
+    getArtifacts: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_GET_ARTIFACTS, id),
+    /** 大任务会话裁剪视图的补充加载：指定消息/委托段的完整子过程 */
+    getDelegationDetail: (params: { conversation_id: string; message_id: string; segment_id: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_GET_DELEGATION_DETAIL, params),
     create: (params: ConversationCreateParams) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_CREATE, params),
     update: (params: { id: string; title?: string; messages_json?: string; message_count?: number; status?: string; minimal_mode?: boolean; last_message_at?: number; employee_id?: string; context_stats_json?: string; default_model_json?: string; collection_ids_json?: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_UPDATE, params),
     delete: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_DELETE, id),
     deleteAll: (employeeId: string) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_DELETE_ALL, employeeId),
     searchGlobal: (params: ConversationSearchParams) => ipcRenderer.invoke(IPC_CHANNELS.CONVERSATION_SEARCH_GLOBAL, params),
-    /** 其他窗口创建的会话或列表相关字段变更（任务列表实时同步） */
-    onChanged: (callback: (data: { id: string; action: 'create' | 'update' | 'delete' | 'delete-all' }) => void) => {
-      const handler = (_event: any, data: { id: string; action: 'create' | 'update' | 'delete' | 'delete-all' }) => callback(data)
+    /** 其他窗口创建的会话或列表相关字段变更（任务列表实时同步）；last_message_at 用于任务按活跃时间立即置顶 */
+    onChanged: (callback: (data: { id: string; action: 'create' | 'update' | 'delete' | 'delete-all'; last_message_at?: number }) => void) => {
+      const handler = (_event: any, data: { id: string; action: 'create' | 'update' | 'delete' | 'delete-all'; last_message_at?: number }) => callback(data)
       ipcRenderer.on(IPC_CHANNELS.CONVERSATION_CHANGED, handler)
       return () => ipcRenderer.removeListener(IPC_CHANNELS.CONVERSATION_CHANGED, handler)
     },
@@ -187,6 +231,9 @@ const electronAPI = {
     /** 批量把 base64 data URL 落盘为附件，返回 wa-attachment:// 引用（失败项为 null） */
     saveDataUrls: (dataUrls: string[]): Promise<AttachmentSaveResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.ATTACHMENT_SAVE_DATA_URLS, dataUrls),
+    /** 把对话图片（data URL 或 wa-attachment:// 引用）写入系统剪贴板 */
+    copyImage: (source: string): Promise<AttachmentCopyImageResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ATTACHMENT_COPY_IMAGE, source),
   },
 
   llm: {
@@ -293,6 +340,9 @@ const electronAPI = {
     // 防休眠：查询/设置"窗口未全部关闭时禁止系统熄屏/休眠"
     getPreventSleep: () => ipcRenderer.invoke(IPC_CHANNELS.POWER_SAVE_GET),
     setPreventSleep: (enabled: boolean) => ipcRenderer.invoke(IPC_CHANNELS.POWER_SAVE_SET, enabled),
+    // 防休眠：查询/设置"小秘书浮窗显示时禁止系统熄屏/休眠"
+    getSecretaryPreventSleep: () => ipcRenderer.invoke(IPC_CHANNELS.POWER_SAVE_SECRETARY_GET),
+    setSecretaryPreventSleep: (enabled: boolean) => ipcRenderer.invoke(IPC_CHANNELS.POWER_SAVE_SECRETARY_SET, enabled),
     // 渲染进程日志转发（fire-and-forget），把 console 输出写入主进程日志文件
     log: (level: 'debug' | 'info' | 'warn' | 'error', message: string) =>
       ipcRenderer.send(IPC_CHANNELS.APP_RENDERER_LOG, { level, message }),
@@ -388,6 +438,15 @@ const electronAPI = {
       ipcRenderer.on(IPC_CHANNELS.SECRETARY_SIDE_CHANGED, handler)
       return () => ipcRenderer.removeListener(IPC_CHANNELS.SECRETARY_SIDE_CHANGED, handler)
     },
+    /** 主进程 → 挂件窗：贴边位置变化（null = 已脱离贴边） */
+    onDockChanged: (callback: (edge: SecretaryDockEdge | null) => void) => {
+      const handler = (_event: any, edge: SecretaryDockEdge | null) => callback(edge ?? null)
+      ipcRenderer.on(IPC_CHANNELS.SECRETARY_DOCK_CHANGED, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.SECRETARY_DOCK_CHANGED, handler)
+    },
+    /** 贴边条展开 / 收起：主进程据此调整透明区域命中范围 */
+    setDockExpanded: (expanded: boolean) =>
+      ipcRenderer.send(IPC_CHANNELS.SECRETARY_SET_DOCK_EXPANDED, expanded),
     /** 宿主通知改由小秘书承接时推送到挂件窗/面板窗 */
     onNotify: (callback: (payload: SecretaryNotifyPayload) => void) => {
       const handler = (_event: any, payload: SecretaryNotifyPayload) => callback(payload)
@@ -406,6 +465,15 @@ const electronAPI = {
     /** 渲染端挂载完成：主进程据此开始投递通知（并补发加载期间积压的通知） */
     notifyReady: (kind: 'pet' | 'panel') =>
       ipcRenderer.send(IPC_CHANNELS.SECRETARY_WINDOW_READY, kind),
+    /** 主窗口上报当前正在查看的任务会话：小秘书据此停止该任务的重复进度与交互提示 */
+    setMainActiveTask: (conversationId: string | null) =>
+      ipcRenderer.send(IPC_CHANNELS.SECRETARY_SET_MAIN_ACTIVE_TASK, conversationId),
+    /** 主进程 → 面板窗：主窗口可查看的任务变化（隐藏 / 最小化 / 切换任务） */
+    onMainActiveTaskChanged: (callback: (conversationId: string | null) => void) => {
+      const handler = (_event: any, conversationId: string | null) => callback(conversationId ?? null)
+      ipcRenderer.on(IPC_CHANNELS.SECRETARY_MAIN_ACTIVE_TASK_CHANGED, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.SECRETARY_MAIN_ACTIVE_TASK_CHANGED, handler)
+    },
   },
 
   tool: {

@@ -929,11 +929,8 @@ class PluginHostService {
           getAllConversationsWithEmployee: (p) => WorkspaceManagerService.getInstance().getAllConversationsWithEmployee(p),
           getConversation: (id) => WorkspaceManagerService.getInstance().getConversation(id),
           getConversationMessages: (id) => {
-            const conv = WorkspaceManagerService.getInstance().getConversation(id) as { messages_json?: string } | null
-            if (!conv) return []
             try {
-              const arr = JSON.parse(conv.messages_json ?? '[]')
-              return Array.isArray(arr) ? arr : []
+              return WorkspaceManagerService.getInstance().getConversationMessages(id)
             } catch {
               return []
             }
@@ -1437,8 +1434,9 @@ class PluginHostService {
       services.windows = {
         create: (options: PluginWindowOptions): PluginWindowHandle => {
           const id = `${manifest.id}:win:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`
-          // 远程 URL（OAuth 登录页等）不注入宿主 preload，避免宿主 IPC 通道泄漏给外部页面
-          const isRemoteUrl = !options.contentPath && !!options.url && !/^(plugin:|file:)/i.test(options.url)
+          // 远程 URL（OAuth 登录页等）不注入宿主 preload，避免宿主 IPC 通道泄漏给外部页面；
+          // data:/about: 为插件主进程自生成的内联页面（如 voice 悬浮字幕），按本地内容处理
+          const isRemoteUrl = !options.contentPath && !!options.url && !/^(plugin:|file:|data:|about:)/i.test(options.url)
           const winOptions: any = {
             width: options.width,
             height: options.height,
@@ -1722,6 +1720,7 @@ class PluginHostService {
       } : undefined,
       hasRenderer: !!r.manifest.renderer,
       hasSettings: (r.manifest.settings?.length ?? 0) > 0,
+      hasSettingsView: canRegisterView(r.manifest.capabilities, 'settings.tab').ok,
     })).sort((a, b) => a.id.localeCompare(b.id))
   }
 

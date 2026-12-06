@@ -137,5 +137,4 @@
 | calendar | system（notification/scheduler/windows）、registerAgentTools、storage、ipc |
 | voice | execute（llm-stream）、system（windows/native）、storage、ipc |
 | automation | data（conversations write）、execute（agent-chat）、events（subscribe）、system（notification/scheduler）、registerAgentTools |
-| data-model | data（employees/llmProviders/messages read）、execute（agent-chat）、registerAgentTools |
 | ai-assistants | webview（内嵌豆包 / DeepSeek 等网页版；allowUserOrigins 支持用户自定义网页）、storage、ipc |

@@ -5,8 +5,6 @@ import { resolveDelegationTarget } from './subagent-tools'
 
 /** 单次并行派发的最大子任务数 */
 const MAX_TASKS = 5
-/** 委托链深度上限（与 delegate.tool / 运行时保持一致） */
-const MAX_DELEGATION_DEPTH = 2
 /**
  * await_agents 最长等待窗口。必须严格小于工具层超时（300s）：
  * 否则中间件先超时会抛出原始「工具超时」，而子任务仍在后台运行，主管误判为失败。
@@ -27,9 +25,7 @@ export const launchAgentsTool: ToolDefinition = {
   name: 'launch_agents',
   title: '并行派发子任务',
   summary: 'Fan out multiple independent sub-tasks in parallel and get their runIds immediately (ephemeral roles supported).',
-  description: `Fan out several independent sub-tasks in one call and get their runIds back immediately. Use it whenever 2+ sub-tasks are genuinely independent: emit them all in a single call rather than one by one, then collect the results with await_agents. Use delegate_to_employee instead when sub-tasks depend on each other.
-
-Hard limits: never delegate to yourself; delegation depth is capped at ${MAX_DELEGATION_DEPTH} levels; tasks must not depend on each other.`,
+  description: `Fan out 2+ independent sub-tasks in one call and return their runIds immediately; collect the results with await_agents. Use delegate_to_employee when sub-tasks depend on each other.`,
   parameters: {
     type: 'object',
     properties: {
@@ -86,11 +82,9 @@ export const awaitAgentsTool: ToolDefinition = {
   name: 'await_agents',
   title: '等待子任务完成',
   summary: 'Wait for a set of sub-task runIds and aggregate their results.',
-  description: `Wait for runIds returned by launch_agents / delegate_to_employee and aggregate their results (summary + generated files + token usage).
+  description: `Wait for runIds from launch_agents / delegate_to_employee and aggregate their results (summary, generated files, token usage).
 
-Each entry is ✓ completed, ⏳ still running, or ✗ failed. ⏳ is NOT a failure — those runs keep going in the background; call await_agents again or read the notice via read_run_notifications. A failed run does not block the others. Summarize from the returned results and file lists instead of replaying the sub-agents' traces to the user.
-
-timeout_seconds defaults to 280 and is capped at 280.`,
+⏳ still running is not a failure: wait again or read read_run_notifications. A failed run does not block the others; summarize from results and file lists instead of replaying sub-agent traces.`,
   parameters: {
     type: 'object',
     properties: {

@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react'
+import { splitMessageMarkers, getBaseName } from '../../utils/message-markers'
 
 export interface ComposerFile {
   name: string
@@ -21,6 +22,12 @@ interface SecretaryComposerProps {
 }
 
 const TOKEN_CLASS = 'secretary-token'
+
+/** HTML 转义：把粘贴的纯文本安全地拼进 insertHTML 片段 */
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const textToHtml = (s: string) => escapeHtml(s).replace(/\n/g, '<br>')
 
 /** 递归读取可编辑区文本：跳过文件令牌，<br> 记为换行，块级元素结尾补换行 */
 function readText(node: Node): string {
@@ -72,6 +79,20 @@ const SecretaryComposer = forwardRef<ComposerHandle, SecretaryComposerProps>(({
     return { text, files }
   }, [])
 
+  /** 为令牌绑定关闭按钮（幂等，insertHTML 生成的节点需要重新绑定） */
+  const bindToken = useCallback((el: HTMLElement) => {
+    if (el.dataset.bound === '1') return
+    el.dataset.bound = '1'
+    const remove = el.querySelector('.secretary-token-x')
+    if (!remove) return
+    remove.addEventListener('mousedown', (e) => e.preventDefault())
+    remove.addEventListener('click', (e) => {
+      e.stopPropagation()
+      el.remove()
+      refreshEmpty()
+    })
+  }, [refreshEmpty])
+
   const createToken = useCallback((file: ComposerFile) => {
     const el = document.createElement('span')
     el.className = TOKEN_CLASS
@@ -87,17 +108,12 @@ const SecretaryComposer = forwardRef<ComposerHandle, SecretaryComposerProps>(({
     const remove = document.createElement('span')
     remove.className = 'secretary-token-x'
     remove.innerHTML = '<svg viewBox="0 0 20 20" width="10" height="10"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>'
-    remove.addEventListener('mousedown', (e) => e.preventDefault())
-    remove.addEventListener('click', (e) => {
-      e.stopPropagation()
-      el.remove()
-      refreshEmpty()
-    })
 
     el.appendChild(label)
     el.appendChild(remove)
+    bindToken(el)
     return el
-  }, [refreshEmpty])
+  }, [bindToken])
 
   const focusToEnd = useCallback(() => {
     const el = editorRef.current
@@ -136,6 +152,36 @@ const SecretaryComposer = forwardRef<ComposerHandle, SecretaryComposerProps>(({
       focusToEnd()
     }
   }, [createToken, focusToEnd, refreshEmpty])
+
+  /** 粘贴文本：把 <path> 标记还原成文件令牌，其余文字保持原样 */
+  const insertTextWithFilePaths = useCallback((text: string) => {
+    const el = editorRef.current
+    if (!el) return
+    const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    const parts = splitMessageMarkers(normalized)
+    if (!parts) {
+      document.execCommand('insertText', false, normalized)
+      refreshEmpty()
+      return
+    }
+
+    // 秘书面板不支持图片附件，图片标记直接丢弃，避免把标记文本带进输入框
+    const contentParts = parts.filter((part) => part.type !== 'image')
+    if (contentParts.length === 0) return
+
+    el.focus()
+    const html = contentParts.map((part) => {
+      if (part.type === 'text') return textToHtml(part.value)
+      const tokenEl = createToken({ name: getBaseName(part.value), path: part.value })
+      // bound 标记只用于当前 DOM，不能带进 outerHTML，否则插入后会被误判为已绑定
+      delete tokenEl.dataset.bound
+      return `${tokenEl.outerHTML}\u200B`
+    }).join('')
+
+    document.execCommand('insertHTML', false, html)
+    el.querySelectorAll<HTMLElement>(`.${TOKEN_CLASS}`).forEach(bindToken)
+    refreshEmpty()
+  }, [bindToken, createToken, refreshEmpty])
 
   useImperativeHandle(ref, () => ({
     insertFiles,
@@ -183,10 +229,11 @@ const SecretaryComposer = forwardRef<ComposerHandle, SecretaryComposerProps>(({
           insertFiles(pastedFiles)
           return
         }
-        // 其余情况统一转纯文本，避免把外部 HTML/样式带进编辑器
+        // 其余情况统一转纯文本，避免把外部 HTML/样式带进编辑器；
+        // 文本中的 <path> 标记自动还原成文件令牌
         e.preventDefault()
         const text = e.clipboardData.getData('text/plain')
-        if (text) document.execCommand('insertText', false, text)
+        if (text) insertTextWithFilePaths(text)
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

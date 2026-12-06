@@ -148,7 +148,7 @@ describe('GenericAgent / minimal 模式', () => {
     const contents = params.messages.map((m: any) => m.content as string)
     expect(params.toolDefinitions).toEqual([])
     expect(contents.some((c) => c.startsWith(STABLE_CONTEXT_MSG_PREFIX))).toBe(false)
-    expect(contents.some((c) => c.includes('Delegation (multi-employee collaboration)'))).toBe(false)
+    expect(contents.some((c) => c.includes('<delegation>'))).toBe(false)
     expect(contents.some((c) => c.includes('calendar_create'))).toBe(false)
   })
 })
@@ -194,9 +194,9 @@ describe('EmployeeAgent / 稳定能力块', () => {
     const system = params.messages[0].content as string
     const head = params.messages[1].content as string
     expect(system).toContain('digital employee named "主管"')
-    expect(system).not.toContain('Delegation (multi-employee collaboration)')
+    expect(system).not.toContain('<delegation>')
     expect(head.startsWith(STABLE_CONTEXT_MSG_PREFIX)).toBe(true)
-    expect(head).toContain('Delegation (multi-employee collaboration)')
+    expect(head).toContain('<delegation>')
     expect(head).toContain('- 研究员 (id=e2): 查资料')
     expect(head).toContain('calendar_create')
     // 任务信息走请求末尾追加文本，不进入消息列表

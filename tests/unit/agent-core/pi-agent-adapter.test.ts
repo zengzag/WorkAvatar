@@ -90,7 +90,7 @@ function makeHarness(overrides: Record<string, any> = {}) {
   const eventEmitter = new AgentEventEmitter()
   const agentContext = new AgentContext({ agentName: 'test-agent' })
   const params: any = {
-    config: { model: 'gpt-x', providerType: 'openai' },
+    config: { model: 'gpt-x', providerType: 'openai', llmRetryDelaysMs: [] },
     messages: [systemMsg('sys'), userMsg('hi')] as Message[],
     toolDefinitions: registry.getOpenAISchemas(),
     toolDispatcher: dispatcher,
@@ -820,7 +820,7 @@ describe('runPiAgentLoop / 上下文截断与停止条件', () => {
     expect(out).toBe(msgs)
   })
 
-  it('requestTail 以 append-only user 消息追加在请求末尾（在循环提醒之前）', async () => {
+  it('requestTail 与循环提醒插在真实 user 消息之前，用户诉求保持最后', async () => {
     const harness = makeHarness()
     harness.params.requestTail = '[System-provided context · current task information]\n<workspace>/ws</workspace>'
     harness.params.getLoopReminder = () => '<system-reminder>todo</system-reminder>'
@@ -829,9 +829,9 @@ describe('runPiAgentLoop / 上下文截断与停止条件', () => {
     const out = config.convertToLlm([{ role: 'user', content: 'q' }]) as any[]
 
     expect(out).toHaveLength(3)
-    expect(out[0].content).toBe('q')
-    expect(out[1].content).toContain('<workspace>/ws</workspace>')
-    expect(out[2].content).toContain('<system-reminder>todo</system-reminder>')
+    expect(out[0].content).toContain('<workspace>/ws</workspace>')
+    expect(out[1].content).toContain('<system-reminder>todo</system-reminder>')
+    expect(out[2].content).toBe('q')
 
     // 同一个 run 的后续请求不再重复注入任务尾部（只保留循环提醒）
     const second = config.convertToLlm([{ role: 'user', content: 'q' }]) as any[]
@@ -1214,5 +1214,51 @@ describe('wrapStreamWithLogging（经 streamFn 驱动）', () => {
     const res = await wrapped.result()
     // 合成消息内容长度 == 触发检测那一刻的累积量（不含未转发的后续 delta）
     expect(res.content[0].text.length).toBeLessThan(deltas.join('').length)
+  })
+
+  it('首个内容前失败自动重试：前置事件被丢弃，只转发最终尝试', async () => {
+    let calls = 0
+    h.innerStreamFactory = () => {
+      calls++
+      if (calls === 1) {
+        const failed = assistantMessage({ stopReason: 'error', errorMessage: 'socket hang up' })
+        return innerStream([
+          { type: 'start', partial: assistantMessage() },
+          { type: 'error', reason: 'error', error: failed },
+        ], failed)
+      }
+      return innerStream([
+        { type: 'text_delta', contentIndex: 0, delta: 'ok' },
+        { type: 'done', reason: 'stop', message: assistantMessage({ content: [{ type: 'text', text: 'ok' }] }) },
+      ], assistantMessage({ content: [{ type: 'text', text: 'ok' }] }))
+    }
+    const streamFn = await captureWrappedStream({
+      config: { model: 'gpt-x', providerType: 'openai', llmRetryDelaysMs: [0, 0] },
+    })
+    const wrapped: any = await streamFn(undefined, { messages: [] }, {})
+    const received: any[] = []
+    for await (const ev of wrapped) received.push(ev.type)
+    expect(received).toEqual(['text_delta', 'done'])
+    expect(h.streamCalls).toHaveLength(2)
+    expect((await wrapped.result()).content[0].text).toBe('ok')
+    // 失败尝试与成功尝试各写一条日志
+    expect(h.logCalls.map(l => l.error)).toEqual(['socket hang up', undefined])
+  })
+
+  it('已输出内容后失败不重试，直接暴露错误', async () => {
+    const failed = assistantMessage({ stopReason: 'error', errorMessage: 'mid-stream fail' })
+    h.innerStreamFactory = () => innerStream([
+      { type: 'text_delta', contentIndex: 0, delta: 'partial' },
+      { type: 'error', reason: 'error', error: failed },
+    ], failed)
+    const streamFn = await captureWrappedStream({
+      config: { model: 'gpt-x', providerType: 'openai', llmRetryDelaysMs: [0, 0] },
+    })
+    const wrapped: any = await streamFn(undefined, { messages: [] }, {})
+    const received: any[] = []
+    for await (const ev of wrapped) received.push(ev.type)
+    expect(received).toEqual(['text_delta', 'error'])
+    expect(h.streamCalls).toHaveLength(1)
+    expect((await wrapped.result()).errorMessage).toBe('mid-stream fail')
   })
 })

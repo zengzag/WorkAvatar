@@ -28,11 +28,13 @@ import type { MessageWithThought } from './types'
 import { ensureSegments } from './types'
 import { markdownComponents } from './markdown-components'
 import { sanitizePluginIconHtml } from '../../utils/sanitize-icon'
+import { buildUserMessageCopyText } from '../../utils/message-markers'
 import { formatMessageDateTime } from '../../utils/format'
 import { resolveModelLabel, TokenUsageDisplay, SegmentList } from './message-shared'
 import GeneratedFilesBar from './GeneratedFilesBar'
 import SubTaskDrawer from './SubTaskDrawer'
 import EmployeeAvatar from '../common/EmployeeAvatar'
+import CopyImageButton from '../common/CopyImageButton'
 import type { MessageSegment } from './types'
 import { getProviderModels, DOMESTIC_PROVIDERS, LOCAL_PROVIDERS } from '../../utils/llm'
 import type { Employee } from '../../types'
@@ -259,7 +261,9 @@ const ContextUsageInline: React.FC<{
   const { token } = theme.useToken()
   const tokenCount = stats?.actualPromptTokens ?? stats?.estimatedTokens ?? 0
   const maxTokens = stats?.maxTokens ?? 0
-  const percent = maxTokens > 0 ? Math.round((tokenCount / maxTokens) * 100) : 0
+  // 没有真实上下文上限时不渲染假的 0% 环
+  if (maxTokens <= 0) return null
+  const percent = Math.round((tokenCount / maxTokens) * 100)
 
   const percentColor = percent > 80 ? token.colorError : percent > 50 ? token.colorWarning : token.colorTextSecondary
 
@@ -418,6 +422,12 @@ const MessageBubble: React.FC<{
     [msg.role, msg.content]
   )
 
+  /** 复制文本：用户消息保留 <path> 标记并把图片追加为 <image> 标记，粘贴回输入框时精确还原 */
+  const copyText = useMemo(
+    () => (msg.role === 'user' ? buildUserMessageCopyText(msg.content, msg.images) : displayContent),
+    [msg.role, msg.content, msg.images, displayContent]
+  )
+
   // 本消息内包含的子任务（delegation 段），用于消息底部的子任务入口图标
   const delegationSegs = useMemo<MessageSegment[]>(() =>
     (displaySegments || []).filter(s => s.type === 'delegation')
@@ -535,20 +545,26 @@ const MessageBubble: React.FC<{
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
                     <Image.PreviewGroup items={msg.images}>
                       {msg.images.map((img, i) => (
-                        <Image
+                        <div
                           key={img}
-                          src={img}
-                          alt={`upload-${i}`}
-                          style={{
-                            maxWidth: 220,
-                            maxHeight: 160,
-                            borderRadius: 4,
-                            border: `1px solid ${token.colorBorderSecondary}`,
-                            objectFit: 'contain',
-                            background: token.colorBgLayout,
-                          }}
-                          preview={{}}
-                        />
+                          className="wa-image-thumb"
+                          style={{ border: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgLayout }}
+                        >
+                          <Image
+                            src={img}
+                            alt={`upload-${i}`}
+                            style={{
+                              maxWidth: 220,
+                              maxHeight: 160,
+                              objectFit: 'contain',
+                              display: 'block',
+                            }}
+                            preview={{}}
+                          />
+                          <div className="wa-image-thumb-actions">
+                            <CopyImageButton src={img} dataTestId="message-image-copy" />
+                          </div>
+                        </div>
                       ))}
                     </Image.PreviewGroup>
                   </div>
@@ -557,10 +573,10 @@ const MessageBubble: React.FC<{
             )}
             {!msg.isStreaming && !isEditing && (
               <Space size={4} className="wa-msg-actions" style={{ marginTop: 4, marginLeft: 2, justifyContent: 'flex-end', display: 'flex' }}>
-                {msg.content && (
+                {copyText && (
                   <Button type="text" size="small" icon={<CopyOutlined style={{ fontSize: 12 }} />}
                     data-testid="message-copy"
-                    onClick={() => onCopy(msg.content)} />
+                    onClick={() => onCopy(copyText)} />
                 )}
                 {!hideMessageActions && (
                   <>
@@ -683,10 +699,10 @@ const MessageBubble: React.FC<{
                       style={{ padding: '0 2px', minWidth: 16, height: 16 }} />
                   </div>
                 )}
-                {displayContent && (
+                {copyText && (
                   <Button type="text" size="small" icon={<CopyOutlined style={{ fontSize: 12 }} />}
                     data-testid="message-copy"
-                    onClick={() => onCopy(displayContent)} />
+                    onClick={() => onCopy(copyText)} />
                 )}
                 {displayContent && !displayIsError && messageActions
                   .filter(a => (a.target ?? 'assistant') === msg.role || a.target === 'all')
