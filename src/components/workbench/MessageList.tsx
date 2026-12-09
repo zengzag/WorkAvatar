@@ -79,13 +79,21 @@ const MessageList: React.FC<MessageListProps> = ({
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT)
+  const visibleCountRef = useRef(visibleCount)
   const prevScrollHeightRef = useRef(0)
   const lastConvIdRef = useRef<string | null>(null)
   const needScrollOnLoadRef = useRef(false)
+  /** 刚切换会话：首批消息是整体替换，不做追加/补载推断 */
+  const justSwitchedConvRef = useRef(false)
+
+  useLayoutEffect(() => {
+    visibleCountRef.current = visibleCount
+  })
 
   useLayoutEffect(() => {
     if (activeConversationId !== lastConvIdRef.current) {
       lastConvIdRef.current = activeConversationId
+      justSwitchedConvRef.current = true
       setVisibleCount(INITIAL_VISIBLE_COUNT)
       prevScrollHeightRef.current = 0
       needScrollOnLoadRef.current = true
@@ -169,11 +177,21 @@ const MessageList: React.FC<MessageListProps> = ({
     const firstId = messages[0]?.id
     prevCountRef.current = messages.length
     prevFirstIdRef.current = firstId
-    if (prevCount > 0 && messages.length > prevCount && firstId !== prevFirstId) {
+    if (justSwitchedConvRef.current) {
+      justSwitchedConvRef.current = false
+      return
+    }
+    if (prevCount > 0 && messages.length > prevCount) {
       const delta = messages.length - prevCount
-      prevScrollHeightRef.current = chatContainerRef.current?.scrollHeight || 0
-      // 只扩大"原有窗口 + 新增条数"，避免把整页消息全部渲染出来
-      setVisibleCount(prev => Math.min(prev + delta, messages.length))
+      if (firstId !== prevFirstId) {
+        prevScrollHeightRef.current = chatContainerRef.current?.scrollHeight || 0
+        // 只扩大"原有窗口 + 新增条数"，避免把整页消息全部渲染出来
+        setVisibleCount(prev => Math.min(prev + delta, messages.length))
+      } else if (prevCount <= visibleCountRef.current) {
+        // 追加新消息（发送/生成占位）且此前已展示全部历史：同步扩大窗口，
+        // 否则滑动窗口会把已展开的旧消息重新折叠进顶部「查看更早」分隔线
+        setVisibleCount(prev => Math.min(prev + delta, messages.length))
+      }
     }
   }, [messages, chatContainerRef])
 
