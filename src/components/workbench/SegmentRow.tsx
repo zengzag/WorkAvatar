@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { theme } from 'antd'
+import { theme, Tooltip } from 'antd'
 import { DownOutlined, RightOutlined } from '@ant-design/icons'
 import PreviewLine from './PreviewLine'
 
@@ -13,6 +13,8 @@ export const SegmentRow: React.FC<{
   title: ReactNode
   /** 单行摘要（工具参数、指令、实时进度等） */
   detail?: string
+  /** 摘要的悬浮全文（摘要只显示最后一行，长内容借此查看完整文本） */
+  detailTitle?: string
   /** 标题颜色覆盖（失败态使用错误色） */
   titleColor?: string
   /** 右侧元信息（耗时、步数、tokens 等） */
@@ -20,7 +22,7 @@ export const SegmentRow: React.FC<{
   /** 行尾状态（成功/失败/执行中） */
   status?: ReactNode
   onClick?: () => void
-}> = ({ expanded, icon, title, detail, titleColor, meta, status, onClick }) => {
+}> = ({ expanded, icon, title, detail, detailTitle, titleColor, meta, status, onClick }) => {
   const { token } = theme.useToken()
 
   return (
@@ -36,14 +38,30 @@ export const SegmentRow: React.FC<{
       <span className="wa-seg-row-title" style={titleColor ? { color: titleColor } : undefined}>
         {title}
       </span>
-      {detail && (
+      {detail && (detailTitle ? (
+        <Tooltip
+          placement="topLeft"
+          title={(
+            <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxWidth: 480, maxHeight: 320, overflow: 'auto' }}>
+              {detailTitle}
+            </div>
+          )}
+        >
+          <PreviewLine
+            text={detail}
+            fontSize={11}
+            lineHeight={18}
+            color={token.colorTextQuaternary}
+          />
+        </Tooltip>
+      ) : (
         <PreviewLine
           text={detail}
           fontSize={11}
           lineHeight={18}
           color={token.colorTextQuaternary}
         />
-      )}
+      ))}
       <div style={{
         marginLeft: 'auto',
         display: 'flex',

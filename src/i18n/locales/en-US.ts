@@ -249,6 +249,7 @@ export default {
     delegationLoadingDetail: 'Loading sub-task steps...',
     delegationSubCost: 'Sub-employee cost',
     delegationEphemeral: 'Ephemeral',
+    delegationInstruction: 'Delegation prompt',
     runQueued: 'Queued',
     runCancelled: 'Cancelled',
     runGroupTotal: '{{count}} subtasks',

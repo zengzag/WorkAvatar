@@ -168,6 +168,7 @@ const DelegationSegmentInner: React.FC<{
         </>
       )}
       detail={isRunning && preview ? preview : instruction}
+      detailTitle={instruction || undefined}
       meta={(
         <>
           {duration !== null && <span>{t('workbench.executionTime', { time: duration })}</span>}
@@ -184,6 +185,32 @@ const DelegationSegmentInner: React.FC<{
       <div data-testid="delegation-segment" data-status={status} data-target={seg.targetEmployeeName || ''} style={{ marginBottom: 2 }}>
         {header}
         <div className="wa-seg-body">
+          {/* 委托指令：子员工实际收到的输入提示词，展开时完整展示（折叠态可悬浮标题行查看） */}
+          {instruction && (
+            <div style={{
+              marginBottom: 6,
+              padding: '6px 8px',
+              borderRadius: 4,
+              background: token.colorFillQuaternary,
+              border: `1px solid ${token.colorBorderSecondary}`,
+            }}>
+              <div style={{ fontSize: 11, color: token.colorTextTertiary, marginBottom: 2 }}>
+                {t('workbench.delegationInstruction')}
+              </div>
+              <div style={{
+                fontSize: 12,
+                lineHeight: '18px',
+                color: token.colorTextSecondary,
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                maxHeight: 180,
+                overflowY: 'auto',
+                userSelect: 'text',
+              }}>
+                {instruction}
+              </div>
+            </div>
+          )}
           {effectiveHasSubContent ? (
             <>
               <SegmentList

@@ -249,6 +249,7 @@ export default {
     delegationLoadingDetail: '加载子任务过程...',
     delegationSubCost: '子员工消耗',
     delegationEphemeral: '临时角色',
+    delegationInstruction: '委托指令',
     runQueued: '排队中',
     runCancelled: '已取消',
     runGroupTotal: '共 {{count}} 个子任务',
