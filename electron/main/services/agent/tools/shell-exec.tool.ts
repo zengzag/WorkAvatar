@@ -213,7 +213,7 @@ Failures return stdout, stderr, the exit code, the working directory and hints. 
         return startBackgroundTask(prep)
       }
 
-      const { command, stdinContent, cwd, timeoutSec, workspaceRoot, sandboxMode } = prep
+      const { command, stdinContent, cwd, timeoutSec, workspaceRoot, extraWritableRoots, sandboxMode } = prep
       const timeoutMs = timeoutSec * 1000
 
       // 工作区懒创建：cwd/工作区根目录不存在时临时创建供本次命令使用，执行后仍为空则清理
@@ -226,6 +226,7 @@ Failures return stdout, stderr, the exit code, the working directory and hints. 
           timeoutMs,
           stdinContent,
           workspaceRoot,
+          extraWritableRoots,
           sandboxMode,
         })
       } finally {
@@ -354,6 +355,8 @@ type ShellPrepareOk = {
   timeoutSec: number
   /** 沙箱可写边界（工作区） */
   workspaceRoot: string
+  /** 额外可写目录（任务授权目录） */
+  extraWritableRoots: string[]
   sandboxMode: SandboxMode
 }
 
@@ -406,6 +409,8 @@ async function prepareShellExecution(
   // 真实目标一律按区外处理，越界写入会被沙箱直接拒绝
   const workspaceRoot = employeeWorkspace || emptyWorkspaceRoot()
   const cwd = args.working_dir || workspaceRoot
+  // 任务授权目录（如自动化任务配置）：与工作区同等可写
+  const extraWritableRoots = filePermission.getAllowedDirs()
 
   // 命令文本干净时，继续检查被执行的脚本文件内容（先写脚本再执行是常见绕过路径）
   const scriptWithDeletion = findDeletionInInvokedScripts(command, cwd)
@@ -446,6 +451,7 @@ async function prepareShellExecution(
     cwd,
     timeoutSec,
     workspaceRoot,
+    extraWritableRoots,
     sandboxMode,
   }
 }
@@ -463,6 +469,7 @@ function startBackgroundTask(prep: ShellPrepareOk) {
     cwd: prep.cwd,
     ownerKey,
     workspaceRoot: prep.workspaceRoot,
+    extraWritableRoots: prep.extraWritableRoots,
     sandboxMode: prep.sandboxMode,
     onExit: cleanupExecDirs,
   })
@@ -474,7 +481,7 @@ function startBackgroundTask(prep: ShellPrepareOk) {
   const snapshot = started.snapshot
   const scope = prep.sandboxMode === 'danger-full-access'
     ? '可写范围: 全部路径（已获授权）'
-    : `可写范围: 工作区 ${prep.workspaceRoot} + 私有临时目录（越界写入会被系统拒绝并记录到输出）`
+    : `可写范围: 工作区 ${prep.workspaceRoot}${prep.extraWritableRoots.length ? `、授权目录 ${prep.extraWritableRoots.join('、')}` : ''} + 私有临时目录（越界写入会被系统拒绝并记录到输出）`
   return {
     success: true,
     output: [

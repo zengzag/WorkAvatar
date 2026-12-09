@@ -33,6 +33,8 @@ export interface ConfineInput {
   cwd: string
   /** 可写边界：只有该目录子树（+ 私有临时目录）允许写入 */
   workspaceRoot: string
+  /** 额外可写目录（任务授权目录），与工作区同等放行 */
+  extraWritableRoots?: string[]
   mode: SandboxMode
 }
 
@@ -126,6 +128,27 @@ function realPath(target: string): string {
   try { return fs.realpathSync(target) } catch { return target }
 }
 
+/** 额外授权目录归一：去重并仅保留真实存在的目录（不存在的目录无法设置 ACL / bind 挂载） */
+function resolveExtraRoots(roots?: string[]): string[] {
+  if (!Array.isArray(roots) || roots.length === 0) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const root of roots) {
+    if (typeof root !== 'string' || !root.trim()) continue
+    const abs = path.resolve(root)
+    try {
+      if (!fs.statSync(abs).isDirectory()) continue
+    } catch {
+      continue
+    }
+    const key = process.platform === 'win32' ? abs.toLowerCase() : abs
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(abs)
+  }
+  return result
+}
+
 /** 无工作区上下文（直聊/测试）时的可写边界：空目录，绝不把应用目录当成沙箱 */
 export function emptyWorkspaceRoot(): string {
   const dir = path.join(os.tmpdir(), 'workavatar-no-workspace')
@@ -139,12 +162,13 @@ function sbplString(value: string): string {
 }
 
 /**
- * 生成 Seatbelt profile：默认允许一切，仅拒绝文件写入，再把工作区与私有临时目录放行。
- * 与 Windows 侧语义保持一致（读全部放行、写限工作区 + 临时目录）。
+ * 生成 Seatbelt profile：默认允许一切，仅拒绝文件写入，再把工作区、额外授权目录与私有临时目录放行。
+ * 与 Windows 侧语义保持一致（读全部放行、写限工作区 + 授权目录 + 临时目录）。
  */
-export function buildSeatbeltProfile(workspaceRoot: string, tempDir: string): string {
+export function buildSeatbeltProfile(workspaceRoot: string, tempDir: string, extraRoots: string[] = []): string {
   const writable = [
     `(subpath ${sbplString(workspaceRoot)})`,
+    ...extraRoots.map((root) => `(subpath ${sbplString(root)})`),
     `(subpath ${sbplString(tempDir)})`,
     '(literal "/dev/null")',
     '(literal "/dev/zero")',
@@ -213,14 +237,16 @@ class SandboxService {
     if (!fs.existsSync(workspaceRoot)) {
       fs.mkdirSync(workspaceRoot, { recursive: true })
     }
+    const extraRoots = resolveExtraRoots(input.extraWritableRoots)
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-sbx-'))
     const env: NodeJS.ProcessEnv = { TMP: tempDir, TEMP: tempDir }
-    logger.info(`Windows 沙箱启动: workspace=${workspaceRoot} temp=${tempDir}`)
+    logger.info(`Windows 沙箱启动: workspace=${workspaceRoot}${extraRoots.length ? ` extra=${extraRoots.join(',')}` : ''} temp=${tempDir}`)
 
     return {
       program: runner,
       args: [
         '--workspace', workspaceRoot,
+        ...extraRoots.flatMap((root) => ['--workspace', root]),
         '--temp', tempDir,
         '--cwd', path.resolve(input.cwd),
         '--mode', 'workspace-write',
@@ -246,11 +272,12 @@ class SandboxService {
       fs.mkdirSync(workspacePath, { recursive: true })
     }
     const workspaceRoot = realPath(workspacePath)
+    const extraRoots = resolveExtraRoots(input.extraWritableRoots).map(realPath)
     const tempDir = realPath(fs.mkdtempSync(path.join(os.tmpdir(), 'wa-sbx-')))
     const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-sbx-profile-'))
     const profilePath = path.join(profileDir, 'sandbox.sb')
-    fs.writeFileSync(profilePath, buildSeatbeltProfile(workspaceRoot, tempDir), 'utf-8')
-    logger.info(`macOS 沙箱启动: workspace=${workspaceRoot} temp=${tempDir}`)
+    fs.writeFileSync(profilePath, buildSeatbeltProfile(workspaceRoot, tempDir, extraRoots), 'utf-8')
+    logger.info(`macOS 沙箱启动: workspace=${workspaceRoot}${extraRoots.length ? ` extra=${extraRoots.join(',')}` : ''} temp=${tempDir}`)
 
     return {
       program: sandboxExec,
@@ -275,8 +302,9 @@ class SandboxService {
     if (!fs.existsSync(workspaceRoot)) {
       fs.mkdirSync(workspaceRoot, { recursive: true })
     }
+    const extraRoots = resolveExtraRoots(input.extraWritableRoots)
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-sbx-'))
-    logger.info(`Linux 沙箱启动: workspace=${workspaceRoot} temp=${tempDir}`)
+    logger.info(`Linux 沙箱启动: workspace=${workspaceRoot}${extraRoots.length ? ` extra=${extraRoots.join(',')}` : ''} temp=${tempDir}`)
 
     return {
       program: bwrap,
@@ -286,6 +314,7 @@ class SandboxService {
         '--proc', '/proc',
         '--tmpfs', '/tmp',
         '--bind', workspaceRoot, workspaceRoot,
+        ...extraRoots.flatMap((root) => ['--bind', root, root]),
         '--bind', tempDir, tempDir,
         '--unshare-pid',
         '--die-with-parent',

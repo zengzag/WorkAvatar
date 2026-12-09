@@ -89,6 +89,8 @@ export interface SessionContext {
   highPermission?: boolean
   /** 任务工作区目录（通用对话等无 DB 会话记录时直接注入，供文件/shell 工具作为沙箱边界） */
   workspacePath?: string
+  /** 额外授权目录（自动化任务配置）：这些目录视为工作区内，文件操作免确认、命令沙箱可写 */
+  allowedDirs?: string[]
   /** 委托链深度（0=顶层会话），上限 2（主任务→子任务→子子任务） */
   delegationDepth?: number
   /** 委托链已参与的员工 id 列表，防环 */

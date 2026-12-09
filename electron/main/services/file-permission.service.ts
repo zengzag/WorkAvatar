@@ -90,11 +90,25 @@ class FilePermissionService {
     return isWithinPath(normalizePath(filePath), normalizePath(root))
   }
 
-  /** 路径是否已获授权：工作区内 / 精确路径缓存命中 / 目录子树缓存命中 */
+  /** 当前任务额外授权目录（规范化后的绝对路径；未配置返回空数组） */
+  getAllowedDirs(): string[] {
+    const dirs = interactionContext.getStore()?.allowedDirs
+    if (!Array.isArray(dirs) || dirs.length === 0) return []
+    const normalized: string[] = []
+    for (const dir of dirs) {
+      if (typeof dir !== 'string' || !dir.trim()) continue
+      const norm = normalizePath(dir)
+      if (norm) normalized.push(norm)
+    }
+    return normalized
+  }
+
+  /** 路径是否已获授权：工作区内 / 任务授权目录内 / 精确路径缓存命中 / 目录子树缓存命中 */
   isPathAuthorized(filePath: string): boolean {
     const norm = normalizePath(filePath)
     if (!norm) return false
     if (this.isPathInWorkspace(norm)) return true
+    if (this.getAllowedDirs().some((dir) => isWithinPath(norm, dir))) return true
     const allowKey = this.currentAllowKey()
     if (!allowKey) return false
     if (this.allowedPathsByKey.get(allowKey)?.has(norm)) return true
@@ -144,7 +158,7 @@ class FilePermissionService {
 
   /**
    * 核心入口：校验一组目标路径的文件操作权限。
-   * - 工作区内 / 已授权路径自动通过（高权限模式同样直接通过）
+   * - 工作区内 / 任务授权目录内 / 已授权路径自动通过（高权限模式同样直接通过）
    * - 敏感路径（.git/.ssh/.env/密钥等）即使在工作区内也需确认
    * - 区外未授权路径合并为一次弹窗批量确认；用户可选"始终允许此文件夹"（授权公共父目录子树）
    * - options.scopeDir：显式指定"始终允许此文件夹"的授权目录（用于目标本身就是目录的场景，
@@ -163,10 +177,14 @@ class FilePermissionService {
 
     const outside: string[] = []
     const sensitive: string[] = []
+    const allowedDirs = this.getAllowedDirs()
     for (const p of targetPaths) {
       const norm = normalizePath(p)
       if (!norm) continue
-      if (rootNorm && isWithinPath(norm, rootNorm)) {
+      const inWorkspace = !!rootNorm && isWithinPath(norm, rootNorm)
+      // 任务授权目录（如自动化任务配置的目录）与工作区同等对待，但敏感文件仍需确认
+      const inAllowed = !inWorkspace && allowedDirs.some((dir) => isWithinPath(norm, dir))
+      if (inWorkspace || inAllowed) {
         if (this.isSensitivePath(norm)) sensitive.push(norm)
         continue
       }

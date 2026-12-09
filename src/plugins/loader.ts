@@ -248,7 +248,8 @@ async function loadSinglePlugin(info: PluginRendererInfo): Promise<void> {
       registerCloseGuard,
       showOpenDialog: async (options) => {
         const res = await window.electronAPI.app.showOpenDialog({
-          properties: ['openFile', 'multiSelections'],
+          properties: (options?.properties ?? ['openFile', 'multiSelections']) as
+            Array<'openFile' | 'openDirectory' | 'multiSelections' | 'showHiddenFiles'>,
           filters: options?.filters ?? [],
         })
         return res?.filePaths ?? []

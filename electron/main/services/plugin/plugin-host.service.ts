@@ -1088,6 +1088,7 @@ class PluginHostService {
                   employeeId: 'generic',
                   conversationId,
                   workspacePath: taskWorkspace,
+                  allowedDirs: params.allowedDirs,
                   highPermission: params.highPermission === true,
                 },
                 run,
@@ -1107,30 +1108,42 @@ class PluginHostService {
             const { default: WorkspaceManagerService } = require('../workspace-manager.service')
             conversationId = WorkspaceManagerService.getInstance().createConversation(params.employeeId).id
           }
-          await employeeAgent.chatStream(
+          // 员工模式同样需要交互上下文：文件/终端工具依赖它判定工作区边界与高权限
+          // （缺上下文时区外操作一律拒绝，high_permission 也会失效）
+          const { interactionContext } = require('../unified-interaction.service')
+          await interactionContext.run(
             {
-              employee_id: params.employeeId,
-              provider_id: params.providerId,
-              model_id: params.modelId,
-              messages: params.messages,
-              conversation_id: conversationId,
-              use_skills: params.useSkills ?? false,
-              enable_thinking: params.enableThinking ? 'high' : false,
-              minimal_mode: params.minimalMode ?? true,
-              high_permission: params.highPermission ?? false,
-              system: params.system,
+              sessionId: conversationId,
+              employeeId: params.employeeId,
+              conversationId,
+              allowedDirs: params.allowedDirs,
+              highPermission: params.highPermission === true,
             },
-            {
-              onChunk: (text: string) => callbacks?.onChunk?.(text),
-              onThought: (thought: string) => callbacks?.onThought?.(thought),
-              onToolCall: (tc: any) => callbacks?.onToolCall?.({ id: tc.id, name: tc.name, arguments: tc.args, iteration: tc.iteration }),
-              onToolCallDelta: (delta: any) => callbacks?.onToolCallDelta?.(delta),
-              onToolResult: (tr: any) => callbacks?.onToolResult?.(tr),
-              onToolProgress: (p: any) => callbacks?.onToolProgress?.(p),
-              onDone: (metadata?: any) => callbacks?.onDone?.(metadata),
-              onError: (err: string) => callbacks?.onError?.(err),
-            },
-            signal,
+            () => employeeAgent.chatStream(
+              {
+                employee_id: params.employeeId,
+                provider_id: params.providerId,
+                model_id: params.modelId,
+                messages: params.messages,
+                conversation_id: conversationId,
+                use_skills: params.useSkills ?? false,
+                enable_thinking: params.enableThinking ? 'high' : false,
+                minimal_mode: params.minimalMode ?? true,
+                high_permission: params.highPermission ?? false,
+                system: params.system,
+              },
+              {
+                onChunk: (text: string) => callbacks?.onChunk?.(text),
+                onThought: (thought: string) => callbacks?.onThought?.(thought),
+                onToolCall: (tc: any) => callbacks?.onToolCall?.({ id: tc.id, name: tc.name, arguments: tc.args, iteration: tc.iteration }),
+                onToolCallDelta: (delta: any) => callbacks?.onToolCallDelta?.(delta),
+                onToolResult: (tr: any) => callbacks?.onToolResult?.(tr),
+                onToolProgress: (p: any) => callbacks?.onToolProgress?.(p),
+                onDone: (metadata?: any) => callbacks?.onDone?.(metadata),
+                onError: (err: string) => callbacks?.onError?.(err),
+              },
+              signal,
+            ),
           )
           return { conversationId }
         },

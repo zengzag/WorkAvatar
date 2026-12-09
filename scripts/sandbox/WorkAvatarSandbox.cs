@@ -1,12 +1,12 @@
 // WorkAvatar Windows 文件沙箱运行器
 //
 // 用法：
-//   WorkAvatarSandbox.exe --workspace <dir> --temp <dir> [--cwd <dir>] --mode workspace-write -- <program> [args...]
+//   WorkAvatarSandbox.exe --workspace <dir> [--workspace <dir> ...] --temp <dir> [--cwd <dir>] --mode workspace-write -- <program> [args...]
 //
 // 做的事：
-//   1. 从工作区/临时目录派生能力 SID（S-1-4-x-y），幂等地给目录加上
+//   1. 从每个工作区目录/临时目录派生能力 SID（S-1-4-x-y），幂等地给目录加上
 //      「Allow 能力 SID + Deny Everyone 的 FILE_DELETE_CHILD + Low 完整性标签」
-//   2. 用 WRITE_RESTRICTED 创建受限令牌（restricting SID = logon + Everyone + 能力 SID），
+//   2. 用 WRITE_RESTRICTED 创建受限令牌（restricting SID = logon + Everyone + 各目录能力 SID），
 //      并降到 Low 完整性、修补默认 DACL
 //   3. 以该令牌 CreateProcessAsUser 启动子进程，透传 stdio，镜像退出码
 //
@@ -252,10 +252,10 @@ internal static class WorkAvatarSandbox
     {
         try
         {
-            string workspace = null;
             string temp = null;
             string cwd = null;
             string mode = "workspace-write";
+            var workspaces = new List<string>();
             var tail = new List<string>();
             int i = 0;
             while (i < args.Length)
@@ -268,7 +268,7 @@ internal static class WorkAvatarSandbox
                 }
                 if (i + 1 >= args.Length) return Fail("missing value after " + token);
                 string value = args[++i];
-                if (token == "--workspace") workspace = value;
+                if (token == "--workspace") workspaces.Add(value);
                 else if (token == "--temp") temp = value;
                 else if (token == "--cwd") cwd = value;
                 else if (token == "--mode") mode = value;
@@ -277,15 +277,19 @@ internal static class WorkAvatarSandbox
             }
             for (; i < args.Length; i++) tail.Add(args[i]);
 
-            if (workspace == null) return Fail("missing --workspace");
+            if (workspaces.Count == 0) return Fail("missing --workspace");
             if (temp == null) return Fail("missing --temp");
             if (mode != "workspace-write") return Fail("unsupported mode: " + mode);
             if (tail.Count == 0) return Fail("missing command after --");
-            if (!Directory.Exists(workspace)) return Fail("workspace is not an existing directory: " + workspace);
+            foreach (var ws in workspaces)
+            {
+                if (!Directory.Exists(ws)) return Fail("workspace is not an existing directory: " + ws);
+            }
             if (!Directory.Exists(temp)) return Fail("temp is not an existing directory: " + temp);
             if (cwd != null && !Directory.Exists(cwd)) return Fail("cwd is not an existing directory: " + cwd);
 
-            string workspaceFull = Path.GetFullPath(workspace).TrimEnd('\\');
+            // 首个 --workspace 为任务工作区（未指定 --cwd 时的默认工作目录），其余为额外授权目录
+            string workspaceFull = Path.GetFullPath(workspaces[0]).TrimEnd('\\');
             string tempFull = Path.GetFullPath(temp).TrimEnd('\\');
             // 未指定 --cwd 时以工作区为工作目录；指定时按调用方要求（working_dir 参数）执行
             string cwdFull = cwd != null ? Path.GetFullPath(cwd) : workspaceFull;
@@ -296,16 +300,30 @@ internal static class WorkAvatarSandbox
             Environment.SetEnvironmentVariable("TMP", tempFull);
             Environment.SetEnvironmentVariable("TEMP", tempFull);
 
-            string workspaceSid = DeriveCapabilitySid(workspaceFull.ToLowerInvariant(), false);
+            // 多目录去重（Windows 路径大小写不敏感）：每个可写根派生独立能力 SID
+            var workspaceRoots = new List<string>();
+            var workspaceSids = new List<string>();
+            foreach (var ws in workspaces)
+            {
+                string full = Path.GetFullPath(ws).TrimEnd('\\');
+                string key = full.ToLowerInvariant();
+                if (workspaceSids.Contains(DeriveCapabilitySid(key, false))) continue;
+                workspaceRoots.Add(full);
+                workspaceSids.Add(DeriveCapabilitySid(key, false));
+            }
+
             string tempSid = DeriveCapabilitySid("temp\0" + tempFull.ToLowerInvariant(), true);
 
             IntPtr lowSid = CreateWellKnown(WinLowLabelSid);
             IntPtr worldSid = CreateWellKnown(WinWorldSid);
 
-            GrantWrite(workspaceFull, workspaceSid, lowSid, worldSid);
+            for (int r = 0; r < workspaceRoots.Count; r++)
+            {
+                GrantWrite(workspaceRoots[r], workspaceSids[r], lowSid, worldSid);
+            }
             GrantWrite(tempFull, tempSid, lowSid, worldSid);
 
-            IntPtr restricted = CreateRestricted(workspaceSid, tempSid, lowSid, worldSid);
+            IntPtr restricted = CreateRestricted(workspaceSids, tempSid, lowSid, worldSid);
             string program = tail[0];
             var childArgs = tail.GetRange(1, tail.Count - 1);
             int exitCode = SpawnConfined(restricted, program, childArgs.ToArray(), cwdFull);
@@ -472,7 +490,7 @@ internal static class WorkAvatarSandbox
     }
 
     // ── 令牌 ──
-    private static IntPtr CreateRestricted(string workspaceSid, string tempSid, IntPtr lowSid, IntPtr worldSid)
+    private static IntPtr CreateRestricted(List<string> workspaceSids, string tempSid, IntPtr lowSid, IntPtr worldSid)
     {
         IntPtr process = OpenProcess(PROCESS_QUERY_INFORMATION, false, System.Diagnostics.Process.GetCurrentProcess().Id);
         if (process == IntPtr.Zero) throw Win32("OpenProcess");
@@ -491,14 +509,17 @@ internal static class WorkAvatarSandbox
         }
 
         IntPtr logonSid = FindLogonSid(currentToken);
-        IntPtr workspaceSidPtr = ParseSid(workspaceSid);
         IntPtr tempSidPtr = ParseSid(tempSid);
 
-        var restricting = new SID_AND_ATTRIBUTES[4];
+        // restricting SID：logon + Everyone + 每个可写目录能力 SID + 临时目录能力 SID
+        var restricting = new SID_AND_ATTRIBUTES[workspaceSids.Count + 3];
         restricting[0].Sid = logonSid;
         restricting[1].Sid = worldSid;
-        restricting[2].Sid = workspaceSidPtr;
-        restricting[3].Sid = tempSidPtr;
+        for (int i = 0; i < workspaceSids.Count; i++)
+        {
+            restricting[2 + i].Sid = ParseSid(workspaceSids[i]);
+        }
+        restricting[workspaceSids.Count + 2].Sid = tempSidPtr;
 
         IntPtr restricted;
         if (!CreateRestrictedToken(
