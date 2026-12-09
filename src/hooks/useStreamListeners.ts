@@ -412,7 +412,8 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
             const isSuccess = rawResult?.success !== undefined ? !!rawResult.success : (success !== undefined ? success : true)
             // pending：同步等待窗口内子任务未结束（仍在后台执行），不是失败——保持运行态，
             // 终态由后续 run 事件（result/cancelled）确认
-            const isPending = rawResult?.pending === true
+            // background：run_in_background 派发只代表「已受理」，子任务仍在执行，不能标记完成
+            const isPending = rawResult?.pending === true || rawResult?.background === true
             const targetName = rawResult?.targetEmployeeName || segs[delIdx].targetEmployeeName
             segs[delIdx] = {
               ...segs[delIdx],
@@ -832,7 +833,11 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           // result：结构化结果收尾（独立于工具 result，双通道幂等）
           if (eventType === 'result') {
             const st = eventData?.status
-            const finalStatus = st === 'completed' ? 'completed' : st === 'cancelled' ? 'cancelled' : 'failed'
+            // 带错误的完成事件按失败展示：子任务中途出错时不把未完成误标为已完成
+            const hasError = typeof eventData?.error === 'string' && eventData.error.trim().length > 0
+            const finalStatus = st === 'completed'
+              ? (hasError ? 'failed' as const : 'completed' as const)
+              : st === 'cancelled' ? 'cancelled' as const : 'failed' as const
             const gen: GeneratedFileInfo[] = eventData?.generatedFiles || []
             const auto: GeneratedFileInfo[] = eventData?.autoDetectedFiles || []
             patch(s => ({
@@ -924,6 +929,8 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           // delegation 段兜底：主管会话结束时若委托仍在进行中，标记为失败（排队中则标记取消）
           // 嵌套层级的委托段由 mapSegmentsTree 递归处理，这里对每层同样生效
           if (s.type === 'delegation' && (s.delegationStatus === 'streaming' || s.delegationStatus === 'queued')) {
+            // 后台派发的子任务在主管结束后仍会继续执行，保留运行态；重开会话时按真实 run 状态恢复
+            if (s.toolArgs?.run_in_background === true) return s
             const cancelled = s.delegationStatus === 'queued'
             return {
               ...s,

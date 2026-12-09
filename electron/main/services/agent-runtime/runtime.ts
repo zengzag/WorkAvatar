@@ -1379,14 +1379,21 @@ class SubAgentRuntime {
       }
     }
 
-    // 子会话中途出错但已产出部分文本：按 completed 结算并保留错误信息，
-    // 让主管 LLM 与前端能看到失败原因，而非静默当成功交付
-    const summary = finalAnswer.trim() || '(子员工未产出文本)'
+    // 子会话中途出错：即使已产出部分文本也按 failed 结算，保留部分输出便于排查；
+    // 不能标记 completed，否则 UI 与主管会把未完成的任务当成成功交付
+    const summary = finalAnswer.trim()
+    if (subError) {
+      this.settle(runId, 'failed', {
+        error: subError,
+        summary: summary ? `${summary.slice(0, 2000)}\n\n[部分输出]` : '',
+        generatedFiles: reportedFiles,
+        tokenUsage,
+      })
+      return
+    }
+
     this.settle(runId, 'completed', {
-      summary: subError
-        ? `${summary}\n\n[执行异常] ${subError}`
-        : summary,
-      error: subError ?? undefined,
+      summary: summary || '(子员工未产出文本)',
       generatedFiles: reportedFiles,
       autoDetectedFiles: autoDetected,
       tokenUsage,

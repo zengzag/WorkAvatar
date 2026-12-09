@@ -548,6 +548,8 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
             const log: Array<{ eventType: string; data: any }> = run.eventLog || []
             const startEv = log.find(e => e.eventType === 'start')
             const isActiveRun = run.status === 'running' || run.status === 'queued'
+            // 记录里带错误的 completed 视为失败：子任务中途出错时不能显示为已完成
+            const settledStatus = run.status === 'completed' && run.error ? 'failed' : run.status
             return {
               type: 'delegation',
               id: `${assistantMessageId}_run_rec_${i}_${run.runId}`,
@@ -557,7 +559,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
               targetEmployeeName: startEv?.data?.targetEmployeeName || run.employeeName || t('workbench.delegationUnknown'),
               targetAvatarType: startEv?.data?.targetAvatarType || run.employeeAvatarType,
               instruction: startEv?.data?.instruction || run.instruction,
-              delegationStatus: isActiveRun ? 'streaming' as const : ((run.status || 'streaming') as MessageSegment['delegationStatus']),
+              delegationStatus: isActiveRun ? 'streaming' as const : ((settledStatus || 'streaming') as MessageSegment['delegationStatus']),
               subSegments: recoverSubSegmentsFromLog(log, run.runId),
               isToolComplete: false,
               // 恢复的委托段默认折叠，用户可手动展开
