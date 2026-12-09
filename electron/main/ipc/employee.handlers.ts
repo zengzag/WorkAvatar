@@ -289,7 +289,8 @@ export function registerEmployeeHandlers(
       }
       // 终止该会话及其子会话启动的后台终端任务，避免进程成为孤儿
       try { BackgroundShellService.getInstance().killForOwners(allConvIds) } catch { /* ignore */ }
-      try { AttachmentService.getInstance().pruneRefs(attachmentCandidates) } catch { /* ignore */ }
+      // 引用清理需全表扫描消息，延迟合并执行，避免拖慢删除响应
+      try { AttachmentService.getInstance().schedulePruneRefs(attachmentCandidates) } catch { /* ignore */ }
       // 同步通知插件清理关联数据（如自动化执行历史：conversation 删除 → run 记录删除）
       try { PluginHostService.getInstance().notifyConversationDeleted(id) } catch { /* ignore */ }
       broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, { id, action: 'delete' })
