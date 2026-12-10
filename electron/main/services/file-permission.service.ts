@@ -12,7 +12,7 @@ import type { DiffDisclosure } from '../../shared/types'
  * - 批量确认：多个区外路径按公共父目录归并，单次弹窗完成授权
  * - 任务级高权限（"本轮任务不再提醒"，登记在 UnifiedInteractionService）：本轮任务后续区外操作直接放行
  *
- * 所有需要文件权限判定的工具（file_write/files_edit/file_copy/file_delete）
+ * 所有需要文件权限判定的工具（file_write/files_edit/file_copy/file_move/file_delete）
  * 统一通过 authorizeFileOperation 走本服务，不再各自实现边界判定与弹窗。
  * 终端命令的越界写入由 sandbox.service.ts 在系统层强制，不经过这里。
  */
@@ -291,11 +291,12 @@ class FilePermissionService {
 
   /** 操作动词本地化（调用方传入的是中文动作名） */
   private localizeOperation(operation: string): string {
-    const keyMap: Record<string, 'fileOperationWrite' | 'fileOperationAppend' | 'fileOperationModify' | 'fileOperationCopy' | 'fileOperationDelete'> = {
+    const keyMap: Record<string, 'fileOperationWrite' | 'fileOperationAppend' | 'fileOperationModify' | 'fileOperationCopy' | 'fileOperationMove' | 'fileOperationDelete'> = {
       '写入': 'fileOperationWrite',
       '追加': 'fileOperationAppend',
       '修改': 'fileOperationModify',
       '复制到': 'fileOperationCopy',
+      '移动': 'fileOperationMove',
       '删除': 'fileOperationDelete',
     }
     const key = keyMap[operation]

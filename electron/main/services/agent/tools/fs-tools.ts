@@ -19,11 +19,12 @@ import { filesEditTool } from './files-edit.tool'
  *   file_write   写入文件（覆盖/追加）
  *   files_edit   精确修改单个或多个文件（替换/整文件写入，合并为一次确认）
  *   file_copy    复制文件/目录（可复制到工作区外，需授权）
+ *   file_move    移动/重命名文件/目录（移动即改名，移出工作区需授权）
  *   file_delete  删除文件/目录（移入回收站）
  *   report_generated_files  声明需要展示给用户的成品文件
  *
  * 说明：列目录与按内容/通配检索由编程工具 file_list / grep 提供（见 file-list.tool.ts、grep.tool.ts）；
- * 创建/移动/重命名/查看信息等其余文件操作仍由 shell_exec 覆盖。
+ * 创建/查看信息等其余文件操作仍由 shell_exec 覆盖。
  * 删除是唯一例外——shell_exec 中的删除一律被拒绝，必须走 file_delete
  * （路径可静态判定、移入回收站可恢复、操作可审计）。
  *
@@ -175,6 +176,37 @@ export const fileCopyTool: ToolDefinition = {
   timeoutMs: INTERACTION_TIMEOUT_MS + 5000,
 }
 
+// ====== file_move：移动/重命名文件/目录 ======
+
+export const fileMoveTool: ToolDefinition = {
+  id: 'file_move',
+  name: 'file_move',
+  title: '移动/重命名文件/文件夹',
+  summary: 'Move or rename a file or directory; use it to relocate files in the workspace or rename them (moving outside the workspace needs one confirmation).',
+  description: `Move or rename a file or directory. A new path in the destination renames or relocates it; an existing directory moves the source into it under its own name. overwrite=true replaces an existing target; a source or destination outside the workspace needs one confirmation. A directory cannot be moved into itself, and the workspace root cannot be moved.`,
+  parameters: {
+    type: 'object',
+    properties: {
+      source: { type: 'string', description: 'File or directory to move or rename (absolute path, or relative to the workspace)' },
+      destination: { type: 'string', description: 'New path, or an existing directory to move into (absolute, or relative to the workspace)' },
+      overwrite: { type: 'boolean', description: 'Replace the target when it already exists (default false)' },
+    },
+    required: ['source', 'destination'],
+  },
+  handler: async (args: any) => {
+    try {
+      return await moveFile(args)
+    } catch (error: any) {
+      return { success: false, error: `移动失败: ${error.message || error}` }
+    }
+  },
+  source: 'builtin',
+  permission: 'requires_confirmation',
+  selfAuthorized: true,
+  noRetry: true,
+  timeoutMs: INTERACTION_TIMEOUT_MS + 5000,
+}
+
 // ====== report_generated_files：声明需要展示给用户的成品文件 ======
 
 /** 可预览文件扩展名白名单（与前端 GeneratedFilesBar 展示范围一致） */
@@ -256,12 +288,13 @@ Paths that do not exist, are not files, or have an extension outside the preview
   noRetry: true,
 }
 
-/** 常驻文件工具：读取/写入/精确修改/复制/删除/成品声明，对话全程加入 LLM tools 数组 */
+/** 常驻文件工具：读取/写入/精确修改/复制/移动/删除/成品声明，对话全程加入 LLM tools 数组 */
 export const residentFileTools: ToolDefinition[] = [
   fileReadTool,
   fileWriteTool,
   filesEditTool,
   fileCopyTool,
+  fileMoveTool,
   fileDeleteTool,
   reportGeneratedFilesTool,
 ]
@@ -428,24 +461,42 @@ async function writeFile(args: any) {
   return { success: true, output: `成功${mode} ${resolved}，共 ${content.length} 字符` }
 }
 
-// ====== file_copy 实现 ======
+// ====== file_copy / file_move 共用的路径解析 ======
 
-async function copyFile(args: any) {
-  const rawSource = String(args.source || '').trim()
-  const rawDestination = String(args.destination || '').trim()
-  if (!rawSource) return { success: false, error: 'source 不能为空' }
-  if (!rawDestination) return { success: false, error: 'destination 不能为空' }
+interface TransferTargets {
+  source: string
+  destination: string
+  sourceIsDir: boolean
+  sourceStat: fs.Stats
+  targetExists: boolean
+  targetIsDir: boolean
+}
 
-  const source = resolveToolPath(rawSource)
-  if (!fs.existsSync(source)) return { success: false, error: `源路径不存在: ${source}` }
+/**
+ * 解析复制/移动的源与目标：
+ * - 源必须存在且为文件或目录
+ * - 目标为已存在目录时，按源名放入该目录
+ * - 拒绝源目标相同、目录放入自身或子目录
+ */
+function resolveTransferTargets(
+  rawSource: any,
+  rawDestination: any,
+): { ok: true; targets: TransferTargets } | { ok: false; error: string } {
+  const sourceInput = String(rawSource || '').trim()
+  const destinationInput = String(rawDestination || '').trim()
+  if (!sourceInput) return { ok: false, error: 'source 不能为空' }
+  if (!destinationInput) return { ok: false, error: 'destination 不能为空' }
+
+  const source = resolveToolPath(sourceInput)
+  if (!fs.existsSync(source)) return { ok: false, error: `源路径不存在: ${source}` }
   const sourceStat = fs.statSync(source)
   const sourceIsDir = sourceStat.isDirectory()
   if (!sourceIsDir && !sourceStat.isFile()) {
-    return { success: false, error: `源路径既不是文件也不是目录: ${source}` }
+    return { ok: false, error: `源路径既不是文件也不是目录: ${source}` }
   }
 
-  // 目标为已存在的目录时，按源名复制进去（文件或目录均适用）
-  let destination = resolveToolPath(rawDestination)
+  // 目标为已存在的目录时，按源名放入（文件或目录均适用）
+  let destination = resolveToolPath(destinationInput)
   try {
     if (fs.existsSync(destination) && fs.statSync(destination).isDirectory()) {
       destination = path.join(destination, path.basename(source))
@@ -454,26 +505,36 @@ async function copyFile(args: any) {
 
   const sourceNorm = normalizePath(source)
   const destinationNorm = normalizePath(destination)
-  if (!sourceNorm || !destinationNorm) return { success: false, error: '路径无效' }
-  if (sourceNorm === destinationNorm) return { success: false, error: '源与目标路径相同' }
-  // 目录不能复制到自身或子目录内（cpSync 会递归到新目录，导致无限增长）
+  if (!sourceNorm || !destinationNorm) return { ok: false, error: '路径无效' }
+  if (sourceNorm === destinationNorm) return { ok: false, error: '源与目标路径相同' }
+  // 目录不能放入自身或子目录内（复制会无限增长，移动会自吞）
   if (sourceIsDir && isWithinPath(destinationNorm, sourceNorm)) {
-    return { success: false, error: '不能把目录复制到其自身或子目录内' }
+    return { ok: false, error: '不能把目录复制或移动到其自身或子目录内' }
   }
 
-  const overwrite = args.overwrite === true
   const targetExists = fs.existsSync(destination)
+  const targetIsDir = targetExists && fs.statSync(destination).isDirectory()
+  return { ok: true, targets: { source, destination, sourceIsDir, sourceStat, targetExists, targetIsDir } }
+}
+
+// ====== file_copy 实现 ======
+
+async function copyFile(args: any) {
+  const parsed = resolveTransferTargets(args.source, args.destination)
+  if (!parsed.ok) return { success: false, error: parsed.error }
+  const { source, destination, sourceIsDir, sourceStat, targetExists, targetIsDir } = parsed.targets
+
+  const overwrite = args.overwrite === true
   if (!overwrite && targetExists) {
     return { success: false, error: `目标已存在: ${destination}（如需覆盖请传 overwrite=true）` }
   }
 
-  const targetWasDir = targetExists && fs.statSync(destination).isDirectory()
   const confirm = await filePermission.authorizeFileOperation('复制到', [destination])
   if (!confirm.allowed) return { success: false, error: confirm.error }
 
   fs.mkdirSync(path.dirname(destination), { recursive: true })
   if (targetExists) {
-    if (targetWasDir) {
+    if (targetIsDir) {
       // 目录整体替换：旧目录移入回收站，再复制新目录
       await moveToTrash(destination)
     } else {
@@ -494,6 +555,63 @@ async function copyFile(args: any) {
     ? `${(sourceStat.size / 1024).toFixed(1)} KB`
     : `${sourceStat.size} B`
   return { success: true, output: `已复制 ${source} → ${destination}（${size}）` }
+}
+
+// ====== file_move 实现 ======
+
+/**
+ * 移动/重命名：同一路径组语义，同目录换名即重命名。
+ * 跨盘移动 rename 会抛 EXDEV，退化为「复制 + 删除源」。
+ */
+async function moveFile(args: any) {
+  const parsed = resolveTransferTargets(args.source, args.destination)
+  if (!parsed.ok) return { success: false, error: parsed.error }
+  const { source, destination, sourceIsDir, targetExists, targetIsDir } = parsed.targets
+
+  const sourceNorm = normalizePath(source)
+  if (!sourceNorm) return { success: false, error: '路径无效' }
+  if (isFsRoot(sourceNorm)) return { success: false, error: '盘根/文件系统根目录禁止移动' }
+  // 移走工作区根或其上级会让任务工作区失效，与删除同等保护
+  const workspaceNorm = normalizePath(getWorkspacePath() || process.cwd())
+  if (workspaceNorm && isWithinPath(workspaceNorm, sourceNorm)) {
+    return { success: false, error: '工作区根目录或其上级目录禁止移动' }
+  }
+
+  const overwrite = args.overwrite === true
+  if (!overwrite && targetExists) {
+    return { success: false, error: `目标已存在: ${destination}（如需覆盖请传 overwrite=true）` }
+  }
+
+  // 移动会移除源，源与目标都要经过权限判定（源在工作区外同样需要确认）
+  const confirm = await filePermission.authorizeFileOperation('移动', [source, destination])
+  if (!confirm.allowed) return { success: false, error: confirm.error }
+
+  fs.mkdirSync(path.dirname(destination), { recursive: true })
+  if (targetExists) {
+    if (targetIsDir) {
+      await moveToTrash(destination)
+    } else {
+      fs.rmSync(destination, { force: true })
+    }
+  }
+
+  try {
+    fs.renameSync(source, destination)
+  } catch (error: any) {
+    if (error?.code !== 'EXDEV') throw error
+    if (sourceIsDir) {
+      fs.cpSync(source, destination, { recursive: true, force: true })
+      fs.rmSync(source, { recursive: true, force: true })
+    } else {
+      fs.copyFileSync(source, destination)
+      fs.rmSync(source, { force: true })
+    }
+  }
+
+  const renamed = path.dirname(sourceNorm) === path.dirname(normalizePath(destination))
+  const kind = sourceIsDir ? '目录' : '文件'
+  if (renamed) return { success: true, output: `已重命名${kind} ${source} → ${destination}` }
+  return { success: true, output: `已移动${kind} ${source} → ${destination}` }
 }
 
 // ====== file_delete 实现 ======

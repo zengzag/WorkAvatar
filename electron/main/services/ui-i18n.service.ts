@@ -110,6 +110,7 @@ This applies only to the current command. If denied, the command will not run.`,
   fileOperationAppend: { 'zh-CN': '追加', 'en-US': 'append to' },
   fileOperationModify: { 'zh-CN': '修改', 'en-US': 'modify' },
   fileOperationCopy: { 'zh-CN': '复制到', 'en-US': 'copy to' },
+  fileOperationMove: { 'zh-CN': '移动', 'en-US': 'move' },
   fileOperationDelete: { 'zh-CN': '删除', 'en-US': 'delete' },
   sandboxTaskAccessTitle: {
     'zh-CN': '助手申请本轮任务完整访问权限',

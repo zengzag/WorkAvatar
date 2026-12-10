@@ -16,7 +16,7 @@ import type { ToolDefinition } from '../agent/tools/types'
  */
 const EXCLUDED_MCP_TOOL_IDS = new Set<string>([
   // files（文件管理）
-  'file_read', 'file_write', 'files_edit', 'file_copy', 'file_delete',
+  'file_read', 'file_write', 'files_edit', 'file_copy', 'file_move', 'file_delete',
   // programming（代码定位，同属文件管理）
   'file_list', 'grep',
   // shell（命令行执行）

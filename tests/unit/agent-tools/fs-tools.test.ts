@@ -6,11 +6,13 @@ import { interactionContext } from '../../../electron/main/services/unified-inte
 import UnifiedInteractionService from '../../../electron/main/services/unified-interaction.service'
 import {
   fileWriteTool,
+  fileMoveTool,
+  residentFileTools,
   reportGeneratedFilesTool,
 } from '../../../electron/main/services/agent/tools/fs-tools'
 
 /**
- * file_write / report_generated_files 的分支覆盖
+ * file_write / file_move / report_generated_files 的分支覆盖
  * （file_read 与 file_delete 见 deletion-policy.test.ts，files_edit 见 programming-tools.test.ts）。
  *
  * 注意：file_write 的路径解析用 path.resolve(相对路径)（即主进程 cwd），
@@ -19,6 +21,8 @@ import {
  */
 
 type ToolResult = { success: boolean; output?: any; error?: string; generatedFiles?: any[] }
+
+const move = (args: any): Promise<ToolResult> => fileMoveTool.handler!(args) as Promise<ToolResult>
 
 function makeTemp(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -257,5 +261,122 @@ describe('agent/tools/fs-tools / report_generated_files', () => {
     expect(reportGeneratedFilesTool.noRetry).toBe(true)
     expect(reportGeneratedFilesTool.permission).toBe('safe')
     expect(reportGeneratedFilesTool.parameters.required).toEqual(['files'])
+  })
+})
+
+describe('agent/tools/fs-tools / file_move', () => {
+  let ws: string
+  let outside: string
+
+  beforeEach(() => {
+    ws = makeTemp('wa-mv-ws-')
+    outside = makeTemp('wa-mv-out-')
+  })
+  afterEach(() => {
+    fs.rmSync(ws, { recursive: true, force: true })
+    fs.rmSync(outside, { recursive: true, force: true })
+  })
+
+  it('工作区内移动文件：源消失、目标出现（相对路径按工作区解析）', async () => {
+    fs.writeFileSync(path.join(ws, 'a.txt'), 'hello')
+    await withWorkspace(ws, 'mv-1', async () => {
+      const res = await move({ source: 'a.txt', destination: 'dir/b.txt' })
+      expect(res.success, res.error).toBe(true)
+      expect(res.output).toContain('已移动文件')
+    })
+    expect(fs.readFileSync(path.join(ws, 'dir', 'b.txt'), 'utf-8')).toBe('hello')
+    expect(fs.existsSync(path.join(ws, 'a.txt'))).toBe(false)
+  })
+
+  it('同目录换名时输出为重命名', async () => {
+    fs.writeFileSync(path.join(ws, 'old.md'), 'x')
+    await withWorkspace(ws, 'mv-2', async () => {
+      const res = await move({ source: 'old.md', destination: 'new.md' })
+      expect(res.success, res.error).toBe(true)
+      expect(res.output).toContain('已重命名文件')
+    })
+    expect(fs.existsSync(path.join(ws, 'old.md'))).toBe(false)
+    expect(fs.readFileSync(path.join(ws, 'new.md'), 'utf-8')).toBe('x')
+  })
+
+  it('目标为已存在目录时按源文件名移入', async () => {
+    fs.writeFileSync(path.join(ws, 'report.md'), 'x')
+    fs.mkdirSync(path.join(ws, 'dist'))
+    await withWorkspace(ws, 'mv-3', async () => {
+      const res = await move({ source: 'report.md', destination: 'dist' })
+      expect(res.success, res.error).toBe(true)
+    })
+    expect(fs.existsSync(path.join(ws, 'dist', 'report.md'))).toBe(true)
+    expect(fs.existsSync(path.join(ws, 'report.md'))).toBe(false)
+  })
+
+  it('目标已存在且未传 overwrite 时拒绝；overwrite=true 覆盖且移除源', async () => {
+    fs.writeFileSync(path.join(ws, 'src.txt'), 'new')
+    fs.writeFileSync(path.join(ws, 'dst.txt'), 'old')
+
+    const refused = await withWorkspace(ws, 'mv-4', () => move({ source: 'src.txt', destination: 'dst.txt' }))
+    expect(refused.success).toBe(false)
+    expect(refused.error).toContain('目标已存在')
+    expect(fs.readFileSync(path.join(ws, 'dst.txt'), 'utf-8')).toBe('old')
+
+    const overwritten = await withWorkspace(ws, 'mv-4', () => move({ source: 'src.txt', destination: 'dst.txt', overwrite: true }))
+    expect(overwritten.success, overwritten.error).toBe(true)
+    expect(fs.readFileSync(path.join(ws, 'dst.txt'), 'utf-8')).toBe('new')
+    expect(fs.existsSync(path.join(ws, 'src.txt'))).toBe(false)
+  })
+
+  it('移动目录（含子目录）整棵搬移', async () => {
+    fs.mkdirSync(path.join(ws, 'pkg', 'sub'), { recursive: true })
+    fs.writeFileSync(path.join(ws, 'pkg', 'a.txt'), 'A')
+    fs.writeFileSync(path.join(ws, 'pkg', 'sub', 'b.txt'), 'B')
+    await withWorkspace(ws, 'mv-5', async () => {
+      const res = await move({ source: 'pkg', destination: 'moved/pkg' })
+      expect(res.success, res.error).toBe(true)
+      expect(res.output).toContain('已移动目录')
+    })
+    expect(fs.readFileSync(path.join(ws, 'moved', 'pkg', 'sub', 'b.txt'), 'utf-8')).toBe('B')
+    expect(fs.existsSync(path.join(ws, 'pkg'))).toBe(false)
+  })
+
+  it('源不存在、源目标相同、目录移入自身子目录分别报错', async () => {
+    const missing = await withWorkspace(ws, 'mv-6', () => move({ source: 'nope.txt', destination: 'x.txt' }))
+    expect(missing.success).toBe(false)
+    expect(missing.error).toContain('源路径不存在')
+
+    fs.writeFileSync(path.join(ws, 'same.txt'), 'x')
+    const same = await withWorkspace(ws, 'mv-6', () => move({ source: 'same.txt', destination: 'same.txt' }))
+    expect(same.success).toBe(false)
+    expect(same.error).toContain('相同')
+
+    fs.mkdirSync(path.join(ws, 'pkg'))
+    const inner = await withWorkspace(ws, 'mv-6', () => move({ source: 'pkg', destination: 'pkg/inner' }))
+    expect(inner.success).toBe(false)
+    expect(inner.error).toContain('子目录')
+  })
+
+  it('禁止移动工作区根目录', async () => {
+    const res = await withWorkspace(ws, 'mv-7', () => move({ source: ws, destination: path.join(outside, 'ws-moved') }))
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('工作区根目录')
+    expect(fs.existsSync(ws)).toBe(true)
+  })
+
+  it('移出工作区需确认，未授权时源保留且目标不产生', async () => {
+    fs.writeFileSync(path.join(ws, 'secret.txt'), 'x')
+    const dest = path.join(outside, 'secret.txt')
+    const res = await withWorkspace(ws, 'mv-8', () => move({ source: 'secret.txt', destination: dest }))
+    expect(res.success).toBe(false)
+    expect(res.error).toContain('取消')
+    expect(fs.existsSync(path.join(ws, 'secret.txt'))).toBe(true)
+    expect(fs.existsSync(dest)).toBe(false)
+  })
+
+  it('工具元信息：常驻、不重试、必填 source/destination', () => {
+    expect(fileMoveTool.id).toBe('file_move')
+    expect(fileMoveTool.onDemand).toBeFalsy()
+    expect(fileMoveTool.noRetry).toBe(true)
+    expect(fileMoveTool.permission).toBe('requires_confirmation')
+    expect(fileMoveTool.parameters.required).toEqual(['source', 'destination'])
+    expect(residentFileTools.map(t => t.id)).toContain('file_move')
   })
 })
