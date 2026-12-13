@@ -1448,7 +1448,7 @@ export default {
     taskHighPermissionEnabled: 'Full Allow is on: later actions in this task will not prompt. Switch back to Manual Approval anytime from the input box.',
     danger: 'High risk',
     securityWarning: 'This action modifies files, runs commands or accesses sensitive paths. Review the details before allowing.',
-    forcedHint: 'This action is irreversible or touches sensitive files, so it can only be confirmed one time.',
+    forcedHint: 'This action touches sensitive files, so it can only be confirmed one time.',
     taskAccessHint: 'The assistant requests full file access for this task. Once approved, commands run without the sandbox and file tools may read or write any path; sensitive files and deletions still require confirmation.',
     diffLabel: 'Changes',
     diffTruncatedHint: 'The diff is long; only part of the changes are shown.',

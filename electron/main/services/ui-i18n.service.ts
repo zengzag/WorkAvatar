@@ -57,7 +57,6 @@ const STRINGS = {
     'en-US': 'The digital employee requests to run "{{name}}". This tool may modify files or run scripts.',
   },
   sensitiveFileTitle: { 'zh-CN': '允许访问敏感文件？', 'en-US': 'Allow access to sensitive files?' },
-  irreversibleConfirmTitle: { 'zh-CN': '确认不可逆操作', 'en-US': 'Confirm Irreversible Operation' },
   filePermissionOutsideTitle: {
     'zh-CN': '允许访问工作区外的文件？',
     'en-US': 'Allow access to files outside the workspace?',

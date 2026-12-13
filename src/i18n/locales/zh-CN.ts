@@ -1448,7 +1448,7 @@ export default {
     taskHighPermissionEnabled: '已开启「完全允许」：本轮任务后续操作不再提醒，可随时在输入框内切回「手动审批」。',
     danger: '高风险',
     securityWarning: '该操作会修改文件、执行命令或访问敏感路径，请确认内容无误后再允许。',
-    forcedHint: '该操作不可撤销或涉及敏感文件，只能逐次确认。',
+    forcedHint: '该操作涉及敏感文件，只能逐次确认。',
     taskAccessHint: '助手申请本轮任务的完整文件访问：批准后命令不再受沙箱限制，文件工具可直接读写任意路径；敏感文件与删除仍需逐次确认。',
     diffLabel: '改动预览',
     diffTruncatedHint: '改动内容较多，仅显示部分差异。',

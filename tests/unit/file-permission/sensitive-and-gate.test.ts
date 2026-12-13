@@ -14,7 +14,6 @@ import UnifiedInteractionService, {
 } from '../../../electron/main/services/unified-interaction.service'
 import {
   createToolPermissionGate,
-  isIrreversibleTool,
   resolveToolPermission,
 } from '../../../electron/main/services/agent/tools/tool-permission'
 import { buildUnifiedDiff } from '../../../electron/main/services/agent/tools/text-diff'
@@ -84,15 +83,25 @@ describe('file-permission / 敏感路径识别', () => {
     })
   })
 
-  it('不可逆操作（irreversible）确认强制，且不提供"始终允许此文件夹"', async () => {
+  it('删除移入回收站：高权限模式下区外删除直接放行（不弹窗）', async () => {
     const outside = path.join(root, '..', `wa-del-${Date.now()}`, 'a.txt')
     await withCtx({ highPermission: true }, async () => {
       const req = mockInteraction({ id: '', confirmed: true, cancelled: false })
-      const result = await service.authorizeFileOperation('删除', [outside], { irreversible: true })
+      const result = await service.authorizeFileOperation('删除', [outside])
+      expect(result.allowed).toBe(true)
+      expect(req).not.toHaveBeenCalled()
+    })
+  })
+
+  it('删除移入回收站：非高权限下区外删除确认一次，并可选择"始终允许此文件夹"', async () => {
+    const outside = path.join(root, '..', `wa-del-${Date.now()}`, 'a.txt')
+    await withCtx({}, async () => {
+      const req = mockInteraction({ id: '', confirmed: true, cancelled: false })
+      const result = await service.authorizeFileOperation('删除', [outside])
       expect(result.allowed).toBe(true)
       const request = req.mock.calls[0][0] as any
-      expect(request.forced).toBe(true)
-      expect(request.dirScope).toBeUndefined()
+      expect(request.forced).toBe(false)
+      expect(request.dirScope).toBeTruthy()
     })
   })
 })
@@ -103,11 +112,9 @@ describe('agent/tools/tool-permission / 策略与前置门', () => {
     handler: () => ({ success: true }), source: 'builtin', ...overrides,
   })
 
-  it('未声明 permission 按 safe 处理；不可逆工具集合固定', () => {
+  it('未声明 permission 按 safe 处理', () => {
     expect(resolveToolPermission(makeTool({}))).toBe('safe')
     expect(resolveToolPermission(makeTool({ permission: 'dangerous' }))).toBe('dangerous')
-    expect(isIrreversibleTool('file_delete')).toBe(true)
-    expect(isIrreversibleTool('file_write')).toBe(false)
   })
 
   it('safe / 自授权工具不弹窗', async () => {

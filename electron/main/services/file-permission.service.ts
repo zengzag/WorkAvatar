@@ -163,14 +163,14 @@ class FilePermissionService {
    * - 区外未授权路径合并为一次弹窗批量确认；用户可选"始终允许此文件夹"（授权公共父目录子树）
    * - options.scopeDir：显式指定"始终允许此文件夹"的授权目录（用于目标本身就是目录的场景，
    *   如 cwd 在区外时授权 cwd 自身；不传则取目标路径的公共父目录）
-   * - options.irreversible：不可逆操作（如 file_delete）传入，确认不可被"始终允许/本轮不再提醒"绕过
    * - options.diff：文件改动预览（unified diff），随确认弹窗下发
    * - 无交互上下文（后台任务）时默认拒绝，防止绕过工作区边界
+   * - 删除（file_delete）移入回收站可恢复，与写入同规则：受高权限 / 目录授权 / 本轮任务授权控制
    */
   async authorizeFileOperation(
     operation: string,
     targetPaths: string[],
-    options?: { scopeDir?: string; irreversible?: boolean; diff?: DiffDisclosure },
+    options?: { scopeDir?: string; diff?: DiffDisclosure },
   ): Promise<AuthorizationResult> {
     const root = this.getWorkspacePath()
     const rootNorm = root ? normalizePath(root) : null
@@ -193,8 +193,8 @@ class FilePermissionService {
     }
     if (outside.length === 0 && sensitive.length === 0) return { allowed: true }
 
-    // 不可逆操作与敏感路径：不接受"始终允许 / 本轮不再提醒"预授权，必须每次显式确认
-    const forced = options?.irreversible === true || sensitive.length > 0
+    // 敏感路径：不接受"始终允许 / 本轮不再提醒"预授权，必须每次显式确认
+    const forced = sensitive.length > 0
 
     const ctx = interactionContext.getStore()
     if (!ctx) {
@@ -202,13 +202,13 @@ class FilePermissionService {
       return { allowed: false, error: `${what}需要交互确认，但当前无交互上下文（可能是后台任务），已拒绝` }
     }
     // 高权限模式：单条消息级（ctx.highPermission）或本轮任务级（用户在确认弹窗选择"本轮任务不再提醒"）。
-    // forced（不可逆 / 敏感）请求不受其影响，仍需逐次确认。
+    // forced（敏感路径）请求不受其影响，仍需逐次确认。
     if (!forced && (ctx.highPermission || UnifiedInteractionService.getInstance().isTaskHighPermission())) {
       return { allowed: true }
     }
 
     // "始终允许此文件夹"的授权范围：显式 scopeDir 优先（目标本身是目录），否则取公共父目录。
-    // forced 请求不提供目录级授权，避免一次授权覆盖敏感目录子树或后续删除。
+    // forced 请求不提供目录级授权，避免一次授权覆盖敏感目录子树。
     let dirScope = forced
       ? undefined
       : ((options?.scopeDir ? normalizePath(options.scopeDir) : null) || commonParentDir(outside) || undefined)

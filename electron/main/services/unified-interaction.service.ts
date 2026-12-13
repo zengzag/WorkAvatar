@@ -32,7 +32,7 @@ export interface InteractionRequest {
   /** 文件改动预览（unified diff）：渲染端按行前缀着色展示 */
   diff?: DiffDisclosure
   /**
-   * 强制确认：不可逆操作（删除）与敏感文件路径的确认。
+   * 强制确认：敏感文件路径的确认。
    * 渲染端据此隐藏"始终允许 / 始终允许此文件夹 / 本轮任务不再提醒"，且不消费 allowAlways 缓存。
    */
   forced?: boolean

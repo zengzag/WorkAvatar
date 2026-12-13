@@ -46,7 +46,7 @@ Each employee has its own instructions, default model, tool set and memory. Desc
 - **Tools** — read, write, edit, copy and delete files, run shell commands (including long-running background jobs), search and fetch the web, recognize images, local OCR, generate Word / Excel / PowerPoint documents, search the knowledge base and past conversations. Tools are configurable per employee, and external MCP servers can be attached.
 - **Delegation** — hand work to other employees or ephemeral roles, up to 5 in parallel and two levels deep. Each sub-task runs in its own workspace and returns only a result summary, so the supervisor's context stays focused. Built-in `explore` (read-only research) and `general` (full capability) roles are included.
 - **Memory and skills** — cross-task memory keeps your preferences and past lessons; skills are Markdown-defined capabilities loaded on demand instead of occupying the standing context. A Knowledge Search Assistant is built in.
-- **File permissions** — file tools can freely read and write inside the current task's workspace; anything else asks first. When a task genuinely needs broader access the assistant requests it, and you choose between a one-off approval, approval for the current task, or a switch of execution mode. Deletions and other irreversible actions still ask every time.
+- **File permissions** — file tools can freely read and write inside the current task's workspace; anything else asks first. When a task genuinely needs broader access the assistant requests it, and you choose between a one-off approval, approval for the current task, or a switch of execution mode. Deletions go to the trash (recoverable) and follow the same approvals and high-permission setting.
 - **Exportable employees** — persona, tools, skills and related configuration can be packaged and imported on another machine.
 
 ### Desktop secretary
@@ -225,7 +225,7 @@ Indexing and search do not. A task sends only the context the model needs to the
 Yes. Point the provider at LM Studio or any OpenAI-compatible local server. Keyword search works even with no model at all.
 
 **Can it damage my files?**
-Shell commands are constrained by the OS sandbox, and writes outside the workspace are rejected. File tools show a diff and ask for confirmation when the target is outside the workspace or sensitive; deletions and other irreversible actions ask every time.
+Shell commands are constrained by the OS sandbox, and writes outside the workspace are rejected. File tools show a diff and ask for confirmation when the target is outside the workspace or sensitive; deletions go to the trash (recoverable) and follow the same approvals and high-permission setting.
 
 **Which models are supported?**
 Mainstream international and Chinese providers plus local servers.

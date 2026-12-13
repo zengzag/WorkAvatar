@@ -7,7 +7,6 @@ import { moveToTrash } from '../../common-utils'
 import { isFsRoot, isWithinPath, normalizePath } from '../../path-normalize'
 import { buildUnifiedDiff } from './text-diff'
 import { expandGlobPattern, isGlobPattern } from './glob-engine'
-import { isIrreversibleTool } from './tool-permission'
 import { getWorkspacePath, readFileState, resolveToolPath } from './fs-shared'
 import { filesEditTool } from './files-edit.tool'
 
@@ -116,7 +115,7 @@ export const fileDeleteTool: ToolDefinition = {
   name: 'file_delete',
   title: '删除文件/文件夹',
   summary: 'Delete files or folders; supports multiple paths and * ? ** wildcards in one call.',
-  description: `Delete files or directories (moved to the trash when available). path/paths accept several targets and * ? ** wildcards; recursive=true is required for a non-empty directory. Drive roots, filesystem roots and the workspace root are refused; targets outside the workspace need confirmation, which cannot be covered by "always allow".`,
+  description: `Delete files or directories (moved to the trash when available). path/paths accept several targets and * ? ** wildcards; recursive=true is required for a non-empty directory. Drive roots, filesystem roots and the workspace root are refused; targets outside the workspace follow the normal file permission rules (high-permission mode or a folder approval covers them).`,
   parameters: {
     type: 'object',
     properties: {
@@ -138,7 +137,7 @@ export const fileDeleteTool: ToolDefinition = {
     }
   },
   source: 'builtin',
-  // 不可逆（isIrreversibleTool）：确认不可被"始终允许/本轮不再提醒"绕过，由 FilePermissionService 强制
+  // 删除移入回收站（可恢复）：权限判定与写入一致，受高权限 / 目录授权 / 本轮任务授权控制
   permission: 'requires_confirmation',
   selfAuthorized: true,
   noRetry: true,
@@ -675,10 +674,8 @@ async function deleteFile(args: any) {
   }
 
   // 权限判定使用展开后的全部真实绝对路径，一次确认批量授权。
-  // 删除不可逆：传 irreversible 使确认不可被"始终允许 / 本轮不再提醒"绕过
-  const confirm = await filePermission.authorizeFileOperation('删除', deletable.map(t => t.resolved), {
-    irreversible: isIrreversibleTool(fileDeleteTool.id),
-  })
+  // 删除移入回收站（可恢复），与写入同规则：高权限 / 目录授权 / 本轮任务授权均可放行
+  const confirm = await filePermission.authorizeFileOperation('删除', deletable.map(t => t.resolved))
   if (!confirm.allowed) return { success: false, error: confirm.error || '删除操作已取消' }
 
   const results: string[] = []
