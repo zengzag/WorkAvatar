@@ -7,6 +7,7 @@ import { getDirName } from '../../utils/format'
 import { splitMessageMarkers, getBaseName } from '../../utils/message-markers'
 import { PluginViewSlot } from '../../plugins/view-slot'
 import { useTaskPermissionStore } from '../../stores/task-permission.store'
+import { type QueuedChatMessage, clearChatQueue, getChatQueue, saveChatQueue, takeChatMessage } from './chat-queue'
 import EmployeeAvatar from '../common/EmployeeAvatar'
 import CopyImageButton from '../common/CopyImageButton'
 import type { Employee, ThinkingLevel } from '../../types'
@@ -31,15 +32,6 @@ export interface SendOptions {
   highPermission?: boolean
   /** 由待发送队列自动触发时为 true，调用方不要清理当前输入框草稿/附件/模型选择 */
   fromQueue?: boolean
-}
-
-/** 排队等待当前回复结束后自动发送的用户消息 */
-export interface QueuedChatMessage {
-  id: string
-  content: string
-  images: string[]
-  models: ModelSelection[]
-  options?: SendOptions
 }
 
 // 已启用的 skill 简要信息，用于斜杠菜单触发
@@ -67,9 +59,6 @@ const genFileId = () => `file_${Date.now()}_${Math.random().toString(36).slice(2
 
 /** 生成排队消息唯一 id */
 const genQueueId = () => `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
-
-/** 按对话缓存待发送队列：切换任务时保留各自的排队消息，切回后可继续展示 */
-const _persistentQueues = new Map<string, QueuedChatMessage[]>()
 
 /** 队列预览文本：文件令牌显示为文件名，避免暴露完整路径 */
 const formatQueuedPreview = (content: string): string =>
@@ -524,7 +513,7 @@ const ChatInput: React.FC<{
   const localQueueKeyRef = useRef(`local_${Math.random().toString(36).slice(2)}`)
   const queueKey = conversationId || localQueueKeyRef.current
   const [queuedMessages, setQueuedMessages] = useState<QueuedChatMessage[]>(
-    () => (conversationId ? _persistentQueues.get(conversationId) || [] : [])
+    () => (conversationId ? getChatQueue(conversationId) : [])
   )
   /** 当前队列归属的 key，用于切换任务时保存/恢复各自的队列 */
   const queueKeyRef = useRef(queueKey)
@@ -541,29 +530,35 @@ const ChatInput: React.FC<{
   useEffect(() => {
     if (queueKeyRef.current !== queueKey) {
       if (!queueKeyRef.current.startsWith('local_')) {
-        if (queueRef.current.length > 0) {
-          _persistentQueues.set(queueKeyRef.current, queueRef.current)
-        } else {
-          _persistentQueues.delete(queueKeyRef.current)
-        }
+        saveChatQueue(queueKeyRef.current, queueRef.current)
+      } else {
+        // 无会话的实例级队列不跨任务保留
+        clearChatQueue(queueKeyRef.current)
       }
       queueKeyRef.current = queueKey
       // 切换任务时重置续发状态：绝不能把上一个任务的队列发到当前任务
       prevBusyRef.current = isStreaming || isCompacting
       drainArmedRef.current = false
-      setQueuedMessages(conversationId ? _persistentQueues.get(conversationId) || [] : [])
+      const restored = conversationId ? getChatQueue(conversationId) : []
+      queueRef.current = restored
+      setQueuedMessages(restored)
       setEditingQueueId(null)
       setEditingQueueText('')
+      // 切回该任务时其回复可能已在后台结束：恢复出的队列立即续发，避免排队消息滞留
+      if (!(isStreaming || isCompacting) && restored.length > 0) {
+        drainArmedRef.current = true
+      }
       return
     }
     if (conversationId) {
-      if (queuedMessages.length > 0) {
-        _persistentQueues.set(conversationId, queuedMessages)
-      } else {
-        _persistentQueues.delete(conversationId)
-      }
+      saveChatQueue(conversationId, queuedMessages)
     }
   }, [queueKey, conversationId, queuedMessages, isStreaming, isCompacting])
+
+  // 实例级队列仅属于当前输入框，卸载时清理，避免无会话草稿队列残留
+  useEffect(() => () => {
+    if (queueKeyRef.current.startsWith('local_')) clearChatQueue(queueKeyRef.current)
+  }, [])
 
   /** 同步：内容变化后通知父组件（草稿），并更新空状态（控制 placeholder 与发送按钮） */
   const emitDraftChange = useCallback(() => {
@@ -796,6 +791,7 @@ const ChatInput: React.FC<{
       const next = [...queueRef.current, item]
       queueRef.current = next
       setQueuedMessages(next)
+      saveChatQueue(queueKey, next)
       // 队列项已完整保存内容/附件/模型，清空当前输入区，避免重复展示
       clearComposer()
       onImagesChange([])
@@ -804,7 +800,7 @@ const ChatInput: React.FC<{
     }
     onSend(content, imageUrls, selectedModels, { highPermission: fullAllow })
     clearComposer()
-  }, [hasEditorContent, attachedImages, selectedModels, fullAllow, onSend, invocableSkills, convertSkillCommand, clearComposer, onImagesChange, onModelsChange, isStreaming, isCompacting])
+  }, [hasEditorContent, attachedImages, selectedModels, fullAllow, onSend, invocableSkills, convertSkillCommand, clearComposer, onImagesChange, onModelsChange, isStreaming, isCompacting, queueKey])
 
   // 每次渲染都同步最新 handleSend 到 ref，供 handleKeyDown 的 Enter 键调用：
   //  - 避免 TS2448/TS2454 前向声明报错
@@ -813,15 +809,14 @@ const ChatInput: React.FC<{
 
   /** 从队列取出并发送（默认队首；指定 id 时只发该条），供自动续发与「立即发送」复用 */
   const takeQueuedAndSend = useCallback((targetId?: string) => {
-    const current = queueRef.current
-    const item = targetId ? current.find(q => q.id === targetId) : current[0]
+    const item = takeChatMessage(queueKey, targetId)
     if (!item) return false
-    const next = current.filter(q => q.id !== item.id)
+    const next = getChatQueue(queueKey)
     queueRef.current = next
     setQueuedMessages(next)
     onSend(item.content, item.images, item.models, { ...item.options, fromQueue: true })
     return true
-  }, [onSend])
+  }, [onSend, queueKey])
 
   /** 流式结束后自动续发：排队期间用户可能正在编辑，编辑完成/取消后再继续 */
   useEffect(() => {
@@ -851,6 +846,7 @@ const ChatInput: React.FC<{
     const next = [item, ...current.filter(q => q.id !== id)]
     queueRef.current = next
     setQueuedMessages(next)
+    saveChatQueue(queueKey, next)
     if (isStreaming) {
       drainArmedRef.current = true
       void Promise.resolve(onStop()).catch(() => { /* 停止失败时保持当前回复 */ })
@@ -858,7 +854,7 @@ const ChatInput: React.FC<{
     }
     // 编辑暂停或上游未真正发起流式时兜底直接发送
     takeQueuedAndSend(id)
-  }, [isCompacting, isStreaming, onStop, takeQueuedAndSend])
+  }, [isCompacting, isStreaming, onStop, takeQueuedAndSend, queueKey])
 
   const startEditQueued = useCallback((item: QueuedChatMessage) => {
     setEditingQueueId(item.id)
@@ -883,15 +879,17 @@ const ChatInput: React.FC<{
     const next = current.map(q => (q.id === editingQueueId ? { ...q, content } : q))
     queueRef.current = next
     setQueuedMessages(next)
+    saveChatQueue(queueKey, next)
     cancelEditQueued()
-  }, [editingQueueId, editingQueueText, cancelEditQueued])
+  }, [editingQueueId, editingQueueText, cancelEditQueued, queueKey])
 
   const deleteQueued = useCallback((id: string) => {
     const next = queueRef.current.filter(q => q.id !== id)
     queueRef.current = next
     setQueuedMessages(next)
+    saveChatQueue(queueKey, next)
     if (editingQueueId === id) cancelEditQueued()
-  }, [editingQueueId, cancelEditQueued])
+  }, [editingQueueId, cancelEditQueued, queueKey])
 
   const handleDragEnter = useCallback((e: React.DragEvent) => {
     if (!e.dataTransfer?.types?.includes('Files')) return

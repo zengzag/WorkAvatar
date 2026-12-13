@@ -5,6 +5,7 @@ import type { Conversation } from '../types'
 import type { MessageWithThought, MessageBranch, ModelSelection } from '../components/workbench'
 import type { MessageSegment } from '../components/workbench/types'
 import { ensureSegments, patchMissingCompletedAt } from '../components/workbench'
+import { clearChatQueue, getChatQueue, takeChatMessage } from '../components/workbench/chat-queue'
 import { setActiveWorkbenchConversation } from '../components/workbench/active-conversation'
 import { generateId } from '../utils/format'
 import { LRUCache } from '../utils/lru-cache'
@@ -290,6 +291,8 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
   const conversationMessagesRef = useRef<LRUCache<string, MessageWithThought[]>>(createPersistentMessagesCache())
   const activeConversationIdRef = useRef<string | null>(null)
   const isStreamingRef = useRef<boolean>(false)
+  /** 后台续发待发送队列（定义在 sendMessage 之后，通过 ref 供流式结束回调调用） */
+  const flushQueuedRef = useRef<(convId: string) => void>(() => {})
   const initVersionRef = useRef(0)
   const selectConvVersionRef = useRef(0)
   // 新建对话后延迟发送的微任务标记，组件卸载时清理避免 setState-after-unmount（B#7）
@@ -911,6 +914,12 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
     setIsStreaming,
     isStreamingRef,
     updateConvLastMessageAt,
+    onConversationSettled: (convId) => {
+      // 当前激活会话由输入框自身在流式结束时续发；这里只处理已切走的会话，
+      // 避免用户在回复结束后切到其他任务时排队消息一直不触发
+      if (convId === activeConversationIdRef.current) return
+      flushQueuedRef.current(convId)
+    },
     onContextStats: (convId, stats) => {
       _persistentContextStats.set(convId, stats)
       setContextStats(prev => ({ ...prev, [convId]: stats }))
@@ -1325,6 +1334,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
       _persistentPaging.delete(convId)
       fullMessagesCache.delete(convId)
       completeConversations.delete(convId)
+      clearChatQueue(convId)
 
       await window.electronAPI.conversation.delete(convId)
       setAllConversations((prev) => prev.filter((c) => c.id !== convId))
@@ -1357,6 +1367,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
         _persistentPaging.delete(convId)
         fullMessagesCache.delete(convId)
         completeConversations.delete(convId)
+        clearChatQueue(convId)
         await window.electronAPI.conversation.delete(convId)
       }
       setAllConversations((prev) => prev.filter((c) => !convIds.includes(c.id)))
@@ -1401,6 +1412,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
         _persistentDefaultModels.delete(conv.id)
         _persistentCollectionIds.delete(conv.id)
         _persistentContextStats.delete(conv.id)
+        clearChatQueue(conv.id)
       }
 
       await window.electronAPI.conversation.deleteAll(id)
@@ -1557,7 +1569,28 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
     return { providerId: providerId || '', modelId }
   }
 
-  const sendMessage = async (convId: string, content: string, images?: string[], models?: Array<{ providerId: string; modelId: string }>, options?: { highPermission?: boolean }) => {
+  /** 仅按当前激活会话的流式状态刷新 UI 标记：后台会话失败/结束不能误关当前会话的发送状态 */
+  const syncActiveStreamingFlag = () => {
+    const activeId = activeConversationIdRef.current
+    const active = !!activeId && Array.from(streamStatesRef.current.values())
+      .some(s => s.conversationId === activeId && s.isStreaming)
+    setIsStreaming(active)
+    if (!active) isStreamingRef.current = false
+  }
+
+  const sendMessage = async (
+    convId: string,
+    content: string,
+    images?: string[],
+    models?: Array<{ providerId: string; modelId: string }>,
+    options?: {
+      highPermission?: boolean
+      /** 后台续发队列时按目标会话的配置发送，避免串用当前激活会话的资料库/执行模式/模型 */
+      collectionIds?: string[]
+      minimalMode?: boolean
+      execModel?: { providerId: string; modelId?: string }
+    },
+  ) => {
     const targetConvId = convId || activeConversationIdRef.current
     if (!targetConvId) return
 
@@ -1656,10 +1689,10 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
             model_id: sel.modelId,
             messages: messageHistory,
             use_skills: true,
-            collection_ids: selectedCollectionIds,
+            collection_ids: options?.collectionIds ?? selectedCollectionIds,
             enable_thinking: enableThinking,
             conversation_id: targetConvId,
-            minimal_mode: minimalMode,
+            minimal_mode: options?.minimalMode ?? minimalMode,
             high_permission: highPermission,
           })
 
@@ -1671,8 +1704,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
           finalizeFailedStreamStart(targetConvId, assistantMessageId, err)
           const anyStreaming = Array.from(streamStatesRef.current.values()).some(s => s.conversationId === targetConvId && s.isStreaming)
           if (!anyStreaming) {
-            setIsStreaming(false)
-            isStreamingRef.current = false
+            syncActiveStreamingFlag()
           }
         }
       }
@@ -1685,7 +1717,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
         setComparisonMessageIds(assistantIds)
       }
     } else {
-      const { providerId, modelId } = resolveExecModel()
+      const { providerId, modelId } = options?.execModel ?? resolveExecModel()
       if (!providerId) {
         message.warning(t('workbench.noLlmProvider'))
         return
@@ -1730,10 +1762,10 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
           model_id: modelId,
           messages: messageHistory,
           use_skills: true,
-          collection_ids: selectedCollectionIds,
+          collection_ids: options?.collectionIds ?? selectedCollectionIds,
           enable_thinking: enableThinking,
           conversation_id: targetConvId,
-          minimal_mode: minimalMode,
+          minimal_mode: options?.minimalMode ?? minimalMode,
           high_permission: highPermission,
         })
 
@@ -1743,11 +1775,43 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
       } catch (err) {
         streamState.isStreaming = false
         finalizeFailedStreamStart(targetConvId, assistantMessageId, err)
-        setIsStreaming(false)
-        isStreamingRef.current = false
+        syncActiveStreamingFlag()
       }
     }
   }
+
+  /**
+   * 续发某会话的待发送队列：该会话回复结束时即使用户已切到其他任务也要自动发出，
+   * 按目标会话自己的模型/资料库/执行模式发送，避免串用当前激活会话的配置。
+   */
+  const flushQueuedForConversation = (convId: string) => {
+    // 归属其他员工的会话由其对应的员工上下文续发，这里不越权发送
+    if (_conversationOwner.get(convId) !== id) return
+    const hasActiveStream = Array.from(streamStatesRef.current.values())
+      .some(s => s.conversationId === convId && s.isStreaming)
+    if (hasActiveStream) return
+    const next = getChatQueue(convId)[0]
+    if (!next) return
+
+    const convData = allConversations.find(c => c.id === convId)
+    const bound = _persistentDefaultModels.get(convId) || parseConvDefaultModel(convData)
+    const execModel = {
+      providerId: bound?.providerId || selectedLlmProviderId || providers[0]?.id || '',
+      modelId: bound?.modelId || selectedLlmModelId || undefined,
+    }
+    // 无法确定模型时保留队列，等用户回到该会话时由输入框续发
+    if (next.models.length === 0 && !execModel.providerId) return
+
+    const item = takeChatMessage(convId)
+    if (!item) return
+    void sendMessage(convId, item.content, item.images, item.models, {
+      highPermission: !!item.options?.highPermission,
+      collectionIds: _persistentCollectionIds.get(convId) ?? (convData ? parseConvCollectionIds(convData) : undefined),
+      minimalMode: convData ? !!(convData as any).minimal_mode : undefined,
+      execModel,
+    })
+  }
+  flushQueuedRef.current = flushQueuedForConversation
 
   const handleCopy = async (content: string) => {
     try {

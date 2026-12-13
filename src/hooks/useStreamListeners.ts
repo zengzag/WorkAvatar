@@ -26,6 +26,8 @@ export interface StreamListenerDeps {
   setIsStreaming: (v: boolean) => void
   isStreamingRef: React.MutableRefObject<boolean>
   updateConvLastMessageAt: (convId: string, timestamp: number) => void
+  /** 某会话的所有流式回复均已结束（完成或出错），用于续发该会话的待发送队列 */
+  onConversationSettled?: (convId: string) => void
   onContextStats?: (convId: string, stats: any) => void
 }
 
@@ -50,6 +52,7 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
 
     const {
       streamStatesRef,
+      activeConversationIdRef,
       activeConvIdStorageKey,
       updateConvMessages,
       setIsStreaming,
@@ -58,6 +61,18 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
     } = depsRef.current
 
     const tt = tRef.current
+
+    /**
+     * 按当前激活会话重算流式状态：后台任务的流结束不能误关当前会话的发送/停止状态，
+     * 否则当前会话的待发送队列会在其回复仍在进行时被提前触发。
+     */
+    const syncActiveStreaming = () => {
+      const activeId = activeConversationIdRef.current
+      const active = !!activeId && Array.from(streamStatesRef.current.values())
+        .some(s => s.conversationId === activeId && s.isStreaming)
+      setIsStreaming(active)
+      if (!active) isStreamingRef.current = false
+    }
 
     /**
      * 目标 assistant 消息可能因渲染进程重建、缓存被替换或会话重新加载而缺失。
@@ -983,12 +998,13 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
 
       const anyStreaming = Array.from(streamStatesRef.current.values()).some(s => s.conversationId === streamState.conversationId && s.isStreaming)
       if (!anyStreaming) {
-        setIsStreaming(false)
-        isStreamingRef.current = false
+        syncActiveStreaming()
         if (activeConvIdStorageKey && localStorage.getItem(activeConvIdStorageKey) === streamState.conversationId) {
           localStorage.removeItem(activeConvIdStorageKey)
         }
         updateConvLastMessageAt(streamState.conversationId, doneLastMsgTime)
+        // 该会话回复已结束：续发其待发送队列（会话不在前台时同样需要自动发送）
+        depsRef.current.onConversationSettled?.(streamState.conversationId)
       }
 
       if (metadata?.contextStats) {
@@ -1086,12 +1102,13 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
 
       const anyStreaming = Array.from(streamStatesRef.current.values()).some(s => s.conversationId === streamState.conversationId && s.isStreaming)
       if (!anyStreaming) {
-        setIsStreaming(false)
-        isStreamingRef.current = false
+        syncActiveStreaming()
         if (activeConvIdStorageKey && localStorage.getItem(activeConvIdStorageKey) === streamState.conversationId) {
           localStorage.removeItem(activeConvIdStorageKey)
         }
         updateConvLastMessageAt(streamState.conversationId, Math.floor(Date.now() / 1000))
+        // 出错同样视为本轮结束：继续发送排队消息
+        depsRef.current.onConversationSettled?.(streamState.conversationId)
       }
     })
 
