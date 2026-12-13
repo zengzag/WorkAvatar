@@ -43,6 +43,12 @@ export interface DataAccessDeps {
   settings: {
     get(key: string): unknown
   }
+  /** 会话变更通知（宿主注入：广播 conversation:changed 供任务列表等窗口实时刷新） */
+  onConversationChanged?: (payload: {
+    id: string
+    action: 'create' | 'update' | 'delete'
+    last_message_at?: number
+  }) => void
 }
 
 /** 敏感字段剥离：llmProviders 返回前移除 api_key */
@@ -139,6 +145,8 @@ export function createDataAccessService(deps: DataAccessDeps) {
                 payload.minimalMode as boolean | undefined,
                 payload.parentConversationId as string | undefined,
               )
+              const id = (conv as { id?: string } | null)?.id
+              if (id) deps.onConversationChanged?.({ id, action: 'create' })
               return conv as T
             }
             case 'update': {
@@ -146,12 +154,22 @@ export function createDataAccessService(deps: DataAccessDeps) {
               if (!id) throw new Error('更新 conversation 需要 id')
               const { id: _id, ...data } = payload
               deps.workspace.updateConversation(id, data)
+              // 与 IPC handler 保持一致：只有影响任务列表展示的字段变更才广播
+              if (data.title !== undefined || data.last_message_at !== undefined || data.employee_id !== undefined) {
+                deps.onConversationChanged?.({
+                  id,
+                  action: 'update',
+                  ...(typeof data.last_message_at === 'number' ? { last_message_at: data.last_message_at } : {}),
+                })
+              }
               return undefined as T
             }
             case 'delete': {
               const id = String(payload.id ?? '')
               if (!id) throw new Error('删除 conversation 需要 id')
-              return deps.workspace.deleteConversation(id) as T
+              const result = deps.workspace.deleteConversation(id) as T
+              deps.onConversationChanged?.({ id, action: 'delete' })
+              return result
             }
             default:
               throw new Error(`不支持的 conversation 操作: ${op}`)

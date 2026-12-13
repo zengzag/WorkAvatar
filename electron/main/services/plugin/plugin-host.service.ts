@@ -9,6 +9,7 @@ import { startupMark } from '../startup-timer'
 import DatabaseService from '../database.service'
 import mainUiI18n from '../ui-i18n.service'
 import { IPC_CHANNELS } from '../../../shared/ipc-channels'
+import { broadcastToRenderers } from '../../ipc/_shared'
 import { PLUGIN_PACKAGE_EXT } from '../../../shared/channels/plugin'
 import type {
   PluginEventPayload,
@@ -962,6 +963,8 @@ class PluginHostService {
         settings: {
           get: (key) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value,
         },
+        // 插件创建/更新/删除 conversation 后广播给渲染端，任务列表等窗口无需重启即可刷新
+        onConversationChanged: (payload) => broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, payload),
       })
     }
 
