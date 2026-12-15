@@ -68,7 +68,7 @@ const AppWithTheme: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   const themeConfig = useMemo(
     () => {
       const isDark = effectiveTheme === 'dark'
-      const accent = isDark ? '#4096ff' : '#1677ff'
+      const accent = isDark ? '#6c8cff' : '#3b5bdb'
       return {
         algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
         token: {
@@ -77,26 +77,30 @@ const AppWithTheme: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           fontSizeLG: FONT_SIZE_LG_MAP[fontSizeLevel],
           fontFamily:
             '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif',
-          borderRadius: 7,
-          borderRadiusLG: 10,
-          borderRadiusSM: 5,
-          borderRadiusXS: 3,
+          borderRadius: 8,
+          borderRadiusLG: 12,
+          borderRadiusSM: 6,
+          borderRadiusXS: 4,
           wireframe: false,
-          controlHeight: 30,
-          controlHeightSM: 26,
-          controlHeightLG: 36,
+          controlHeight: 32,
+          controlHeightSM: 28,
+          controlHeightLG: 38,
           borderWidth: 1,
 
           colorPrimary: accent,
-          colorInfo: accent,
+          colorInfo: isDark ? '#8aa4ff' : accent,
           colorLink: accent,
           colorTextLightSolid: '#ffffff',
-          colorSuccess: isDark ? '#3fb950' : '#1a7f37',
-          colorWarning: isDark ? '#d29922' : '#9a6700',
-          colorError: isDark ? '#f85149' : '#cf222e',
+          colorSuccess: isDark ? '#56d364' : '#1a7f37',
+          colorWarning: isDark ? '#e3b341' : '#9a6700',
+          colorError: isDark ? '#ff7b72' : '#cf222e',
           // 自定义的语义色为低饱和深色，antd 据此推导出的浅色底/边框会发灰发脏，
           // 亮色下需显式给回干净的浅色底（Tag、Alert 等状态色容器共用）
-          ...(isDark ? {} : {
+          ...(isDark ? {
+            // 暗色下选中项底色若偏亮，叠在上面的主色文字对比度不足，压低底色透明度
+            colorPrimaryBg: 'rgba(108, 140, 255, 0.14)',
+            colorPrimaryBgHover: 'rgba(108, 140, 255, 0.2)',
+          } : {
             colorSuccessBg: '#e8f5ec',
             colorSuccessBorder: '#b7dfc3',
             colorWarningBg: '#fdf4e3',
@@ -105,15 +109,15 @@ const AppWithTheme: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             colorErrorBorder: '#f6c9c6',
           }),
 
-          colorBgLayout: isDark ? '#07090d' : '#e9eef7',
+          colorBgLayout: isDark ? '#07090d' : '#eaedf6',
           colorBgContainer: isDark ? '#0f1218' : '#ffffff',
           colorBgElevated: isDark ? '#141925' : '#ffffff',
           colorBorder: isDark ? '#2a3342' : '#dfe6f0',
-          colorBorderSecondary: isDark ? '#1e2533' : '#edf1f7',
+          colorBorderSecondary: isDark ? '#1e2533' : '#e8edf6',
           colorText: isDark ? '#e9eef8' : '#101828',
-          colorTextSecondary: isDark ? '#a7b1c2' : '#4a5568',
-          colorTextTertiary: isDark ? '#7e8a9d' : '#667085',
-          colorTextQuaternary: isDark ? '#6b7689' : '#98a2b3',
+          colorTextSecondary: isDark ? '#b9c3d4' : '#4a5568',
+          colorTextTertiary: isDark ? '#9aa5b8' : '#5b6779',
+          colorTextQuaternary: isDark ? '#8791a4' : '#667085',
           colorFillQuaternary: isDark ? 'rgba(255,255,255,.03)' : 'rgba(16,24,40,.03)',
           colorFillTertiary: isDark ? 'rgba(255,255,255,.055)' : 'rgba(16,24,40,.05)',
           colorFillSecondary: isDark ? 'rgba(255,255,255,.08)' : 'rgba(16,24,40,.07)',
@@ -150,7 +154,7 @@ const AppWithTheme: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             cellPaddingBlock: 9,
             cellPaddingInline: 12,
             headerBg: isDark ? '#12161f' : '#fafcff',
-            headerColor: isDark ? '#7e8a9d' : '#667085',
+            headerColor: isDark ? '#9aa5b8' : '#667085',
             headerSplitColor: 'transparent',
             rowHoverBg: isDark ? 'rgba(255,255,255,.04)' : 'rgba(16,24,40,.03)',
           },
@@ -166,19 +170,19 @@ const AppWithTheme: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             itemSelectedColor: accent,
           },
           Button: {
-            controlHeight: 30,
-            controlHeightSM: 26,
-            controlHeightLG: 36,
+            controlHeight: 32,
+            controlHeightSM: 28,
+            controlHeightLG: 38,
             paddingInline: 12,
             fontWeight: 500,
           },
           Input: {
-            controlHeight: 30,
-            controlHeightSM: 26,
+            controlHeight: 32,
+            controlHeightSM: 28,
           },
           Select: {
-            controlHeight: 30,
-            controlHeightSM: 26,
+            controlHeight: 32,
+            controlHeightSM: 28,
           },
           Segmented: {
             itemSelectedBg: isDark ? '#1a2130' : '#ffffff',

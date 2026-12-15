@@ -161,7 +161,7 @@ const GlobalSearchBox: React.FC<GlobalSearchBoxProps> = ({
             key={i}
             style={{
               background: token.colorPrimaryBg,
-              color: token.colorPrimary,
+              color: 'var(--wa-accent-ink)',
               padding: '0 2px',
               borderRadius: 2,
               fontWeight: 500,

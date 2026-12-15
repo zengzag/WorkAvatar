@@ -5,24 +5,29 @@
  */
 
 :root {
-  --wa-bg: #e9eef7;
+  --wa-bg: #eaedf6;
   --wa-panel: #ffffff;
-  --wa-panel-2: #f7f9fd;
-  --wa-panel-3: #eaeff7;
-  --wa-line: #dbe3ef;
-  --wa-line-2: #e9eef6;
+  --wa-panel-2: #f6f8fc;
+  --wa-panel-3: #eaeef7;
+  --wa-line: #d9e1ee;
+  --wa-line-2: #e7ecf5;
 
   --wa-ink: #0f1729;
   --wa-ink-2: #4a5568;
-  --wa-ink-3: #667085;
-  --wa-ink-4: #98a2b3;
+  --wa-ink-3: #5b6779;
+  --wa-ink-4: #667085;
 
-  --wa-accent: #1677ff;
-  --wa-accent-hover: #3d8bff;
-  --wa-accent-soft: rgba(22, 119, 255, 0.09);
-  --wa-accent-line: rgba(22, 119, 255, 0.28);
+  --wa-accent: #3b5bdb;
+  --wa-accent-hover: #4c6ef5;
+  --wa-accent-ink: #3b5bdb;
+  --wa-accent-soft: rgba(59, 91, 219, 0.09);
+  --wa-accent-line: rgba(59, 91, 219, 0.28);
+  --wa-accent-strong: #3b5bdb;
+  --wa-accent-strong-hover: #4c6ef5;
+  --wa-accent-strong-active: #3451c7;
   --wa-danger: #cf222e;
   --wa-danger-hover: #dc3d43;
+  --wa-danger-text: #cf222e;
 
   /* ---- 液态玻璃材质（明色）：无色透明叠层 + 三道内侧高光边 ----
      色调全部来自背后的环境光，玻璃本身不染色，避免与背景色彩混成灰泥。 */
@@ -51,29 +56,29 @@
   --wa-raised-bg: #ffffff;
   --wa-raised-bg-hover: #ffffff;
   --wa-raised-border: rgba(22, 34, 64, 0.08);
-  --wa-raised-border-hover: rgba(22, 119, 255, 0.26);
+  --wa-raised-border-hover: rgba(59, 91, 219, 0.26);
   --wa-raised-shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 10px 22px -18px rgba(16, 24, 40, 0.28);
   --wa-raised-shadow-hover: 0 2px 4px rgba(16, 24, 40, 0.06), 0 16px 30px -22px rgba(16, 24, 40, 0.3);
 
-  /* 环境光：玻璃显现色彩的唯一来源，只做轻微不均匀，避免抢走正文注意力 */
-  --wa-mesh-violet: rgba(126, 92, 255, 0.09);
-  --wa-mesh-pink: rgba(255, 96, 170, 0.06);
-  --wa-mesh-cyan: rgba(38, 198, 224, 0.07);
-  --wa-mesh-blue: rgba(22, 119, 255, 0.055);
-  --wa-noise-opacity: 0.02;
+  /* 环境光：低饱和冷调光场，亮色下保持接近中性，避免背景泛粉发灰 */
+  --wa-mesh-violet: rgba(99, 102, 241, 0.045);
+  --wa-mesh-pink: rgba(214, 82, 150, 0.022);
+  --wa-mesh-cyan: rgba(14, 165, 233, 0.035);
+  --wa-mesh-blue: rgba(59, 91, 219, 0.035);
+  --wa-noise-opacity: 0.018;
 
-  --wa-user-bubble: linear-gradient(180deg, #dceafb, #cfdff8);
+  --wa-user-bubble: linear-gradient(180deg, #e3e9fb, #d8e0fa);
   --wa-card-bg: #ffffff;
-  --wa-code-bg: #f5f8fd;
-  --wa-selection: rgba(22, 119, 255, 0.18);
+  --wa-code-bg: #f4f7fd;
+  --wa-selection: rgba(59, 91, 219, 0.18);
   --wa-hover: rgba(16, 24, 40, 0.05);
-  --wa-focus: 0 0 0 2px rgba(22, 119, 255, 0.1);
+  --wa-focus: 0 0 0 2px rgba(59, 91, 219, 0.12);
 
-  --wa-radius: 7px;
   --wa-radius-sm: 6px;
+  --wa-radius: 8px;
   --wa-radius-md: 10px;
-  --wa-radius-lg: 16px;
-  --wa-radius-xl: 22px;
+  --wa-radius-lg: 14px;
+  --wa-radius-xl: 20px;
   --wa-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
   --wa-spring: cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -107,16 +112,21 @@ html.dark {
   --wa-line-2: #1e2533;
 
   --wa-ink: #e9eef8;
-  --wa-ink-2: #a7b1c2;
-  --wa-ink-3: #7e8a9d;
-  --wa-ink-4: #5b6478;
+  --wa-ink-2: #b9c3d4;
+  --wa-ink-3: #9aa5b8;
+  --wa-ink-4: #8791a4;
 
-  --wa-accent: #4096ff;
-  --wa-accent-hover: #69b1ff;
-  --wa-accent-soft: rgba(64, 150, 255, 0.14);
-  --wa-accent-line: rgba(64, 150, 255, 0.32);
+  --wa-accent: #6c8cff;
+  --wa-accent-hover: #8aa4ff;
+  --wa-accent-ink: #8aa4ff;
+  --wa-accent-soft: rgba(108, 140, 255, 0.16);
+  --wa-accent-line: rgba(108, 140, 255, 0.34);
+  --wa-accent-strong: #3d5af1;
+  --wa-accent-strong-hover: #4c6ef5;
+  --wa-accent-strong-active: #324ec7;
   --wa-danger: #c93c45;
   --wa-danger-hover: #d95059;
+  --wa-danger-text: #ff7b72;
 
   /* 暗色玻璃：同样是 6% 无色彩层，只把边光调亮——暗背景里边缘本身就是层次 */
   --wa-glass-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.04));
@@ -145,18 +155,18 @@ html.dark {
   --wa-raised-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 14px 30px -24px rgba(0, 0, 0, 0.9);
   --wa-raised-shadow-hover: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 18px 36px -24px rgba(0, 0, 0, 0.95);
 
-  --wa-mesh-violet: rgba(126, 92, 255, 0.13);
-  --wa-mesh-pink: rgba(255, 96, 170, 0.09);
-  --wa-mesh-cyan: rgba(38, 198, 224, 0.09);
-  --wa-mesh-blue: rgba(22, 119, 255, 0.1);
-  --wa-noise-opacity: 0.03;
+  --wa-mesh-violet: rgba(108, 140, 255, 0.10);
+  --wa-mesh-pink: rgba(190, 90, 160, 0.05);
+  --wa-mesh-cyan: rgba(56, 189, 248, 0.07);
+  --wa-mesh-blue: rgba(76, 110, 245, 0.075);
+  --wa-noise-opacity: 0.028;
 
-  --wa-user-bubble: linear-gradient(180deg, #1e3049, #17283e);
+  --wa-user-bubble: linear-gradient(180deg, #23304d, #1b2740);
   --wa-card-bg: #141925;
   --wa-code-bg: #0b0e14;
-  --wa-selection: rgba(64, 150, 255, 0.3);
+  --wa-selection: rgba(108, 140, 255, 0.3);
   --wa-hover: rgba(255, 255, 255, 0.055);
-  --wa-focus: 0 0 0 2px rgba(64, 150, 255, 0.14);
+  --wa-focus: 0 0 0 2px rgba(108, 140, 255, 0.16);
 
   --bg-primary: var(--wa-bg);
   --bg-secondary: var(--wa-panel);
@@ -312,7 +322,7 @@ html.dark {
 }
 
 .ant-btn.wa-icon-btn.is-active {
-  color: var(--wa-accent) !important;
+  color: var(--wa-accent-ink) !important;
   background: var(--wa-accent-soft) !important;
   border-color: var(--wa-accent-line);
 }
@@ -460,7 +470,7 @@ html.wa-secretary-window #root::after {
 .app-sider .ant-menu-item-selected,
 .app-sider .ant-menu-item-selected:hover {
   background: transparent !important;
-  color: var(--wa-accent) !important;
+  color: var(--wa-accent-ink) !important;
   box-shadow: none !important;
 }
 
@@ -659,19 +669,19 @@ html.dark .wa-approval-modal .ant-modal-mask {
 
 /* 暗色下主按钮用更深的蓝底 + 纯白文字，避免亮蓝底白字/浅蓝底深字看不清 */
 html.dark .ant-btn-primary:not(:disabled) {
-  background: #2b6fe8 !important;
+  background: var(--wa-accent-strong) !important;
   border-color: transparent !important;
   color: #fff !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 6px 16px -12px #2b6fe8 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 6px 16px -12px var(--wa-accent-strong) !important;
 }
 
 html.dark .ant-btn-primary:not(:disabled):hover {
-  background: #3f82f5 !important;
+  background: var(--wa-accent-strong-hover) !important;
   color: #fff !important;
 }
 
 html.dark .ant-btn-primary:not(:disabled):active {
-  background: #1f5fd0 !important;
+  background: var(--wa-accent-strong-active) !important;
   color: #fff !important;
 }
 
@@ -729,7 +739,7 @@ html.dark .ant-btn-primary.ant-btn-dangerous:not(:disabled):hover {
 }
 
 .ant-tabs .ant-tabs-tab:hover {
-  color: var(--wa-accent) !important;
+  color: var(--wa-accent-ink) !important;
 }
 
 /* 设置类抽屉的顶部 Tab：胶囊选中态，去掉下划线 */
@@ -753,7 +763,7 @@ html.dark .ant-btn-primary.ant-btn-dangerous:not(:disabled):hover {
 }
 
 .employee-settings-drawer .ant-tabs-tab-active .ant-tabs-tab-btn {
-  color: var(--wa-accent) !important;
+  color: var(--wa-accent-ink) !important;
 }
 
 .employee-settings-drawer .ant-tabs-ink-bar {
@@ -927,7 +937,7 @@ html.dark .ant-switch:hover:not(.ant-switch-disabled) {
 }
 
 html.dark .ant-switch.ant-switch-checked {
-  background: linear-gradient(180deg, #4a9dff, #2b6fe8) !important;
+  background: linear-gradient(180deg, var(--wa-accent-strong-hover), var(--wa-accent-strong)) !important;
 }
 
 .ant-switch .ant-switch-handle::before,
@@ -1184,7 +1194,7 @@ html.dark .wa-plugin-host > * {
 }
 
 .wa-settings-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
-  color: var(--wa-accent) !important;
+  color: var(--wa-accent-ink) !important;
 }
 
 .wa-settings-tabs .ant-tabs-ink-bar {
@@ -2065,6 +2075,60 @@ html.dark .wa-inline-approval {
   border-radius: 4px;
   padding: 1px 5px;
 }
+
+/* ---------- 暗色主题可读性兜底 ---------- */
+
+/* 预设色 Tag：antd 暗色算法推导出的文字色在深色底上偏暗，统一提亮到清晰可读 */
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-blue { color: #69b1ff; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-purple { color: #c58af9; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-green { color: #56d364; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-red { color: #ff7b72; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-orange { color: #ffa657; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-gold { color: #e3b341; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-yellow { color: #f2cc60; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-cyan { color: #5cdbd3; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-geekblue { color: #85a5ff; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-magenta { color: #ff85c0; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-volcano { color: #ff9c6e; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-lime { color: #b7eb8f; }
+html.dark .ant-tag:not(.ant-tag-disabled).ant-tag-processing { color: var(--wa-accent-ink); }
+
+/* 暗色下描边/文字型危险操作：沿用填充按钮的深红底色会看不清，改为更亮的警示红 */
+html.dark .ant-btn-dangerous:not(.ant-btn-primary):not(:disabled) {
+  color: var(--wa-danger-text) !important;
+}
+
+html.dark .ant-btn-default.ant-btn-dangerous:not(:disabled) {
+  border-color: color-mix(in srgb, var(--wa-danger-text) 42%, var(--wa-line));
+}
+
+html.dark .ant-btn-default.ant-btn-dangerous:not(:disabled):hover {
+  border-color: var(--wa-danger-text);
+  color: #ff9a94 !important;
+}
+
+/* 实心选中控件（分段单选 / 复选 / 单选）使用与主按钮一致的深蓝底，保证白色标记可读 */
+html.dark .ant-radio-group-solid .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled),
+html.dark .ant-checkbox-checked:not(.ant-checkbox-disabled) .ant-checkbox-inner,
+html.dark .ant-radio-checked:not(.ant-radio-disabled) .ant-radio-inner {
+  background: var(--wa-accent-strong) !important;
+  border-color: var(--wa-accent-strong) !important;
+}
+
+html.dark .ant-radio-group-solid .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
+  color: #fff !important;
+}
+
+html.dark .ant-radio-group-solid .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover {
+  background: var(--wa-accent-strong-hover) !important;
+  border-color: var(--wa-accent-strong-hover) !important;
+  color: #fff !important;
+}
+
+/* 插件内以 opacity 压低文字的提示/分隔符：暗色下叠加降低透明度会跌破可读阈值 */
+html.dark .notes-kbd-inline { opacity: 1; }
+html.dark .is-meta-sep { opacity: 0.8; }
+html.dark .is-ref-compact-meta { opacity: 1; }
 
 /* 减少动效偏好 */
 @media (prefers-reduced-motion: reduce) {
