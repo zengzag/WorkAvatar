@@ -203,8 +203,8 @@ const Settings: React.FC = () => {
         tabPlacement="start"
         style={{ flex: 1, minHeight: 0, height: '100%' }}
         tabBarStyle={{
-          width: 208,
-          minWidth: 208,
+          width: 196,
+          minWidth: 196,
           margin: 0,
           paddingTop: 0,
         }}

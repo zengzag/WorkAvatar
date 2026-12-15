@@ -55,7 +55,7 @@ const Employees: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | undefined>()
   const [searchQuery, setSearchQuery] = useState('')
-  const [viewMode, setViewMode] = useState<ViewMode>('list')
+  const [viewMode, setViewMode] = useState<ViewMode>('grid')
   const [profilesOpen, setProfilesOpen] = useState(false)
   /** 删除员工确认弹窗中的对话处理选择（供 onOk 读取最新值） */
   const deleteStateRef = useRef<DeleteConversationState>({ conversationAction: 'keep', transferToEmployeeId: undefined, deleteWorkspace: true })
@@ -339,23 +339,26 @@ const Employees: React.FC = () => {
     .emp-grid .emp-card:hover {
       transform: translateY(-2px);
       border-color: var(--wa-accent-line) !important;
-      box-shadow: var(--wa-glass-shadow), inset 0 1px 0 var(--wa-glass-rim-top) !important;
+      box-shadow: var(--wa-raised-shadow-hover), inset 0 1px 0 var(--wa-glass-rim-top) !important;
     }
     .emp-grid .emp-card .emp-card-actions {
-      opacity: 0.55;
+      opacity: 0.6;
       transition: opacity 0.15s var(--wa-ease);
     }
     .emp-grid .emp-card:hover .emp-card-actions {
       opacity: 1;
     }
     .emp-list-row {
-      border: 1px solid transparent;
-      border-radius: 10px;
-      transition: background 0.15s var(--wa-ease), border-color 0.15s var(--wa-ease);
+      border: 1px solid var(--wa-line-2);
+      border-radius: var(--wa-radius-md);
+      background: var(--wa-card-bg);
+      box-shadow: inset 0 1px 0 var(--wa-glass-rim-top);
+      transition: background 0.15s var(--wa-ease), border-color 0.15s var(--wa-ease), box-shadow 0.15s var(--wa-ease);
     }
     .emp-list-row:hover {
-      background: var(--wa-surface-inset) !important;
-      border-color: var(--wa-line-2) !important;
+      background: var(--wa-card-bg) !important;
+      border-color: var(--wa-accent-line) !important;
+      box-shadow: var(--wa-raised-shadow-hover);
     }
   `, [])
 
@@ -373,7 +376,7 @@ const Employees: React.FC = () => {
 
   /** 分组标题 + 组内员工卡片（grid/list 两视图） */
   const renderGroup = (group: EmployeeGroup) => (
-    <div key={group.key} style={{ marginBottom: 26 }}>
+    <div key={group.key} style={{ marginBottom: 22 }}>
       <div className="wa-section-heading">
         <span className="wa-section-heading-title">{group.title}</span>
         <span className="wa-section-heading-count">{group.employees.length}</span>
@@ -387,7 +390,7 @@ const Employees: React.FC = () => {
       {viewMode === 'grid' ? (
         <div className="emp-grid" style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))',
           gap: 12,
         }}>
           {group.employees.map((emp) => {
@@ -404,14 +407,14 @@ const Employees: React.FC = () => {
                 data-employee-name={emp.name}
                 onClick={() => handleCardClick(emp)}
                 style={{
-                  border: '1px solid var(--wa-glass-border)',
-                  borderRadius: 14,
+                  border: '1px solid var(--wa-line-2)',
+                  borderRadius: 'var(--wa-radius-lg)',
                   background: 'var(--wa-card-bg)',
-                  boxShadow: 'inset 0 1px 0 var(--wa-glass-rim-top)',
-                  padding: 16,
+                  boxShadow: 'var(--wa-raised-shadow), inset 0 1px 0 var(--wa-glass-rim-top)',
+                  padding: 15,
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 10,
+                  gap: 9,
                   cursor: 'pointer',
                   position: 'relative',
                 }}
@@ -429,13 +432,11 @@ const Employees: React.FC = () => {
                     shape="square"
                   />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <Text strong ellipsis style={{ fontSize: 14, display: 'block' }}>
+                    <Text strong ellipsis style={{ fontSize: 15, fontWeight: 600, display: 'block', lineHeight: 1.35 }}>
                       {emp.name}
                     </Text>
                     {badge && (
-                      <Text type="secondary" style={{ fontSize: 11 }}>
-                        {badge.label}
-                      </Text>
+                      <span className="wa-emp-badge">{badge.label}</span>
                     )}
                   </div>
                   <div className="emp-card-actions" style={{ flexShrink: 0 }}>
@@ -462,7 +463,7 @@ const Employees: React.FC = () => {
                 <Paragraph
                   type="secondary"
                   ellipsis={{ rows: 2 }}
-                  style={{ fontSize: 12.5, margin: 0, minHeight: 36, lineHeight: 1.6, color: 'var(--wa-ink-3)' }}
+                  style={{ fontSize: 13, margin: 0, minHeight: 40, lineHeight: 1.55, color: 'var(--wa-ink-3)' }}
                 >
                   {emp.description || t('common.noDescription', { defaultValue: '暂无描述' })}
                 </Paragraph>
@@ -474,8 +475,8 @@ const Employees: React.FC = () => {
                   gap: 12,
                   paddingTop: 9,
                   borderTop: '1px solid var(--wa-line-2)',
-                  fontSize: 11.5,
-                  color: 'var(--wa-ink-4)',
+                  fontSize: 12,
+                  color: 'var(--wa-ink-3)',
                 }}>
                   <Tooltip title={t('digitalEmployees.conversationCount', { count: convCount, defaultValue: '{{count}} 个对话' })}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -505,7 +506,7 @@ const Employees: React.FC = () => {
         </div>
       ) : (
         /* 列表视图 */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {group.employees.map((emp) => {
             const empStats = stats[emp.id]
             const convCount = empStats?.conversationCount ?? 0
@@ -523,7 +524,7 @@ const Employees: React.FC = () => {
                   display: 'flex',
                   alignItems: 'center',
                   gap: 12,
-                  padding: '9px 10px',
+                  padding: '11px 12px',
                   cursor: 'pointer',
                 }}
               >
@@ -534,21 +535,21 @@ const Employees: React.FC = () => {
                   avatarColor={emp.avatar_color}
                   avatarImage={emp.avatar_image}
                   source={emp.source}
-                  size={36}
+                  size={38}
                   shape="square"
                 />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Text strong ellipsis style={{ fontSize: 13 }}>
+                    <Text strong ellipsis style={{ fontSize: 14, fontWeight: 600 }}>
                       {emp.name}
                     </Text>
                     {badge && (
-                      <Text type="secondary" style={{ fontSize: 11, flexShrink: 0 }}>
+                      <Text type="secondary" className="wa-emp-badge" style={{ flexShrink: 0 }}>
                         {badge.label}
                       </Text>
                     )}
                   </div>
-                  <Text type="secondary" ellipsis style={{ fontSize: 12, display: 'block' }}>
+                  <Text type="secondary" ellipsis style={{ fontSize: 13, display: 'block', color: 'var(--wa-ink-3)', marginTop: 1 }}>
                     {emp.description || t('common.noDescription', { defaultValue: '暂无描述' })}
                   </Text>
                 </div>

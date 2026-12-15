@@ -78,11 +78,11 @@ const ICON_GLYPHS: Record<EmployeeAvatarIcon, AvatarIconGlyph> = {
 export const getEmployeeAvatarIconGlyph = (icon?: string | null): AvatarIconGlyph =>
   ICON_GLYPHS[icon as EmployeeAvatarIcon] || ICON_GLYPHS.robot
 
-/** 头像配色预设（也可通过取色器自定义任意颜色） */
+/** 头像配色预设：低饱和深色系，保证白色图标可读且不与主色/状态色争抢 */
 export const AVATAR_COLOR_PRESETS = [
-  '#1677ff', '#52c41a', '#faad14', '#fa8c16', '#eb2f96', '#722ed1',
-  '#13c2c2', '#f5222d', '#2f54eb', '#7cb305', '#08979c', '#d46b08',
-  '#c41d7f', '#531dab', '#5b8c00', '#fa541c',
+  '#3b5bdb', '#2b7d5d', '#a66a16', '#ad4a1c', '#a63e75', '#6146c7',
+  '#197878', '#b83442', '#4263eb', '#4a7a2e', '#8a6a1d', '#9c532b',
+  '#8140a0', '#4c5a70', '#2b6f8a', '#a84a3f',
 ]
 
 /** 自动配色只用前 8 色，保持历史员工颜色稳定 */
@@ -92,9 +92,9 @@ const DEFAULT_EMPLOYEE_ICON: EmployeeAvatarIcon = 'robot'
 
 /** 旧 avatar_type 预设 → 图标与配色（历史数据兼容） */
 const AVATAR_TYPE_PRESETS: Record<string, { icon: EmployeeAvatarIcon; color: string }> = {
-  business: { icon: 'user', color: '#52c41a' },
-  document: { icon: 'file', color: '#faad14' },
-  settings: { icon: 'setting', color: '#1677ff' },
+  business: { icon: 'user', color: '#2b7d5d' },
+  document: { icon: 'file', color: '#a66a16' },
+  settings: { icon: 'setting', color: '#3b5bdb' },
 }
 
 /** id 哈希 → 固定调色板：未设置颜色时按员工 id 自动配色，保证不同员工可区分 */
@@ -167,7 +167,7 @@ const EmployeeAvatar: React.FC<EmployeeAvatarProps> = ({
   active,
 }) => {
   const { token } = theme.useToken()
-  const borderRadius = shape === 'circle' ? '50%' : Math.round(size * 0.18)
+  const borderRadius = shape === 'circle' ? '50%' : Math.round(size * 0.24)
   const iconSize = Math.round(size * 0.5)
 
   const baseStyle: React.CSSProperties = {
@@ -182,7 +182,11 @@ const EmployeeAvatar: React.FC<EmployeeAvatarProps> = ({
 
   if (active) {
     return (
-      <div style={{ ...baseStyle, background: token.colorPrimary }}>
+      <div style={{
+        ...baseStyle,
+        background: `linear-gradient(145deg, color-mix(in srgb, ${token.colorPrimary} 82%, #fff), ${token.colorPrimary})`,
+        boxShadow: 'inset 0 1px 0 rgba(255,255,255,.28), inset 0 -1px 1px rgba(0,0,0,.14)',
+      }}>
         <CheckOutlined style={{ fontSize: iconSize, color: '#fff' }} />
       </div>
     )
@@ -207,7 +211,18 @@ const EmployeeAvatar: React.FC<EmployeeAvatarProps> = ({
     )
   }
 
-  return <div style={{ ...baseStyle, background: color, color: '#fff' }}>{renderEmployeeAvatarIcon(icon, iconSize)}</div>
+  return (
+    <div
+      style={{
+        ...baseStyle,
+        background: `linear-gradient(145deg, color-mix(in srgb, ${color} 82%, #fff) 0%, ${color} 56%, color-mix(in srgb, ${color} 84%, #000) 100%)`,
+        boxShadow: 'inset 0 1px 0 rgba(255,255,255,.3), inset 0 -1px 1px rgba(0,0,0,.16), 0 2px 6px -3px color-mix(in srgb, ' + color + ' 55%, transparent)',
+        color: '#fff',
+      }}
+    >
+      {renderEmployeeAvatarIcon(icon, iconSize)}
+    </div>
+  )
 }
 
 export default memo(EmployeeAvatar)

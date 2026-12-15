@@ -1346,7 +1346,7 @@ const ChatInput: React.FC<{
         size="small"
         style={{ background: token.colorFillQuaternary, borderRadius: 6 }}
       />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: token.colorTextTertiary }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: token.colorTextTertiary }}>
         <span>{t('workbench.selectedModelCount', { count: selectedModels.length, max: MAX_SELECTED_MODELS })}</span>
       </div>
       <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -1355,11 +1355,11 @@ const ChatInput: React.FC<{
           const isLocal = LOCAL_PROVIDERS.has(provider.provider_type)
           return (
             <div key={provider.id}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', fontSize: 11, fontWeight: 600, color: token.colorTextSecondary }}>
-                <RobotOutlined style={{ fontSize: 11, flexShrink: 0 }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', fontSize: 12, fontWeight: 600, color: token.colorTextSecondary }}>
+                <RobotOutlined style={{ fontSize: 12, flexShrink: 0 }} />
                 <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{provider.name}</span>
-                {isDomestic && <Tag color="red" style={{ fontSize: 8, lineHeight: '12px', padding: '0 2px', margin: 0 }}>{t('llmSelector.domestic')}</Tag>}
-                {isLocal && <Tag color="green" style={{ fontSize: 8, lineHeight: '12px', padding: '0 2px', margin: 0 }}>{t('llmSelector.local')}</Tag>}
+                {isDomestic && <Tag color="red" style={{ fontSize: 9, lineHeight: '14px', padding: '0 3px', margin: 0 }}>{t('llmSelector.domestic')}</Tag>}
+                {isLocal && <Tag color="green" style={{ fontSize: 9, lineHeight: '14px', padding: '0 3px', margin: 0 }}>{t('llmSelector.local')}</Tag>}
               </div>
               {models.map((model) => {
                 const selected = isModelSelected(provider.id, model.model)
@@ -1384,7 +1384,7 @@ const ChatInput: React.FC<{
                   >
                     <Checkbox checked={selected} style={{ pointerEvents: 'none' }} />
                     <span style={{ flex: 1, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{model.name}</span>
-                    {selected && <CheckOutlined style={{ fontSize: 11, color: token.colorPrimary }} />}
+                    {selected && <CheckOutlined style={{ fontSize: 11, color: 'var(--wa-accent-ink)' }} />}
                   </div>
                 )
               })}
@@ -1402,15 +1402,15 @@ const ChatInput: React.FC<{
 
   const collectionPickerContent = useMemo(() => (
     <div style={{ width: 280, maxHeight: 360, display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: token.colorTextTertiary }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: token.colorTextTertiary }}>
         <span>{t('workbench.selectedKbCount', { count: selectedCollectionIds.length })}</span>
         {allCollections.length > 0 && (
           <>
-            <Button type="link" size="small" style={{ fontSize: 11, padding: 0, height: 'auto' }}
+            <Button type="link" size="small" style={{ fontSize: 12, padding: 0, height: 'auto' }}
               onClick={() => onSelectedCollectionIdsChange(allCollections.map((c: any) => c.id))}>
               {t('common.selectAll')}
             </Button>
-            <Button type="link" size="small" style={{ fontSize: 11, padding: 0, height: 'auto' }}
+            <Button type="link" size="small" style={{ fontSize: 12, padding: 0, height: 'auto' }}
               onClick={() => onSelectedCollectionIdsChange([])}>
               {t('common.clearAll')}
             </Button>
@@ -1444,9 +1444,9 @@ const ChatInput: React.FC<{
               onMouseLeave={(e) => { if (!selected) e.currentTarget.style.background = selected ? token.colorPrimaryBg : 'transparent' }}
             >
               <Checkbox checked={selected} style={{ pointerEvents: 'none' }} />
-              <DatabaseOutlined style={{ fontSize: 12, color: token.colorPrimary }} />
+              <DatabaseOutlined style={{ fontSize: 12, color: 'var(--wa-accent-ink)' }} />
               <span style={{ flex: 1, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
-              {selected && <CheckOutlined style={{ fontSize: 11, color: token.colorPrimary }} />}
+              {selected && <CheckOutlined style={{ fontSize: 11, color: 'var(--wa-accent-ink)' }} />}
             </div>
           )
         })}
@@ -1508,11 +1508,12 @@ const ChatInput: React.FC<{
         onClick={onThinkingChange && !thinkingCapability.effortSupported
           ? () => onThinkingChange(enableThinking ? false : 'high')
           : undefined}
+        className="wa-composer-tool"
         style={{
           color: token.colorTextSecondary,
-          padding: '0 2px', height: 22, minWidth: 22, borderRadius: 6,
+          padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8,
         }}>
-        {enableThinking ? <BulbFilled style={{ fontSize: 12 }} /> : <BulbOutlined style={{ fontSize: 12 }} />}
+        {enableThinking ? <BulbFilled style={{ fontSize: 13 }} /> : <BulbOutlined style={{ fontSize: 13 }} />}
       </Button>
     </Tooltip>
   )
@@ -1550,11 +1551,11 @@ const ChatInput: React.FC<{
           const isLocal = LOCAL_PROVIDERS.has(provider.provider_type)
           return (
             <div key={provider.id}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', fontSize: 11, fontWeight: 600, color: token.colorTextSecondary }}>
-                <RobotOutlined style={{ fontSize: 11, flexShrink: 0 }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', fontSize: 12, fontWeight: 600, color: token.colorTextSecondary }}>
+                <RobotOutlined style={{ fontSize: 12, flexShrink: 0 }} />
                 <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{provider.name}</span>
-                {isDomestic && <Tag color="red" style={{ fontSize: 8, lineHeight: '12px', padding: '0 2px', margin: 0 }}>{t('llmSelector.domestic')}</Tag>}
-                {isLocal && <Tag color="green" style={{ fontSize: 8, lineHeight: '12px', padding: '0 2px', margin: 0 }}>{t('llmSelector.local')}</Tag>}
+                {isDomestic && <Tag color="red" style={{ fontSize: 9, lineHeight: '14px', padding: '0 3px', margin: 0 }}>{t('llmSelector.domestic')}</Tag>}
+                {isLocal && <Tag color="green" style={{ fontSize: 9, lineHeight: '14px', padding: '0 3px', margin: 0 }}>{t('llmSelector.local')}</Tag>}
               </div>
               {models.map((model) => {
                 const selected = defaultProviderId === provider.id && defaultModelId === model.model
@@ -1580,7 +1581,7 @@ const ChatInput: React.FC<{
                     onMouseEnter={(e) => { if (!selected) e.currentTarget.style.background = token.colorBgTextHover }}
                     onMouseLeave={(e) => { if (!selected) e.currentTarget.style.background = selected ? token.colorPrimaryBg : 'transparent' }}
                   >
-                    {selected ? <CheckOutlined style={{ fontSize: 11, color: token.colorPrimary }} /> : <div style={{ width: 11 }} />}
+                    {selected ? <CheckOutlined style={{ fontSize: 11, color: 'var(--wa-accent-ink)' }} /> : <div style={{ width: 11 }} />}
                     <span style={{ flex: 1, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{model.name}</span>
                   </div>
                 )
@@ -1634,11 +1635,11 @@ const ChatInput: React.FC<{
   /** 选择器触发器样式：玻璃胶囊，展开/悬停时加深底色 */
   const selectorTriggerStyle = (open: boolean): React.CSSProperties => ({
     display: 'inline-flex', alignItems: 'center', gap: 6,
-    padding: '3px 9px', borderRadius: 999, maxWidth: 200, minWidth: 0,
+    padding: '4px 10px', borderRadius: 999, maxWidth: 200, minWidth: 0,
     border: '1px solid transparent', background: open ? 'var(--wa-surface-inset-hover)' : 'transparent',
-    color: open ? token.colorPrimary : 'var(--wa-ink-2)',
+    color: open ? 'var(--wa-accent-ink)' : 'var(--wa-ink-2)',
     cursor: 'pointer', userSelect: 'none', fontFamily: 'inherit',
-    fontSize: 12.5, lineHeight: '18px',
+    fontSize: 13, lineHeight: '18px',
     transition: 'background 0.15s ease, color 0.15s ease',
   })
 
@@ -1714,7 +1715,7 @@ const ChatInput: React.FC<{
     ]
     return (
       <div style={{ width: 208, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <div style={{ padding: '2px 8px 6px', fontSize: 11, color: token.colorTextQuaternary }}>
+        <div style={{ padding: '2px 8px 6px', fontSize: 12, color: token.colorTextTertiary }}>
           {t('workbench.executionMode')}
         </div>
         {options.map(opt => {
@@ -1738,12 +1739,12 @@ const ChatInput: React.FC<{
               onMouseEnter={(e) => { if (!opt.disabled && !selected) e.currentTarget.style.background = token.colorBgTextHover }}
               onMouseLeave={(e) => { e.currentTarget.style.background = selected ? token.colorPrimaryBg : 'transparent' }}
             >
-              <span style={{ fontSize: 13, marginTop: 2, color: selected ? token.colorPrimary : token.colorTextSecondary }}>{opt.icon}</span>
+              <span style={{ fontSize: 13, marginTop: 2, color: selected ? 'var(--wa-accent-ink)' : token.colorTextSecondary }}>{opt.icon}</span>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12, fontWeight: 500, color: selected ? token.colorPrimary : token.colorText }}>{opt.title}</div>
-                <div style={{ fontSize: 11, lineHeight: 1.5, color: token.colorTextTertiary }}>{opt.desc}</div>
+                <div style={{ fontSize: 12, fontWeight: 500, color: selected ? 'var(--wa-accent-ink)' : token.colorText }}>{opt.title}</div>
+                <div style={{ fontSize: 12, lineHeight: 1.5, color: selected ? 'var(--wa-ink-2)' : token.colorTextTertiary }}>{opt.desc}</div>
               </div>
-              {selected && <CheckOutlined style={{ fontSize: 11, marginTop: 3, color: token.colorPrimary }} />}
+              {selected && <CheckOutlined style={{ fontSize: 11, marginTop: 3, color: 'var(--wa-accent-ink)' }} />}
             </div>
           )
         })}
@@ -1799,7 +1800,7 @@ const ChatInput: React.FC<{
                             padding: '7px 8px', borderRadius: 6, cursor: 'pointer',
                             fontSize: 13,
                             background: selected ? token.colorPrimaryBg : 'transparent',
-                            color: selected ? token.colorPrimary : token.colorText,
+                            color: selected ? 'var(--wa-accent-ink)' : token.colorText,
                             transition: 'background 0.15s',
                           }}
                           onMouseEnter={(e) => { if (!selected) e.currentTarget.style.background = token.colorBgTextHover }}
@@ -1818,7 +1819,7 @@ const ChatInput: React.FC<{
                       style={{
                         display: 'flex', alignItems: 'center', gap: 10,
                         padding: '7px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 13,
-                        color: workspaceSelector.path ? token.colorText : token.colorPrimary,
+                        color: workspaceSelector.path ? token.colorText : 'var(--wa-accent-ink)',
                       }}
                       onMouseEnter={(e) => { e.currentTarget.style.background = token.colorBgTextHover }}
                       onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -1905,7 +1906,7 @@ const ChatInput: React.FC<{
                             padding: '7px 8px', borderRadius: 6, cursor: 'pointer',
                             fontSize: 13,
                             background: empActive ? token.colorPrimaryBg : 'transparent',
-                            color: empActive ? token.colorPrimary : token.colorText,
+                            color: empActive ? 'var(--wa-accent-ink)' : token.colorText,
                             transition: 'background 0.15s',
                           }}
                           onMouseEnter={(e) => { if (!empActive) e.currentTarget.style.background = token.colorBgTextHover }}
@@ -1995,7 +1996,7 @@ const ChatInput: React.FC<{
       {modelTags.length > 0 && (
         <div style={{ display: 'flex', gap: 6, padding: '4px 0 8px', flexWrap: 'wrap' }}>
           {modelTags.map(tag => (
-            <div key={tag.key} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 10px', borderRadius: 999, background: 'var(--wa-accent-soft)', border: '1px solid var(--wa-accent-line)', fontSize: 12, color: token.colorPrimary }}>
+            <div key={tag.key} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 10px', borderRadius: 999, background: 'var(--wa-accent-soft)', border: '1px solid var(--wa-accent-line)', fontSize: 12, color: 'var(--wa-accent-ink)' }}>
               <span>@</span>
               <span>{tag.providerName} / {tag.label}</span>
               <CloseOutlined style={{ fontSize: 10, cursor: 'pointer' }} onClick={() => onModelsChange(selectedModels.filter((_, i) => i !== tag.key))} />
@@ -2025,7 +2026,7 @@ const ChatInput: React.FC<{
               style={{ padding: '4px 10px', borderRadius: 6, background: token.colorBgTextHover, cursor: 'pointer', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6, border: `1px solid ${token.colorBorderSecondary}`, transition: 'all 0.2s' }}
               onMouseEnter={(e) => { e.currentTarget.style.borderColor = token.colorPrimary; e.currentTarget.style.background = token.colorPrimaryBg }}
               onMouseLeave={(e) => { e.currentTarget.style.borderColor = token.colorBorderSecondary; e.currentTarget.style.background = token.colorBgTextHover }}>
-              <Text strong style={{ fontSize: 12, color: token.colorPrimary }}>{cmd.label}</Text>
+              <Text strong style={{ fontSize: 12, color: 'var(--wa-accent-ink)' }}>{cmd.label}</Text>
             </div>
           ))}
         </div>
@@ -2178,7 +2179,7 @@ const ChatInput: React.FC<{
           })}
         </div>
       )}
-      <div className="wa-composer" style={{ position: 'relative', display: 'flex', gap: 10, alignItems: 'flex-end', borderRadius: 20, padding: '10px 10px 10px 16px', border: `1px solid ${isDragOver ? token.colorPrimary : 'var(--wa-glass-border)'}`, transition: 'border-color 0.2s, box-shadow 0.2s' }}
+      <div className="wa-composer" style={{ position: 'relative', display: 'flex', gap: 10, alignItems: 'flex-end', borderRadius: 'var(--wa-radius-xl)', padding: '10px 10px 10px 16px', border: `1px solid ${isDragOver ? token.colorPrimary : 'var(--wa-glass-border)'}`, transition: 'border-color 0.2s, box-shadow 0.2s' }}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -2276,7 +2277,7 @@ const ChatInput: React.FC<{
           )}
           {/* 插件视图注入点：对话输入框上方快捷建议区 */}
           <PluginViewSlot view="chat.quick" />
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingTop: 6, borderTop: '1px solid var(--wa-line-2)' }}>
+          <div className="wa-composer-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingTop: 6, borderTop: '1px solid var(--wa-line-2)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
               {!hideToolbar && (
                 <Popover
@@ -2290,29 +2291,31 @@ const ChatInput: React.FC<{
                 >
                   <Button type="text" size="small"
                     data-testid="chat-mode-trigger"
+                    className="wa-composer-tool"
                     title={`${modeLabel}\n${modeDesc}`}
                     icon={executionMode === 'pureChat'
-                      ? <MessageOutlined style={{ fontSize: 12 }} />
+                      ? <MessageOutlined style={{ fontSize: 13 }} />
                       : executionMode === 'fullAllow'
-                        ? <UnlockOutlined style={{ fontSize: 12 }} />
-                        : <SafetyOutlined style={{ fontSize: 12 }} />}
+                        ? <UnlockOutlined style={{ fontSize: 13 }} />
+                        : <SafetyOutlined style={{ fontSize: 13 }} />}
                     style={{
                       color: executionMode === 'pureChat'
                         ? token.colorPrimary
-                        : executionMode === 'fullAllow' ? token.colorWarning : token.colorTextQuaternary,
-                      padding: '0 8px', height: 24, gap: 5, borderRadius: 7,
+                        : executionMode === 'fullAllow' ? token.colorWarning : token.colorTextTertiary,
+                      padding: '0 8px', height: 28, gap: 5, borderRadius: 8,
                       background: executionMode === 'fullAllow' ? token.colorWarningBg : 'transparent',
                     }}>
-                    <span style={{ fontSize: 11 }}>{modeLabel}</span>
+                    <span style={{ fontSize: 12 }}>{modeLabel}</span>
                   </Button>
                 </Popover>
               )}
               {/* 统一的上传文件按钮（图片 + 普通文件二合一，按类型分流） */}
               <Tooltip title={t('workbench.attachFile')}>
-                <Button type="text" size="small" icon={<PaperClipOutlined style={{ fontSize: 12 }} />}
+                <Button type="text" size="small" icon={<PaperClipOutlined style={{ fontSize: 13 }} />}
                   data-testid="chat-attach"
+                  className="wa-composer-tool"
                   onClick={() => fileInputRef.current?.click()}
-                  style={{ color: token.colorTextQuaternary, padding: '0 2px', height: 24, minWidth: 24, borderRadius: 7 }} />
+                  style={{ color: token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }} />
               </Tooltip>
               {/* 插件视图注入点：对话输入框工具栏 */}
               <PluginViewSlot view="chat.toolbar" />
@@ -2330,8 +2333,9 @@ const ChatInput: React.FC<{
                     }}
                     open={showModelPicker}
                   >
-                    <Button type="text" size="small" icon={<SwapOutlined style={{ fontSize: 12 }} />}
-                      style={{ color: selectedModels.length > 0 ? token.colorPrimary : token.colorTextQuaternary, padding: '0 2px', height: 24, minWidth: 24, borderRadius: 7 }}
+                    <Button type="text" size="small" icon={<SwapOutlined style={{ fontSize: 13 }} />}
+                      className="wa-composer-tool"
+                      style={{ color: selectedModels.length > 0 ? token.colorPrimary : token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }}
                       title={t('workbench.compareModels')} />
                   </Popover>
                   <Popover
@@ -2343,14 +2347,16 @@ const ChatInput: React.FC<{
                     onOpenChange={setShowKbPicker}
                     open={showKbPicker}
                   >
-                    <Button type="text" size="small" icon={<DatabaseOutlined style={{ fontSize: 12 }} />}
-                      style={{ color: selectedCollectionIds.length > 0 ? token.colorPrimary : token.colorTextQuaternary, padding: '0 2px', height: 24, minWidth: 24, borderRadius: 7 }}
+                    <Button type="text" size="small" icon={<DatabaseOutlined style={{ fontSize: 13 }} />}
+                      className="wa-composer-tool"
+                      style={{ color: selectedCollectionIds.length > 0 ? token.colorPrimary : token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }}
                       title={t('workbench.knowledgeBase')} />
                   </Popover>
                   <Tooltip title={t('workbench.selectSkillToExecute')}>
                     <Dropdown menu={{ items: slashCommands.map(cmd => ({ key: cmd.key, label: <Text strong style={{ fontSize: 12 }}>{cmd.label}</Text>, onClick: () => handleSlashSelect(cmd) })) }} trigger={['click']}>
-                      <Button type="text" size="small" icon={<ToolOutlined style={{ fontSize: 12 }} />}
-                        style={{ color: token.colorTextQuaternary, padding: '0 2px', height: 24, minWidth: 24, borderRadius: 7 }} />
+                      <Button type="text" size="small" icon={<ToolOutlined style={{ fontSize: 13 }} />}
+                        className="wa-composer-tool"
+                        style={{ color: token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }} />
                     </Dropdown>
                   </Tooltip>
                 </>
@@ -2373,15 +2379,16 @@ const ChatInput: React.FC<{
                   <Button type="text" size="small"
                     title={defaultModelLabel || undefined}
                     data-testid="chat-model-trigger"
+                    className="wa-composer-tool"
                     style={{
                       color: token.colorTextSecondary,
-                      padding: '0 6px', height: 22, minWidth: 22, borderRadius: 6,
+                      padding: '0 8px', height: 28, minWidth: 28, borderRadius: 8,
                     }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', fontSize: 11 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', fontSize: 12 }}>
                       {defaultModelLabel ? (
                         <span style={{ maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{defaultModelLabel}</span>
                       ) : (
-                        <RobotOutlined style={{ fontSize: 11 }} />
+                        <RobotOutlined style={{ fontSize: 12 }} />
                       )}
                     </span>
                   </Button>

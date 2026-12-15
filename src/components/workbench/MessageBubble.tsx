@@ -215,7 +215,7 @@ const UserPathChip: React.FC<{ path: string }> = ({ path }) => {
         userSelect: 'none',
         background: hovered ? token.colorPrimaryBgHover : token.colorPrimaryBg,
         border: `1px solid ${hovered ? token.colorPrimaryBorderHover : token.colorPrimaryBorder}`,
-        color: token.colorPrimary,
+        color: 'var(--wa-accent-ink)',
         transition: 'background 0.15s ease, border-color 0.15s ease',
       }}
     >
@@ -237,7 +237,7 @@ const UserPathChip: React.FC<{ path: string }> = ({ path }) => {
           flexShrink: 0,
           borderRadius: 3,
           cursor: 'pointer',
-          color: revealHovered ? token.colorPrimary : token.colorTextTertiary,
+          color: revealHovered ? 'var(--wa-accent-ink)' : token.colorTextTertiary,
           background: revealHovered ? token.colorPrimaryBgHover : 'transparent',
           opacity: hovered ? 1 : 0,
           transition: 'opacity 0.15s ease, color 0.15s ease, background 0.15s ease',
@@ -282,7 +282,7 @@ const ContextUsageInline: React.FC<{
             loading={isCompacting}
             data-testid="context-compact"
             disabled={isCompacting || !onCompact}
-            style={{ fontSize: 12, height: 22, padding: '0 4px', color: token.colorText }}>
+            style={{ fontSize: 12, height: 24, padding: '0 6px', color: token.colorText }}>
             {t('workbench.compact', { defaultValue: '压缩' })}
           </Button>
         </div>
@@ -316,7 +316,7 @@ const ContextUsageInline: React.FC<{
             />
           )}
         </svg>
-        <Text style={{ fontSize: 11, color: percentColor, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+        <Text style={{ fontSize: 12, color: percentColor, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
           {percent}%
         </Text>
       </div>
@@ -670,20 +670,20 @@ const MessageBubble: React.FC<{
                       alignItems: 'center',
                       gap: 2,
                       padding: '0 4px',
-                      borderRadius: 4,
+                      borderRadius: 6,
                       background: token.colorBgTextHover,
-                      fontSize: 11,
+                      fontSize: 12,
                     }}
                   >
-                    <Button type="text" size="small" icon={<LeftOutlined style={{ fontSize: 9 }} />}
+                    <Button type="text" size="small" icon={<LeftOutlined style={{ fontSize: 10 }} />}
                       data-testid="message-branch-prev"
                       disabled={branchIndex === 0}
                       onClick={() => onSwitchBranch(msg.id, branchIndex - 1)}
-                      style={{ padding: '0 2px', minWidth: 16, height: 16 }} />
+                      style={{ padding: '0 2px', minWidth: 20, height: 22 }} />
                     <Text
                       data-testid="message-branch-label"
                       style={{
-                        fontSize: 11,
+                        fontSize: 12,
                         color: hasComparisonBranches ? token.colorPrimary : token.colorTextSecondary,
                         userSelect: 'none',
                         cursor: hasComparisonBranches ? 'pointer' : 'default',
@@ -692,11 +692,11 @@ const MessageBubble: React.FC<{
                     >
                       {branchIndex + 1}/{totalBranches}
                     </Text>
-                    <Button type="text" size="small" icon={<RightOutlined style={{ fontSize: 9 }} />}
+                    <Button type="text" size="small" icon={<RightOutlined style={{ fontSize: 10 }} />}
                       data-testid="message-branch-next"
                       disabled={branchIndex >= branchCount}
                       onClick={() => onSwitchBranch(msg.id, branchIndex + 1)}
-                      style={{ padding: '0 2px', minWidth: 16, height: 16 }} />
+                      style={{ padding: '0 2px', minWidth: 20, height: 22 }} />
                   </div>
                 )}
                 {copyText && (
@@ -764,7 +764,7 @@ const MessageBubble: React.FC<{
               flexWrap: 'wrap',
             }}>
                 {currentBranchModelLabel && (
-                  <span style={{ fontSize: 10.5, lineHeight: 1, color: token.colorTextTertiary }}>
+                  <span style={{ fontSize: 12, lineHeight: 1, color: token.colorTextTertiary }}>
                     {currentBranchModelLabel}
                   </span>
                 )}
@@ -776,7 +776,7 @@ const MessageBubble: React.FC<{
                     onCompact={onCompact}
                   />
                 )}
-                <Text style={{ fontSize: 11, color: token.colorTextTertiary, fontVariantNumeric: 'tabular-nums' }}>
+                <Text style={{ fontSize: 12, color: token.colorTextTertiary, fontVariantNumeric: 'tabular-nums' }}>
                   {formatMessageDateTime(msg.timestamp, t)}
                 </Text>
               </div>

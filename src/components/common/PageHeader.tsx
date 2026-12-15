@@ -36,11 +36,11 @@ const PageHeader: React.FC<PageHeaderProps> = ({ title, subTitle, onBack, extra,
             />
           )}
           <div>
-            <Title level={5} style={{ margin: 0, fontSize: 15, fontWeight: 650, letterSpacing: '-0.01em' }}>
+            <Title level={5} style={{ margin: 0, fontSize: 18, fontWeight: 650, letterSpacing: '-0.02em', lineHeight: 1.3 }}>
               {title}
             </Title>
             {subTitle && (
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
                 {subTitle}
               </Typography.Text>
             )}

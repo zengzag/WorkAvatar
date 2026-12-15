@@ -26,7 +26,7 @@ import {
   mergeToolIds,
 } from './creation-wizard'
 
-const { Text, Paragraph } = Typography
+const { Text } = Typography
 const { TextArea } = Input
 
 const CreationWizard: React.FC = () => {
@@ -523,11 +523,27 @@ const CreationWizard: React.FC = () => {
                 </Text>
               </>
             ) : !loading ? (
-              <div style={{ padding: '64px 0', textAlign: 'center' }}>
-                <RobotOutlined style={{ fontSize: 40, color: 'var(--wa-ink-4)' }} />
-                <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 8 }}>
-                  {t('creationWizard.resultEmpty')}
-                </Paragraph>
+              <div className="wa-plan-empty">
+                <div className="wa-plan-empty-hero">
+                  <div className="wa-plan-empty-icon"><RobotOutlined /></div>
+                  <div className="wa-plan-empty-title">{t('creationWizard.planEmptyTitle')}</div>
+                  <div className="wa-plan-empty-desc">{t('creationWizard.planEmptyDesc')}</div>
+                </div>
+                <div className="wa-plan-preview-list">
+                  {[
+                    { icon: <BulbOutlined />, title: t('creationWizard.planPreview1Title'), desc: t('creationWizard.planPreview1Desc') },
+                    { icon: <ThunderboltOutlined />, title: t('creationWizard.planPreview2Title'), desc: t('creationWizard.planPreview2Desc') },
+                    { icon: <FileAddOutlined />, title: t('creationWizard.planPreview3Title'), desc: t('creationWizard.planPreview3Desc') },
+                  ].map((item) => (
+                    <div key={item.title} className="wa-plan-preview-item">
+                      <span className="wa-plan-preview-icon">{item.icon}</span>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="wa-plan-preview-title">{item.title}</div>
+                        <div className="wa-plan-preview-desc">{item.desc}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
                 <Button type="link" onClick={handleManualEdit} data-testid="wizard-manual-edit">
                   {t('creationWizard.manualEdit')}
                 </Button>

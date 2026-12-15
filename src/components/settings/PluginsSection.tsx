@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { App, Button, Card, Empty, Popconfirm, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd'
+import { App, Button, Empty, Popconfirm, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd'
 import {
   DeleteOutlined,
   FolderOpenOutlined,
@@ -11,14 +11,6 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import type { PluginImportResult, PluginInfo } from '../../../electron/shared/channels/plugin'
 import PluginSettingsDrawer from './PluginSettingsDrawer'
-
-const STATUS_COLOR: Record<PluginInfo['status'], string> = {
-  active: 'success',
-  disabled: 'default',
-  invalid: 'error',
-  error: 'error',
-  pending: 'processing',
-}
 
 /**
  * 插件管理：全部插件统一为用户来源（dev 自动安装 / zip 导入 / 手动放入目录），同一套加载器。
@@ -122,11 +114,13 @@ const PluginsSection: React.FC = () => {
   }
 
   return (
-    <Card
-      style={{ maxWidth: 1080 }}
-      title={t('settings.tabPlugins')}
-      extra={
-        <Space>
+    <div className="wa-plugin-section">
+      <div className="wa-plugin-section-head">
+        <div style={{ minWidth: 0 }}>
+          <div className="wa-plugin-section-title">{t('settings.tabPlugins')}</div>
+          <div className="wa-plugin-section-hint">{t('settings.plugins.hint')}</div>
+        </div>
+        <Space size={8} wrap>
           <Button size="small" icon={<FolderOpenOutlined />} onClick={() => window.electronAPI.plugin.openPluginsDir()}>
             {t('settings.plugins.openDir')}
           </Button>
@@ -137,61 +131,35 @@ const PluginsSection: React.FC = () => {
             {t('settings.plugins.import')}
           </Button>
         </Space>
-      }
-    >
-      <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-        {t('settings.plugins.hint')}
-      </Typography.Text>
+      </div>
 
       <Spin spinning={loading}>
         {plugins.length === 0 ? (
           <Empty style={{ padding: '40px 0' }} description={t('settings.plugins.empty')} />
         ) : (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))',
-              gap: 10,
-              marginTop: 12,
-            }}
-          >
+          <div className="wa-plugin-grid">
             {plugins.map((plugin) => (
-              <Card
+              <div
                 key={plugin.id}
-                size="small"
+                className="wa-plugin-card"
                 data-testid="plugin-card"
                 data-plugin-id={plugin.id}
-                style={{ height: '100%', borderColor: 'var(--wa-line)', background: 'var(--wa-panel)' }}
-                styles={{ body: { display: 'flex', flexDirection: 'column', gap: 6, height: '100%', padding: 12 } }}
               >
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                      <span
-                        style={{
-                          fontWeight: 600,
-                          fontSize: 13.5,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {plugin.name}
-                      </span>
-                      <Tag color={STATUS_COLOR[plugin.status]} style={{ marginInlineEnd: 0, flexShrink: 0 }}>
-                        {t(`settings.plugins.status_${plugin.status}`)}
-                      </Tag>
+                <div className="wa-plugin-card-head">
+                  <div className="wa-plugin-card-title-wrap">
+                    <div className="wa-plugin-card-title-row">
+                      <span className="wa-plugin-card-title" title={plugin.name}>{plugin.name}</span>
                       {!plugin.hasRenderer && (
                         <Tooltip title={t('settings.plugins.headlessHint')}>
-                          <Tag style={{ marginInlineEnd: 0, flexShrink: 0 }}>{t('settings.plugins.headless')}</Tag>
+                          <Tag className="wa-plugin-headless-tag">{t('settings.plugins.headless')}</Tag>
                         </Tooltip>
                       )}
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--wa-ink-3)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {plugin.id} · v{plugin.version}
+                    <div className="wa-plugin-card-meta" title={`${plugin.id} · v${plugin.version}`}>
+                      v{plugin.version} · {plugin.id}
                     </div>
                   </div>
-                  <Space size={2} style={{ flexShrink: 0 }}>
+                  <div className="wa-plugin-card-controls">
                     <Switch
                       size="small"
                       data-testid="plugin-toggle"
@@ -203,7 +171,9 @@ const PluginsSection: React.FC = () => {
                         <Button
                           size="small"
                           type="text"
+                          className="wa-icon-btn"
                           icon={<SettingOutlined />}
+                          aria-label={t('settings.plugins.settingsAction')}
                           disabled={!plugin.hasSettings && !plugin.hasSettingsView}
                           onClick={() => openSettings(plugin)}
                         />
@@ -214,38 +184,35 @@ const PluginsSection: React.FC = () => {
                       onConfirm={() => handleDelete(plugin)}
                     >
                       <Tooltip title={t('common.delete')}>
-                        <Button size="small" type="text" danger icon={<DeleteOutlined />} />
+                        <Button
+                          size="small"
+                          type="text"
+                          className="wa-icon-btn"
+                          danger
+                          icon={<DeleteOutlined />}
+                          aria-label={t('common.delete')}
+                        />
                       </Tooltip>
                     </Popconfirm>
-                  </Space>
+                  </div>
                 </div>
 
-                <Typography.Paragraph
-                  type="secondary"
-                  style={{
-                    fontSize: 12,
-                    lineHeight: 1.5,
-                    marginBottom: 0,
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden',
-                  }}
-                >
+                <Typography.Paragraph className="wa-plugin-card-desc">
                   {plugin.description || t('settings.plugins.noDescription')}
                 </Typography.Paragraph>
 
-                {plugin.statusMessage && (plugin.status === 'error' || plugin.status === 'invalid') && (
-                  <Tooltip title={plugin.statusMessage}>
-                    <Typography.Text
-                      type="danger"
-                      style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                    >
-                      {plugin.statusMessage}
-                    </Typography.Text>
-                  </Tooltip>
-                )}
-              </Card>
+                <div className="wa-plugin-card-foot">
+                  <span className={`wa-plugin-status is-${plugin.status}`}>
+                    <span className="wa-plugin-status-dot" />
+                    {t(`settings.plugins.status_${plugin.status}`)}
+                  </span>
+                  {plugin.statusMessage && (plugin.status === 'error' || plugin.status === 'invalid') && (
+                    <Tooltip title={plugin.statusMessage}>
+                      <span className="wa-plugin-error">{plugin.statusMessage}</span>
+                    </Tooltip>
+                  )}
+                </div>
+              </div>
             ))}
           </div>
         )}
@@ -255,7 +222,7 @@ const PluginsSection: React.FC = () => {
         plugin={settingsPlugin}
         onClose={() => setSettingsPlugin(null)}
       />
-    </Card>
+    </div>
   )
 }
 

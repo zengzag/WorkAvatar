@@ -1304,7 +1304,7 @@ const Tasks: React.FC = () => {
               )}
               {statusTimeText && (
                 <>
-                  {statusEmployeeName && <span style={{ color: 'var(--wa-line)' }}>·</span>}
+                  {statusEmployeeName && <span style={{ color: 'var(--wa-ink-4)' }}>·</span>}
                   <span className="wa-topbar-meta wa-topbar-time" style={{ color: 'var(--wa-ink-4)' }}>{statusTimeText}</span>
                 </>
               )}

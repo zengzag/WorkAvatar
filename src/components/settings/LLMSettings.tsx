@@ -357,76 +357,6 @@ const LLMSettings: React.FC = () => {
     },
   ], [t, handleEditModel, handleDeleteModel])
 
-  const columns = useMemo(() => [
-    {
-      title: t('settings.providerName'),
-      dataIndex: 'name',
-      key: 'name',
-      width: 140,
-    },
-    {
-      title: t('settings.providerType'),
-      dataIndex: 'provider_type',
-      key: 'provider_type',
-      width: 140,
-      render: (type: string) => {
-        const group = getProviderTypeGroup(type)
-        const label = getProviderTypeLabel(type, t)
-        const groupTranslationMap: Record<string, string> = {
-          domestic: t('settings.providerGroupDomestic'),
-          local: t('settings.providerGroupLocal'),
-          international: t('settings.providerGroupInternational'),
-          other: t('settings.providerGroupOther'),
-        }
-        return (
-          <Space size={4}>
-            <Tag color={GROUP_COLOR_MAP[group] || 'default'} style={{ fontSize: 11 }}>{groupTranslationMap[group] || group}</Tag>
-            <span style={{ fontSize: 12 }}>{label}</span>
-          </Space>
-        )
-      },
-    },
-    {
-      title: t('settings.modelConfig'),
-      key: 'model_info',
-      render: (_: any, record: LLMProvider) => {
-        const allModels = parseModelsJson(record.models_json)
-        const chatCount = allModels.filter(m => (m.category || 'chat') === 'chat').length
-        const embeddingCount = allModels.filter(m => m.category === 'embedding').length
-        return (
-          <Space size={4} orientation="vertical" style={{ lineHeight: 1.4 }}>
-            {chatCount > 0 && <Text style={{ fontSize: 12 }}>{t('settings.modelCategory_chat')} {chatCount}</Text>}
-            {embeddingCount > 0 && <Text type="secondary" style={{ fontSize: 11 }}>{t('settings.modelCategory_embedding')} {embeddingCount}</Text>}
-            {chatCount === 0 && embeddingCount === 0 && <Text type="secondary" style={{ fontSize: 11 }}>{t('settings.noModels')}</Text>}
-          </Space>
-        )
-      },
-    },
-    {
-      title: t('common.edit'),
-      key: 'actions',
-      width: 200,
-      render: (_: any, record: LLMProvider) => (
-        <Space>
-          <Button
-            size="small"
-            icon={testingId === record.id ? <SyncOutlined spin /> : <ApiOutlined />}
-            onClick={() => handleTestConnection(record.id)}
-            loading={testingId === record.id}
-          >
-            {t('settings.testConnection')}
-          </Button>
-          <Button size="small" icon={<EditOutlined />} onClick={() => handleEdit(record)}>
-            {t('common.edit')}
-          </Button>
-          <Popconfirm title={t('common.confirmDelete')} onConfirm={() => handleDelete(record.id)}>
-            <Button size="small" danger icon={<DeleteOutlined />} />
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ], [t, testingId, handleTestConnection, handleEdit, handleDelete])
-
   const providerTypeOptions = useMemo(() => [
     {
       label: t('settings.localProviders'),
@@ -452,16 +382,82 @@ const LLMSettings: React.FC = () => {
           </Button>
         </div>
 
-        <Table
-          dataSource={providers}
-          columns={columns}
-          rowKey="id"
-          pagination={false}
-          scroll={{ y: 400 }}
-          locale={{ emptyText: t('settings.noProviders') }}
-          rowClassName={() => 'llm-provider-row'}
-          onRow={(record) => ({ 'data-testid': 'llm-provider-row', 'data-provider-id': record.id } as any)}
-        />
+        {providers.length === 0 ? (
+          <div className="wa-llm-empty">{t('settings.noProviders')}</div>
+        ) : (
+          <div className="wa-llm-list">
+            {providers.map((record) => {
+              const allModels = parseModelsJson(record.models_json)
+              const chatCount = allModels.filter(m => (m.category || 'chat') === 'chat').length
+              const embeddingCount = allModels.filter(m => m.category === 'embedding').length
+              const group = getProviderTypeGroup(record.provider_type)
+              const groupTranslationMap: Record<string, string> = {
+                domestic: t('settings.providerGroupDomestic'),
+                local: t('settings.providerGroupLocal'),
+                international: t('settings.providerGroupInternational'),
+                other: t('settings.providerGroupOther'),
+              }
+              return (
+                <div
+                  key={record.id}
+                  className="wa-llm-row"
+                  data-testid="llm-provider-row"
+                  data-provider-id={record.id}
+                >
+                  <div className="wa-llm-main">
+                    <div className="wa-llm-name-row">
+                      <span className="wa-llm-name" title={record.name}>{record.name}</span>
+                      <Tag color={GROUP_COLOR_MAP[group] || 'default'} className="wa-llm-group-tag">
+                        {groupTranslationMap[group] || group}
+                      </Tag>
+                    </div>
+                    <div className="wa-llm-sub" title={record.base_url}>
+                      <span>{getProviderTypeLabel(record.provider_type, t)}</span>
+                      {record.base_url && <><span className="wa-llm-sep">·</span><span className="wa-llm-url">{record.base_url}</span></>}
+                    </div>
+                  </div>
+                  <div className="wa-llm-models">
+                    {chatCount > 0 && (
+                      <span className="wa-llm-chip">{t('settings.modelCategory_chat')} {chatCount}</span>
+                    )}
+                    {embeddingCount > 0 && (
+                      <span className="wa-llm-chip is-muted">{t('settings.modelCategory_embedding')} {embeddingCount}</span>
+                    )}
+                    {chatCount === 0 && embeddingCount === 0 && (
+                      <span className="wa-llm-chip is-muted">{t('settings.noModels')}</span>
+                    )}
+                  </div>
+                  <div className="wa-llm-actions">
+                    <Button
+                      size="small"
+                      icon={testingId === record.id ? <SyncOutlined spin /> : <ApiOutlined />}
+                      onClick={() => handleTestConnection(record.id)}
+                      loading={testingId === record.id}
+                    >
+                      {t('settings.testConnection')}
+                    </Button>
+                    <Tooltip title={t('common.edit')}>
+                      <Button
+                        size="small"
+                        icon={<EditOutlined />}
+                        aria-label={t('common.edit')}
+                        onClick={() => handleEdit(record)}
+                      />
+                    </Tooltip>
+                    <Popconfirm title={t('common.confirmDelete')} onConfirm={() => handleDelete(record.id)}>
+                      <Button
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined />}
+                        aria-label={t('common.delete')}
+                      />
+                    </Popconfirm>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       <Modal
