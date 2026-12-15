@@ -2035,21 +2035,21 @@ html.dark .wa-inline-approval {
 }
 
 .wa-brand-mark {
-  width: 17px;
-  height: 17px;
-  border-radius: 5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   display: grid;
   place-items: center;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
-  color: var(--wa-bg);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--wa-ink) 86%, var(--wa-accent)), var(--wa-ink));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 10px -6px rgba(0, 0, 0, 0.5);
+  color: #fff;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--wa-accent) 82%, #fff), var(--wa-accent-strong));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 4px 10px -6px rgba(0, 0, 0, 0.45);
   letter-spacing: 0;
 }
 
 .wa-brand-name {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.02em;
   color: var(--wa-ink-2);

@@ -573,25 +573,26 @@ const Tasks: React.FC = () => {
   // 切换任务时清理预览标签，避免面板展示上一个任务的文件
   useEffect(() => { resetPanel() }, [activeConversationId, taskMode, resetPanel])
 
-  // 从数字员工"快速任务"跳转而来：?new=1&employee=<id> → 打开新任务模式并预选员工
+  // 外部入口跳转新建任务：?new=1[&employee=<id>] → 打开新任务模式并预选员工（未指定时沿用当前/首个可用员工）
   const appliedQueryRef = useRef<string | null>(null)
   useEffect(() => {
     const newParam = searchParams.get('new')
     const empId = searchParams.get('employee')
-    const key = `${newParam}|${empId}`
-    if (newParam === '1' && empId && key !== appliedQueryRef.current) {
-      if (employees.length > 0 && !employees.some(e => e.id === empId)) {
-        return // 员工尚未加载或不存在，等待下次触发
-      }
-      appliedQueryRef.current = key
-      setNewTaskEmployeeId(empId)
-      setCurrentEmployeeId(empId)
-      setTaskMode('new')
-      prevEmployeeLoadedRef.current = false
-      pendingSelectConvIdRef.current = null
-      clearActiveConversation()
+    const requestKey = searchParams.toString()
+    if (newParam !== '1' || requestKey === appliedQueryRef.current) return
+    if (empId && employees.length > 0 && !employees.some(e => e.id === empId)) {
+      return // 员工尚未加载或不存在，等待下次触发
     }
-  }, [searchParams, employees, clearActiveConversation])
+    const targetEmpId = empId || currentEmployeeId || employees[0]?.id
+    if (!targetEmpId) return
+    appliedQueryRef.current = requestKey
+    setNewTaskEmployeeId(targetEmpId)
+    setCurrentEmployeeId(targetEmpId)
+    setTaskMode('new')
+    prevEmployeeLoadedRef.current = false
+    pendingSelectConvIdRef.current = null
+    clearActiveConversation()
+  }, [searchParams, employees, currentEmployeeId, clearActiveConversation])
 
   // 已启用 skills
   const [availableSkills, setAvailableSkills] = useState<AvailableSkill[]>([])

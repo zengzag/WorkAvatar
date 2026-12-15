@@ -85,7 +85,7 @@ const TitleBar: React.FC = () => {
   }
 
   const dragStyle: React.CSSProperties = {
-    height: 34,
+    height: 38,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -93,7 +93,6 @@ const TitleBar: React.FC = () => {
     userSelect: 'none',
     ...({ WebkitAppRegion: 'drag' } as React.CSSProperties),
   }
-
   return (
     <div
       className="wa-titlebar"
