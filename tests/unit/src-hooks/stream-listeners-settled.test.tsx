@@ -104,6 +104,37 @@ beforeEach(() => {
 })
 
 describe('useStreamListeners 流式结束回调', () => {
+  it('LLM 完成后助手消息时间更新为完成时间', () => {
+    let result: any[] = []
+    const updateConvMessages = vi.fn((_convId: string, updater: (prev: any[]) => any[]) => {
+      result = updater([{
+        id: 'conv-a_assistant',
+        role: 'assistant',
+        content: 'hi',
+        timestamp: 1000,
+        isStreaming: true,
+        segments: [],
+      }])
+    })
+    const { deps, streamStatesRef, activeConversationIdRef } = buildDeps({ updateConvMessages })
+    activeConversationIdRef.current = 'conv-a'
+    streamStatesRef.current.set('s1', makeStreamState('conv-a'))
+
+    const probe = renderProbe(deps)
+    probe.setup()
+
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(5000)
+    try {
+      act(() => { doneHandler!({ sessionId: 's1' }) })
+    } finally {
+      nowSpy.mockRestore()
+    }
+
+    expect(result[0].timestamp).toBe(5000)
+    expect(result[0].isStreaming).toBe(false)
+    probe.unmount()
+  })
+
   it('会话回复结束后续发该会话的待发送队列', () => {
     const { deps, streamStatesRef, activeConversationIdRef, setIsStreaming, onConversationSettled } = buildDeps()
     activeConversationIdRef.current = 'conv-a'

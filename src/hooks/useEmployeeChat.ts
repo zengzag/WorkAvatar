@@ -425,6 +425,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
       if (m.id !== messageId) return m
       return {
         ...m,
+        timestamp: Date.now(),
         isStreaming: false,
         isError: true,
         segments: [...(m.segments || []), {

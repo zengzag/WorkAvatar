@@ -193,6 +193,7 @@ export const useGenericChat = ({ send, subscribe, persist, conversationId: exter
             }))
             const savedMsg: MessageWithThought = {
               ...assistantMsg,
+              timestamp: Date.now(),
               isStreaming: false,
               segments: segs,
               tokenUsage: event.metadata?.tokenUsage,
@@ -215,7 +216,7 @@ export const useGenericChat = ({ send, subscribe, persist, conversationId: exter
           updateMessages((prev) =>
             prev.map((m) =>
               m.id === streamState.assistantMessageId
-                ? { ...m, content: event.error, isStreaming: false, isError: true }
+                ? { ...m, timestamp: Date.now(), content: event.error, isStreaming: false, isError: true }
                 : m
             )
           )

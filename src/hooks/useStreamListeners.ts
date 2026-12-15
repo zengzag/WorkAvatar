@@ -974,6 +974,8 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           : (totalChars > 0 ? { totalChars } : undefined)
         const savedAssistantMsg: MessageWithThought = {
           ...assistantMsg,
+          // 消息底部展示完成时间，而非触发时间
+          timestamp: Date.now(),
           isStreaming: false,
           segments: segs,
           tokenUsage,
@@ -1034,6 +1036,7 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           }
           return {
             ...m,
+            timestamp: Date.now(),
             isStreaming: false,
             isError: true,
             // 原地重试所需：失败请求所在的 IPC 会话 + 该次请求开始时的段边界
