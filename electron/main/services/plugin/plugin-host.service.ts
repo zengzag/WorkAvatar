@@ -290,10 +290,9 @@ class PluginHostService {
       const devDir = this.getDevPluginSourceDir()
       if (fs.existsSync(devDir)) {
         scanDirs.push({ label: 'dev', dir: devDir })
-        // dev 模式额外把 plugins/examples/*（含 manifest.json 的示例插件）纳入开发源，
-        // 便于直接改动并调试参考模板插件；优先级在 plugins/* 之后、用户目录之前。
+        // 示例插件默认不进入常规开发/E2E 界面，需显式设置环境变量后再启用调试
         const examplesDir = path.join(devDir, 'examples')
-        if (fs.existsSync(examplesDir)) {
+        if (process.env.WORKAVATAR_ENABLE_EXAMPLE_PLUGINS === '1' && fs.existsSync(examplesDir)) {
           scanDirs.push({ label: 'dev-examples', dir: examplesDir })
         }
       }
