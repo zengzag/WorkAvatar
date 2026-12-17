@@ -646,9 +646,17 @@ class EmployeeAgentService {
     const taskWorkspace = conversationId
       ? WorkspaceManagerService.getInstance().getConversationWorkspacePath(conversationId)
       : ''
+    const taskTemp = conversationId
+      ? WorkspaceManagerService.getInstance().getConversationTaskTempPath(conversationId)
+      : ''
     const lines: string[] = []
     if (taskWorkspace) {
-      lines.push(`Current task workspace: ${taskWorkspace} (read/write authorized). Create and modify all scripts, temporary files, and deliverables inside it unless the user requests otherwise; never write outside it.`)
+      if (taskTemp) {
+        lines.push(`Current task workspace: ${taskWorkspace} (read/write authorized). Put final deliverables here and keep it free of intermediate files.`)
+        lines.push(`Task temp directory: ${taskTemp} (read/write authorized; system-managed and auto-cleaned with the task). Put intermediate scripts, conversion outputs, downloads and caches here, not in the workspace. Never write outside the workspace and the task temp directory.`)
+      } else {
+        lines.push(`Current task workspace: ${taskWorkspace} (read/write authorized). Create and modify all scripts, temporary files, and deliverables inside it unless the user requests otherwise; never write outside it.`)
+      }
     } else if (emp.workspace_path) {
       // 旧对话无任务工作区：回退到员工目录作为读写边界，保持兼容
       lines.push(`Workspace: ${emp.workspace_path} (read/write authorized; create and modify files directly.)`)

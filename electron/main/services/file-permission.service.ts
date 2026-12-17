@@ -1,7 +1,7 @@
 import os from 'os'
 import { normalizePath, isWithinPath, commonParentDir, isFsRoot } from './path-normalize'
 import UnifiedInteractionService, { interactionContext } from './unified-interaction.service'
-import PathService from './path.service'
+import PathService, { getTaskTempDir } from './path.service'
 import mainUiI18n from './ui-i18n.service'
 import type { DiffDisclosure } from '../../shared/types'
 
@@ -83,11 +83,35 @@ class FilePermissionService {
     }
   }
 
+  /**
+   * 当前会话的任务临时目录（系统临时目录下，仅自定义工作区任务分配）。
+   * 用于存放中间产物：与工作区同等可写放行，删除任务时自动清理。
+   */
+  getTaskTempPath(): string | null {
+    try {
+      const ctx = interactionContext.getStore()
+      if (!ctx?.conversationId) return null
+      const db = require('./database.service').default.getInstance().getDb()
+      const conv = db.prepare('SELECT workspace_mode FROM conversations WHERE id = ?').get(ctx.conversationId) as { workspace_mode?: string } | undefined
+      return conv?.workspace_mode === 'custom' ? getTaskTempDir(ctx.conversationId) : null
+    } catch {
+      return null
+    }
+  }
+
   /** 路径是否位于当前任务工作区内（规范化边界判定） */
   isPathInWorkspace(filePath: string): boolean {
     const root = this.getWorkspacePath()
     if (!root) return false
     return isWithinPath(normalizePath(filePath), normalizePath(root))
+  }
+
+  /** 路径是否位于当前任务临时目录内（中间产物目录） */
+  isPathInTaskTemp(filePath: string): boolean {
+    const tempPath = this.getTaskTempPath()
+    if (!tempPath) return false
+    const norm = normalizePath(filePath)
+    return !!norm && isWithinPath(norm, normalizePath(tempPath))
   }
 
   /** 当前任务额外授权目录（规范化后的绝对路径；未配置返回空数组） */
@@ -108,6 +132,7 @@ class FilePermissionService {
     const norm = normalizePath(filePath)
     if (!norm) return false
     if (this.isPathInWorkspace(norm)) return true
+    if (this.isPathInTaskTemp(norm)) return true
     if (this.getAllowedDirs().some((dir) => isWithinPath(norm, dir))) return true
     const allowKey = this.currentAllowKey()
     if (!allowKey) return false
@@ -174,6 +199,8 @@ class FilePermissionService {
   ): Promise<AuthorizationResult> {
     const root = this.getWorkspacePath()
     const rootNorm = root ? normalizePath(root) : null
+    const tempPath = this.getTaskTempPath()
+    const tempNorm = tempPath ? normalizePath(tempPath) : null
 
     const outside: string[] = []
     const sensitive: string[] = []
@@ -181,7 +208,9 @@ class FilePermissionService {
     for (const p of targetPaths) {
       const norm = normalizePath(p)
       if (!norm) continue
-      const inWorkspace = !!rootNorm && isWithinPath(norm, rootNorm)
+      // 任务临时目录与工作区同等放行（敏感文件仍需确认）
+      const inWorkspace = (!!rootNorm && isWithinPath(norm, rootNorm))
+        || (!!tempNorm && isWithinPath(norm, tempNorm))
       // 任务授权目录（如自动化任务配置的目录）与工作区同等对待，但敏感文件仍需确认
       const inAllowed = !inWorkspace && allowedDirs.some((dir) => isWithinPath(norm, dir))
       if (inWorkspace || inAllowed) {

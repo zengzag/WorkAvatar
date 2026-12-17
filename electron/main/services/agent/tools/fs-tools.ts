@@ -254,6 +254,8 @@ Paths that do not exist, are not files, or have an extension outside the preview
         continue
       }
       try {
+        // 任务临时目录存放中间产物，不作为成品展示
+        if (filePermission.isPathInTaskTemp(resolved)) { skipped.push(resolved); continue }
         if (!fs.existsSync(resolved)) { skipped.push(resolved); continue }
         const stat = fs.statSync(resolved)
         if (!stat.isFile()) { skipped.push(resolved); continue }

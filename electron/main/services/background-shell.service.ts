@@ -319,7 +319,7 @@ class BackgroundShellService {
     if (task.sandboxBackend !== 'none' && !task.sandboxDenied
       && isSandboxDenial(text) && !isSandboxRunnerFailure(task.buffer)) {
       task.sandboxDenied = true
-      const marker = '\n[沙箱] 检测到越权文件操作已被系统拒绝（仅允许写入工作区与私有临时目录）。\n'
+      const marker = '\n[沙箱] 检测到越权文件操作已被系统拒绝（仅允许写入工作区、任务临时目录与私有临时目录）。\n'
       task.totalChars += marker.length
       task.buffer += marker
     }

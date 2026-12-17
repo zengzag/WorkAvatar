@@ -6,7 +6,7 @@
  * - createConversation 任务工作区策略（复用/子会话/越界回退）与 FTS 写入规则
  * - transferConversations 的归属转移与工作区迁移安全校验
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -57,6 +57,19 @@ const mockState = vi.hoisted(() => {
         return { get: (id: string) => employees.get(id) }
       }
       if (s.startsWith('INSERT INTO employees')) {
+        // 注册员工影子记录：workspace_path 为 NULL，is_registered 由固定字面量给出，参数顺序与 createEmployee 不同
+        if (s.includes('is_registered')) {
+          return {
+            run: (id: string, name: string, description: string, rules: string, profileJson: string, createdAt: number, updatedAt: number) => {
+              employees.set(id, {
+                id, workspace_path: null, name, description, rules, profile_json: profileJson,
+                avatar_type: 'default', arch_version: 1, total_tasks: 0, total_approvals: 0,
+                memory_enabled: 0, is_registered: 1, created_at: createdAt, updated_at: updatedAt,
+              })
+              return { changes: 1 }
+            },
+          }
+        }
         return {
           run: (...a: any[]) => {
             employees.set(a[0], {
@@ -96,9 +109,23 @@ const mockState = vi.hoisted(() => {
       if (
         s === 'SELECT * FROM conversations WHERE id = ?'
         || s === 'SELECT workspace_path FROM conversations WHERE id = ?'
+        || s === 'SELECT workspace_mode FROM conversations WHERE id = ?'
         || s === 'SELECT workspace_path, workspace_mode FROM conversations WHERE id = ?'
       ) {
         return { get: (id: string) => conversations.get(id) }
+      }
+      if (s === 'SELECT 1 FROM conversations WHERE id = ? LIMIT 1') {
+        return { get: (id: string) => (conversations.has(id) ? { found: 1 } : undefined) }
+      }
+      if (s === 'SELECT id FROM conversations WHERE parent_conversation_id = ?') {
+        return {
+          all: (pid: string) => [...conversations.values()]
+            .filter(c => c.parent_conversation_id === pid)
+            .map(c => ({ id: c.id })),
+        }
+      }
+      if (s === 'DELETE FROM conversations WHERE id = ?') {
+        return { run: (id: string) => ({ changes: conversations.delete(id) ? 1 : 0 }) }
       }
       if (s === 'SELECT workspace_mode FROM conversations WHERE workspace_path = ? LIMIT 1') {
         return {
@@ -188,6 +215,9 @@ const mockState = vi.hoisted(() => {
       }
       throw new Error(`unexpected sql: ${s}`)
     },
+    transaction(fn: any) {
+      return (...args: any[]) => fn(...args)
+    },
   }
 
   return {
@@ -201,9 +231,13 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] },
 }))
 
-vi.mock('../../../electron/main/services/path.service', () => ({
-  default: { getInstance: () => ({ getDataDir: () => mockState.getDataDir() }) },
-}))
+vi.mock('../../../electron/main/services/path.service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../electron/main/services/path.service')>()
+  return {
+    ...actual,
+    default: { getInstance: () => ({ getDataDir: () => mockState.getDataDir() }) },
+  }
+})
 
 vi.mock('../../../electron/main/services/database.service', () => ({
   default: { getInstance: () => ({ getDb: () => mockState.db }) },
@@ -228,6 +262,12 @@ beforeEach(() => {
   employeesRoot = path.join(dataDir, 'employees')
   fs.mkdirSync(employeesRoot, { recursive: true })
   mockState.setDataDir(dataDir)
+  // 任务临时目录指向测试隔离目录，避免清理孤儿目录时触碰真实系统临时目录
+  process.env.WORKAVATAR_TASK_TEMP_DIR = path.join(root, 'task-temp')
+})
+
+afterEach(() => {
+  delete process.env.WORKAVATAR_TASK_TEMP_DIR
 })
 
 describe('workspace-manager / isWithinEmployeesRoot', () => {
@@ -586,5 +626,58 @@ describe('workspace-manager / updateConversation 与转移', () => {
     const siblings = fs.readdirSync(to.workspace_path!)
     expect(siblings.length).toBe(2)
     expect(siblings.some(n => n.startsWith(`${path.basename(fromRoot)}-`))).toBe(true)
+  })
+})
+
+describe('workspace-manager / 任务临时目录', () => {
+  it('custom 工作区会话分配系统临时目录（懒创建），default 会话不分配', () => {
+    const emp = service.createEmployee('员工T1')
+    const custom = path.join(root, 'custom-ws')
+    const customConv = service.createConversation(emp.id, undefined, '自定义', undefined, undefined, undefined, custom)
+    const tempPath = service.getConversationTaskTempPath(customConv.id)
+    expect(tempPath).toBe(path.join(root, 'task-temp', customConv.id))
+    // 路径确定性派生且懒创建：未真正写文件前不落盘
+    expect(fs.existsSync(tempPath)).toBe(false)
+
+    const defaultConv = service.createConversation(emp.id)
+    expect(service.getConversationTaskTempPath(defaultConv.id)).toBe('')
+    expect(service.getConversationTaskTempPath('nope')).toBe('')
+  })
+
+  it('子会话继承 custom 模式时同样分配独立临时目录', () => {
+    const emp = service.createEmployee('员工T2')
+    const custom = path.join(root, 'custom-ws2')
+    const parent = service.createConversation(emp.id, undefined, 'p', undefined, undefined, undefined, custom)
+    const child = service.createConversation(emp.id, undefined, 'c', undefined, parent.id)
+    expect(service.getConversationTaskTempPath(child.id)).toBe(path.join(root, 'task-temp', child.id))
+  })
+
+  it('deleteConversation 清理会话（含子会话）的任务临时目录', () => {
+    const emp = service.createEmployee('员工T3')
+    const custom = path.join(root, 'custom-ws3')
+    const parent = service.createConversation(emp.id, undefined, 'p', undefined, undefined, undefined, custom)
+    const child = service.createConversation(emp.id, undefined, 'c', undefined, parent.id)
+    const parentTemp = service.getConversationTaskTempPath(parent.id)
+    const childTemp = service.getConversationTaskTempPath(child.id)
+    fs.mkdirSync(parentTemp, { recursive: true })
+    fs.mkdirSync(childTemp, { recursive: true })
+    fs.writeFileSync(path.join(parentTemp, 'a.tmp'), 'x')
+    expect(service.deleteConversation(parent.id).ok).toBe(true)
+    expect(fs.existsSync(parentTemp)).toBe(false)
+    expect(fs.existsSync(childTemp)).toBe(false)
+  })
+
+  it('cleanupOrphanTaskTempDirs 只清理会话已不存在的临时目录', () => {
+    const emp = service.createEmployee('员工T4')
+    const custom = path.join(root, 'custom-ws4')
+    const conv = service.createConversation(emp.id, undefined, 'p', undefined, undefined, undefined, custom)
+    const aliveTemp = service.getConversationTaskTempPath(conv.id)
+    const orphanTemp = path.join(root, 'task-temp', 'orphan-conv')
+    fs.mkdirSync(aliveTemp, { recursive: true })
+    fs.mkdirSync(orphanTemp, { recursive: true })
+    fs.writeFileSync(path.join(orphanTemp, 'junk.tmp'), 'x')
+    service.cleanupOrphanTaskTempDirs()
+    expect(fs.existsSync(aliveTemp)).toBe(true)
+    expect(fs.existsSync(orphanTemp)).toBe(false)
   })
 })

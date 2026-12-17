@@ -10,6 +10,7 @@ import SecretaryWindowService from './services/secretary-window.service'
 import TabWindowService from './services/tab-window.service'
 import PluginHostService from './services/plugin/plugin-host.service'
 import EmployeeRegistryService from './services/employee-registry.service'
+import WorkspaceManagerService from './services/workspace-manager.service'
 import WindowStateService from './services/window-state.service'
 import BackgroundShellService from './services/background-shell.service'
 import mainUiI18n from './services/ui-i18n.service'
@@ -714,6 +715,13 @@ app.whenReady().then(() => {
   registerAttachmentProtocol()
   registerIpcHandlers()
   startupMark('IPC 注册与内核服务初始化完成')
+
+  // 清理会话已不存在的残留任务临时目录（系统临时目录下，由应用按会话管理）
+  try {
+    WorkspaceManagerService.getInstance().cleanupOrphanTaskTempDirs()
+  } catch (err: any) {
+    logger.warn('任务临时目录清理失败:', err?.message || err)
+  }
 
   // 配置 getDisplayMedia 请求处理器，用于系统音频录制（Windows loopback）
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {

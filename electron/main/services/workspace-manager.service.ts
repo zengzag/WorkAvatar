@@ -4,7 +4,7 @@ import crypto from 'crypto'
 import { BrowserWindow } from 'electron'
 import type { Employee, Conversation } from '../../shared/types'
 import DatabaseService from './database.service'
-import PathService from './path.service'
+import PathService, { getTaskTempDir, getTaskTempRootDir } from './path.service'
 import EmployeeRegistryService from './employee-registry.service'
 import SkillRegistryService from './skill-registry.service'
 import { generateId, generateShortId, moveToTrash } from './common-utils'
@@ -509,6 +509,42 @@ class WorkspaceManagerService {
     return row?.workspace_path || ''
   }
 
+  /**
+   * 获取对话的任务临时目录（系统临时目录下，用于放中间产物）。
+   * 仅用户指定工作区（custom）的任务分配：默认工作区本身就是一次性任务目录，无需额外临时目录。
+   */
+  getConversationTaskTempPath(conversationId: string): string {
+    if (!conversationId) return ''
+    try {
+      const row = this.db.getDb().prepare('SELECT workspace_mode FROM conversations WHERE id = ?').get(conversationId) as { workspace_mode?: string } | undefined
+      return row?.workspace_mode === 'custom' ? getTaskTempDir(conversationId) : ''
+    } catch {
+      return ''
+    }
+  }
+
+  /** 删除某个会话的任务临时目录（仅允许临时目录根下的直接子目录，防止路径穿越） */
+  private removeTaskTempDir(conversationId: string): void {
+    const root = path.resolve(getTaskTempRootDir())
+    const target = path.resolve(root, conversationId)
+    const relative = path.relative(root, target)
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || relative.includes(path.sep)) return
+    try { fs.rmSync(target, { recursive: true, force: true }) } catch { /* 清理失败不影响主流程 */ }
+  }
+
+  /** 清理孤儿任务临时目录（会话已不存在的残留目录），应用启动时调用 */
+  cleanupOrphanTaskTempDirs(): void {
+    const root = getTaskTempRootDir()
+    let entries: string[]
+    try { entries = fs.readdirSync(root) } catch { return }
+    for (const name of entries) {
+      try {
+        const exists = this.db.getDb().prepare('SELECT 1 FROM conversations WHERE id = ? LIMIT 1').get(name)
+        if (!exists) this.removeTaskTempDir(name)
+      } catch { /* 单个失败忽略 */ }
+    }
+  }
+
   /** 路径是否位于数据目录 employees/ 下（任务工作区的合法边界，deleteTaskWorkspace 与 workspace_path 复用共用） */
   isWithinEmployeesRoot(p: string): boolean {
     const basePath = PathService.getInstance().getDataDir()
@@ -733,6 +769,7 @@ class WorkspaceManagerService {
     for (const cid of toDelete) {
       invalidateCompactViewCache(cid)
       ConversationMessageStore.getInstance().forget(cid)
+      this.removeTaskTempDir(cid)
       const timer = this.ftsTimers.get(cid)
       if (timer) {
         clearTimeout(timer)

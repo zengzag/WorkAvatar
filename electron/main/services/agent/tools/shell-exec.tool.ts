@@ -29,7 +29,7 @@ const MAX_SCRIPT_SCAN_BYTES = 256 * 1024
 function prepareExecDirs(cwd: string, workspaceRoot: string): () => void {
   const created = [workspaceRoot, cwd]
     .filter((dir, index, arr) => !!dir && arr.indexOf(dir) === index)
-    .filter((dir) => filePermission.isPathInWorkspace(dir) && !fs.existsSync(dir))
+    .filter((dir) => (filePermission.isPathInWorkspace(dir) || filePermission.isPathInTaskTemp(dir)) && !fs.existsSync(dir))
   for (const dir of created) ensureDir(dir)
   if (created.length === 0) return () => {}
   return () => {
@@ -156,7 +156,7 @@ export const shellExecTool: ToolDefinition = {
     `Run a shell command (${IS_WINDOWS ? 'PowerShell' : 'bash'}) for interpreters, package managers, git, builds and external executables.
 
 - Never delete files or directories from a command or script — such calls are rejected; use file_delete.
-- Writes are limited to the task workspace and a private temporary directory; deliver files outside with file_copy.
+- Writes are limited to the task workspace, the task temp directory (when provided in <workspace>), and a per-command private temporary directory that is deleted when the command exits; deliver files outside with file_copy.
 - The sandbox blocks process-level operations (named pipes, IPC, process handles, GPU/device access). Multi-process programs (Chrome, Electron, installers) fail even when their paths are inside the workspace. Set full_access=true for one such command, or task_full_access=true once when many need it; if the user denies, do not immediately ask again.
 - Do not append \`echo $LASTEXITCODE\` / \`echo EXIT=$?\`: the real exit code is already returned.
 - Put multi-line scripts in stdin_content and keep command as the interpreter only (e.g. \`python -\`).
@@ -179,7 +179,7 @@ Failures return stdout, stderr, the exit code, the working directory and hints. 
       },
       working_dir: {
         type: 'string',
-        description: 'Absolute working directory (defaults to the workspace). Only the workspace and a private temp directory are writable, so a working directory outside the workspace is read-only',
+        description: 'Absolute working directory (defaults to the workspace). Only the workspace, the task temp directory and a private temp directory are writable, so a working directory outside them is read-only',
       },
       timeout: {
         type: 'number',
@@ -411,6 +411,12 @@ async function prepareShellExecution(
   const cwd = args.working_dir || workspaceRoot
   // 任务授权目录（如自动化任务配置）：与工作区同等可写
   const extraWritableRoots = filePermission.getAllowedDirs()
+  // 任务临时目录（自定义工作区任务）：存放中间产物，同样可写；沙箱要求目录已存在才加入可写边界
+  const taskTempPath = filePermission.getTaskTempPath()
+  if (taskTempPath) {
+    ensureDir(taskTempPath)
+    extraWritableRoots.push(taskTempPath)
+  }
 
   // 命令文本干净时，继续检查被执行的脚本文件内容（先写脚本再执行是常见绕过路径）
   const scriptWithDeletion = findDeletionInInvokedScripts(command, cwd)
