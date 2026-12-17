@@ -38,7 +38,9 @@ export type {
   MemoryEntityGetParams,
   MemoryEntityCreateParams,
   MemoryEntityUpdateParams,
+  MemoryEntityMergeParams,
   MemoryProjectBriefParams,
+  MemoryProfileGetParams,
   MemoryProfileRefreshParams,
   MemoryProfileUpdateParams,
   MemoryCardListParams,
@@ -47,6 +49,7 @@ export type {
   MemoryCardsBackfillParams,
   MemoryWorkLogParams,
   MemoryWorkLogDeleteParams,
+  MemoryWorkLogListParams,
   MemoryScope,
 } from './channels/employee'
 export type {

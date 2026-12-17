@@ -5,7 +5,7 @@ import MemoryRefinementService from '../../memory-refinement.service'
  * 工作日志工具：从会话卡按日/周/月汇总，回答「我这周/这个月在做什么」。
  * 不重新读原文；LLM 不可用时退化为按会话卡列要点。
  */
-export function createWorkLogTool(_employeeId: string): import('./types').ToolDefinition[] {
+export function createWorkLogTool(employeeId: string): import('./types').ToolDefinition[] {
   const profileService = MemoryProfileService.getInstance()
 
   const workLog: import('./types').ToolDefinition = {
@@ -47,7 +47,7 @@ export function createWorkLogTool(_employeeId: string): import('./types').ToolDe
       } catch { /* 没有可用模型时走启发式汇总 */ }
 
       try {
-        const digest = await profileService.getWorkLog(period, date, providerId, modelId)
+        const digest = await profileService.getWorkLog(period, date, providerId, modelId, employeeId)
         return {
           success: true,
           output: profileService.formatWorkLog(digest),

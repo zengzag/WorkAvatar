@@ -31,7 +31,9 @@ import type {
   MemoryEntityGetParams,
   MemoryEntityCreateParams,
   MemoryEntityUpdateParams,
+  MemoryEntityMergeParams,
   MemoryProjectBriefParams,
+  MemoryProfileGetParams,
   MemoryProfileRefreshParams,
   MemoryProfileUpdateParams,
   MemoryCardListParams,
@@ -40,6 +42,7 @@ import type {
   MemoryCardsBackfillParams,
   MemoryWorkLogParams,
   MemoryWorkLogDeleteParams,
+  MemoryWorkLogListParams,
   MemoryScope,
 } from '../../shared/ipc-channels'
 import type WorkspaceManagerService from '../services/workspace-manager.service'
@@ -527,7 +530,7 @@ export function registerEmployeeHandlers(
   // ---------------------------------------------------------------- 分层记忆
 
   safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_LIST, (params: MemoryEntityListParams) => {
-    return MemoryEntityService.getInstance().listEntities(params?.employee_id, params?.limit ?? 50)
+    return MemoryEntityService.getInstance().listEntities(params?.employee_id, params?.limit ?? 50, params?.type)
   })
 
   safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_GET, (id: MemoryEntityGetParams | string) => {
@@ -543,7 +546,7 @@ export function registerEmployeeHandlers(
       summary: params.summary,
       status: params.status,
       employeeId: params.employee_id,
-      scope: 'user',
+      scope: params.employee_id ? 'employee' : 'user',
     })
   })
 
@@ -554,6 +557,12 @@ export function registerEmployeeHandlers(
 
   safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_DELETE, (id: string) => {
     return MemoryEntityService.getInstance().deleteEntity(id)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_ENTITY_MERGE, (params: MemoryEntityMergeParams) => {
+    const entityService = MemoryEntityService.getInstance()
+    const merged = entityService.mergeEntities(params?.source_id, params?.target_id)
+    return merged || null
   })
 
   safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROJECT_BRIEF, (params: MemoryProjectBriefParams) => {
@@ -569,16 +578,16 @@ export function registerEmployeeHandlers(
     }
   })
 
-  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_GET, () => {
-    return MemoryProfileService.getInstance().getProfile()
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_GET, (params?: MemoryProfileGetParams) => {
+    return MemoryProfileService.getInstance().getProfile(params?.employee_id)
   })
 
   safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_PROFILE_UPDATE, (params: MemoryProfileUpdateParams) => {
-    return MemoryProfileService.getInstance().saveProfile((params?.sections || {}) as any)
+    return MemoryProfileService.getInstance().saveProfile((params?.sections || {}) as any, params?.employee_id)
   })
 
   safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_LIST, (params: MemoryCardListParams) => {
-    return ConversationCardService.getInstance().listCards(params.employee_id, params.limit ?? 20)
+    return ConversationCardService.getInstance().listCards(params?.employee_id, params?.limit ?? 20)
   })
 
   safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_CARD_DELETE, (params: MemoryCardDeleteParams) => {
@@ -604,7 +613,7 @@ export function registerEmployeeHandlers(
         modelId = resolved?.modelId
       }
       if (!providerId) return { success: false, error: 'NO_LLM_PROVIDER' }
-      const profile = await MemoryProfileService.getInstance().refreshProfile(providerId, modelId)
+      const profile = await MemoryProfileService.getInstance().refreshProfile(providerId, modelId, params?.employee_id)
       return { success: true, profile }
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
@@ -645,6 +654,7 @@ export function registerEmployeeHandlers(
         params?.date,
         providerId,
         modelId,
+        params?.employee_id,
       )
       return { success: true, digest }
     } catch (error) {
@@ -653,6 +663,15 @@ export function registerEmployeeHandlers(
   })
 
   safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_WORK_LOG_DELETE, (params: MemoryWorkLogDeleteParams) => {
-    return MemoryProfileService.getInstance().deleteWorkLog(params.period, params.date)
+    if (params?.id) return MemoryProfileService.getInstance().deleteWorkLogById(params.id, params?.employee_id)
+    return MemoryProfileService.getInstance().deleteWorkLog(params.period, params.date, params?.employee_id)
+  })
+
+  safeHandle(IPC_CHANNELS.EMPLOYEE_MEMORY_WORK_LOG_LIST, (params: MemoryWorkLogListParams) => {
+    return MemoryProfileService.getInstance().listWorkLogs({
+      limit: params?.limit,
+      offset: params?.offset,
+      employeeId: params?.employee_id,
+    })
   })
 }

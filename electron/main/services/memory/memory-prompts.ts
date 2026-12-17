@@ -19,6 +19,12 @@ export function buildConversationCardPrompt(
     ? `\n[Previous card]\n${JSON.stringify(existing)}\nUpdate it with the new messages; do not lose prior decisions.`
     : ''
 
+  const knownProjects = input.knownProjects && input.knownProjects.length > 0
+    ? `\n[Existing projects]\n${input.knownProjects
+      .map(p => `- ${p.name}${p.aliases.length ? ` (aliases: ${p.aliases.join(', ')})` : ''}`)
+      .join('\n')}\nIf this conversation belongs to one of these projects, reuse its exact existing name and put any different wording into aliases. Never create a near-duplicate project.`
+    : ''
+
   return `You maintain a structured work log for a digital employee. Read one conversation and produce a conversation card that lets someone understand what was done without reading the raw transcript.
 
 ## Output language
@@ -33,13 +39,13 @@ Write all fields in the primary language of the conversation.
 - tags: 2-6 short topic tags.
 - summary: 1-3 sentences, ≤400 characters; cover goal + outcome + key decision.
 - status: active | done | blocked | archived.
-- project: only when the conversation clearly belongs to a named project. Use the user's own project name; include common aliases. Leave it out if unsure.
+- project: only when the conversation clearly belongs to a named project. Reuse an existing project from the list below when it matches; otherwise use the user's own project name and include common aliases. Leave it out if unsure.
 - entities: only concrete people, documents, tools, clients, teams, or topics mentioned in the conversation. Do not speculate.
 - Never include tool calls, reasoning, or step-by-step narration.
 
 ## Known artifacts (from the app, do not invent paths)
 ${artifacts}
-${previous}
+${previous}${knownProjects}
 
 ## Conversation
 Title: ${input.title || '(untitled)'}

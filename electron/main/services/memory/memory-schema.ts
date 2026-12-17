@@ -1,5 +1,7 @@
 import { createLogger } from '../logger'
 import type { MigrationDatabase } from '../employee-memory-migrations'
+import { generateId } from '../common-utils'
+import { segmentMemoryText } from '../employee-memory-fts'
 
 const logger = createLogger('MemorySchema')
 
@@ -26,6 +28,7 @@ export function migrateLayeredMemorySchema(db: MigrationDatabase): void {
   ensureUserProfile(db)
   ensureWorkDigests(db)
   ensureFts(db)
+  migrateLegacyProjectScope(db)
 }
 
 /** 事实记忆补列：类型、有效期、置信度、来源与实体关联 */
@@ -153,6 +156,7 @@ function ensureWorkDigests(db: MigrationDatabase): void {
       UNIQUE(period_type, period_key, scope)
     );
     CREATE INDEX IF NOT EXISTS idx_memory_digests_period ON memory_work_digests(period_type, period_key);
+    CREATE INDEX IF NOT EXISTS idx_memory_digests_scope_updated ON memory_work_digests(scope, updated_at DESC);
   `)
 }
 
@@ -190,4 +194,104 @@ function ensureFts(db: MigrationDatabase): void {
       DELETE FROM memory_cards_fts WHERE conversation_id = OLD.conversation_id;
     END;
   `)
+}
+
+interface LegacyProjectRow {
+  id: string
+  type: string
+  name: string
+  aliases_json: string
+  summary: string
+  status: string
+  attributes_json: string
+  created_at: number
+  updated_at: number
+  last_seen_at: number | null
+}
+
+function parseAliases(raw: string | null | undefined): string[] {
+  try {
+    const parsed = JSON.parse(raw || '[]')
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 历史项目归属迁移（幂等）：旧版项目卡都是全局 scope='user'，
+ * 按关联会话卡所属员工归属到对应数字员工；被多个员工共用的项目按员工拆分副本，
+ * 无关联会话的手工全局项目保持 user 不变。同时补齐 last_seen_at 最后活跃时间。
+ */
+function migrateLegacyProjectScope(db: MigrationDatabase): void {
+  const rows = db.prepare(`
+    SELECT * FROM memory_entities
+    WHERE deleted_at IS NULL AND type = 'project' AND scope = 'user'
+  `).all() as LegacyProjectRow[]
+  for (const row of rows) {
+    const owners = db.prepare(`
+      SELECT employee_id, COUNT(*) AS count
+      FROM memory_conversation_cards
+      WHERE project_entity_id = ? AND employee_id IS NOT NULL AND employee_id <> ''
+      GROUP BY employee_id
+      ORDER BY count DESC, employee_id ASC
+    `).all(row.id) as Array<{ employee_id: string; count: number }>
+    if (owners.length === 0) continue
+
+    const activeRow = db.prepare(`
+      SELECT MAX(COALESCE(conversation_at, updated_at)) AS ts, MAX(updated_at) AS uts
+      FROM memory_conversation_cards WHERE project_entity_id = ?
+    `).get(row.id) as { ts: number | null; uts: number | null } | undefined
+    const now = Math.floor(Date.now() / 1000)
+    const lastSeen = Math.max(
+      Number(row.last_seen_at || 0),
+      Number(activeRow?.ts || 0),
+      Number(activeRow?.uts || 0),
+    ) || now
+
+    const ownerId = owners[0].employee_id
+    db.prepare(`
+      UPDATE memory_entities SET scope = 'employee', employee_id = ?, last_seen_at = ? WHERE id = ?
+    `).run(ownerId, lastSeen, row.id)
+
+    for (const extra of owners.slice(1)) {
+      const copyId = generateId()
+      db.prepare(`
+        INSERT INTO memory_entities
+          (id, type, name, aliases_json, summary, status, attributes_json, employee_id, scope, created_at, updated_at, last_seen_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'employee', ?, ?, ?)
+      `).run(
+        copyId,
+        row.type,
+        row.name,
+        row.aliases_json || '[]',
+        row.summary || '',
+        row.status || '',
+        row.attributes_json || '{}',
+        extra.employee_id,
+        row.created_at || now,
+        row.updated_at || now,
+        lastSeen,
+      )
+      db.prepare(`
+        UPDATE memory_conversation_cards SET project_entity_id = ? WHERE project_entity_id = ? AND employee_id = ?
+      `).run(copyId, row.id, extra.employee_id)
+      db.prepare(`
+        UPDATE employee_memories SET entity_id = ? WHERE entity_id = ? AND scope = 'employee' AND employee_id = ?
+      `).run(copyId, row.id, extra.employee_id)
+      const aliases = parseAliases(row.aliases_json)
+      db.prepare('DELETE FROM memory_entities_fts WHERE entity_id = ?').run(copyId)
+      db.prepare(`
+        INSERT INTO memory_entities_fts (name, aliases, summary, entity_id, type)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(
+        segmentMemoryText(row.name || ''),
+        segmentMemoryText(aliases.join(' ')),
+        segmentMemoryText(row.summary || ''),
+        copyId,
+        row.type,
+      )
+    }
+    logger.info(`迁移：项目「${row.name}」归属到 ${owners.length} 个数字员工`)
+  }
 }

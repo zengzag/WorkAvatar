@@ -126,14 +126,26 @@ class ConversationCardService {
     return row ? rowToCard(row) : undefined
   }
 
-  listCards(employeeId: string, limit = 20): ConversationCard[] {
+  listCards(employeeId?: string, limit = 20): ConversationCard[] {
+    if (!employeeId) {
+      const rows = this.sqlite.prepare(`
+        SELECT c.*, e.name AS employee_name
+        FROM memory_conversation_cards c
+        LEFT JOIN employees e ON c.employee_id = e.id
+        ORDER BY COALESCE(c.conversation_at, c.updated_at) DESC
+        LIMIT ?
+      `).all(limit) as Array<CardRow & { employee_name?: string | null }>
+      return rows.map(row => ({ ...rowToCard(row), employee_name: row.employee_name || undefined }))
+    }
     const rows = this.sqlite.prepare(`
-      SELECT * FROM memory_conversation_cards
-      WHERE employee_id = ?
-      ORDER BY updated_at DESC
+      SELECT c.*, e.name AS employee_name
+      FROM memory_conversation_cards c
+      LEFT JOIN employees e ON c.employee_id = e.id
+      WHERE c.employee_id = ?
+      ORDER BY COALESCE(c.conversation_at, c.updated_at) DESC
       LIMIT ?
-    `).all(employeeId, limit) as CardRow[]
-    return rows.map(rowToCard)
+    `).all(employeeId, limit) as Array<CardRow & { employee_name?: string | null }>
+    return rows.map(row => ({ ...rowToCard(row), employee_name: row.employee_name || undefined }))
   }
 
   searchCards(employeeId: string, query: string, limit = 5): ConversationCard[] {
@@ -184,6 +196,9 @@ class ConversationCardService {
     let result: ConversationCardResult | null = null
     if (providerId && contentMessages.length > 0) {
       try {
+        const knownProjects = this.entityService
+          .listEntities(conv.employee_id, 60, 'project')
+          .map(entity => ({ name: entity.name, aliases: entity.aliases }))
         const prompt = buildConversationCardPrompt(
           {
             conversationId,
@@ -191,6 +206,7 @@ class ConversationCardService {
             title: conv.title || '',
             messages: contentMessages,
             existingArtifacts: artifacts,
+            knownProjects,
           },
           existing
             ? {
@@ -285,8 +301,8 @@ class ConversationCardService {
         name: projectName,
         aliases: result?.project?.aliases || [],
         summary: result?.project?.summary || normalized.summary,
-        status: 'active',
-        scope: 'user',
+        scope: 'employee',
+        employeeId,
       })
       if (project) {
         projectId = project.id

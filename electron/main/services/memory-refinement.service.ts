@@ -8,6 +8,7 @@ import { ScheduledTaskBase } from './scheduled-task-base'
 import { createLogger } from './logger'
 import { EXTRACTION_MAX_ATTEMPTS } from './employee-memory-types'
 import ConversationCardService from './memory/conversation-card.service'
+import MemoryEntityService from './memory/entity.service'
 import MemoryProfileService from './memory/profile.service'
 import {
   CARD_BATCH_SIZE,
@@ -54,6 +55,14 @@ class MemoryRefinementService extends ScheduledTaskBase {
     // 会话卡独立于记忆开关：保证每个会话都有「干了什么」的结构化摘要
     const resolved = await this.resolveEmployeeLLM().catch(() => null)
     await this.generateConversationCards(resolved)
+
+    // 自动合并重复项目卡（LLM 换名/近义命名留下的历史重复）
+    try {
+      const { merged } = MemoryEntityService.getInstance().dedupeDuplicateProjects()
+      if (merged > 0) logger.info(`Deduplicated ${merged} duplicate project(s)`)
+    } catch (err: any) {
+      logger.warn(`项目自动去重失败: ${err?.message || err}`)
+    }
 
     // 用户画像低频刷新（内部有 7 天冷却）
     await this.refreshUserProfileIfNeeded(resolved)
@@ -156,15 +165,33 @@ class MemoryRefinementService extends ScheduledTaskBase {
     return { generated, total: candidates.length }
   }
 
-  /** 画像刷新：没有可用模型时跳过，避免无证据推断 */
+  /** 画像刷新：全局 + 各活跃员工独立画像（各自 7 天冷却），没有可用模型时跳过 */
   private async refreshUserProfileIfNeeded(
     resolved: { providerId: string; modelId: string } | null,
   ): Promise<void> {
     if (!resolved) return
+    const profileService = MemoryProfileService.getInstance()
     try {
-      await MemoryProfileService.getInstance().refreshProfile(resolved.providerId, resolved.modelId)
+      await profileService.refreshProfile(resolved.providerId, resolved.modelId)
     } catch (err: any) {
-      logger.warn(`用户画像刷新失败: ${err?.message || err}`)
+      logger.warn(`全局画像刷新失败: ${err?.message || err}`)
+    }
+    let employeeIds: string[] = []
+    try {
+      const cutoff = Math.floor(Date.now() / 1000) - 30 * 24 * 3600
+      employeeIds = (this.db.getDb().prepare(`
+        SELECT DISTINCT employee_id FROM memory_conversation_cards
+        WHERE employee_id IS NOT NULL AND employee_id <> ''
+          AND COALESCE(conversation_at, updated_at) >= ?
+        LIMIT 20
+      `).all(cutoff) as Array<{ employee_id: string }>).map(row => row.employee_id)
+    } catch { /* 忽略查询异常 */ }
+    for (const employeeId of employeeIds) {
+      try {
+        await profileService.refreshProfile(resolved.providerId, resolved.modelId, employeeId)
+      } catch (err: any) {
+        logger.warn(`员工画像刷新失败(${employeeId}): ${err?.message || err}`)
+      }
     }
   }
 

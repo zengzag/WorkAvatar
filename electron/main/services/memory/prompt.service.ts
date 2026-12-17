@@ -38,7 +38,7 @@ class MemoryPromptService {
       used += text.length + 1
     }
 
-    const profile = this.profileService.formatProfilePrompt(Math.floor(maxChars * 0.45))
+    const profile = this.profileService.formatProfilePrompt(Math.floor(maxChars * 0.45), employeeId)
     if (profile) push(`[User profile]\n${profile}`)
 
     const projects = this.entityService.getActiveProjects(employeeId, 3)
