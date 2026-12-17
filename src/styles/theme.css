@@ -1307,6 +1307,69 @@ html.dark .wa-settings-panel {
   word-break: break-word;
 }
 
+.wa-memory-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.wa-memory-bento {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.wa-memory-bento__wide {
+  grid-column: 1 / -1;
+}
+
+.wa-memory-bento > .ant-card {
+  height: 100%;
+}
+
+.wa-memory-bento .ant-card-head {
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+.wa-memory-bento .ant-card-head-title {
+  padding: 8px 0;
+  font-size: 13px;
+}
+
+.wa-memory-bento .ant-card-extra {
+  padding: 6px 0;
+}
+
+.wa-memory-bento .ant-card-body {
+  padding: 12px;
+}
+
+.wa-memory-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.wa-memory-group-toggle:hover {
+  color: var(--wa-accent-ink);
+}
+
+.wa-memory-compact-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--wa-ink-2);
+}
+
 .wa-memory-card {
   transition: border-color 0.18s var(--wa-ease), box-shadow 0.18s var(--wa-ease), transform 0.18s var(--wa-ease);
 }

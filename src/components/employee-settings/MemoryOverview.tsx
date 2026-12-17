@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  Alert,
   App,
   Button,
   Card,
@@ -11,6 +12,7 @@ import {
   Input,
   Modal,
   Segmented,
+  Select,
   Space,
   Spin,
   Tag,
@@ -30,13 +32,20 @@ import {
   UserOutlined,
   MessageOutlined,
   CalendarOutlined,
+  HistoryOutlined,
+  MergeCellsOutlined,
+  SearchOutlined,
+  DownOutlined,
+  RightOutlined,
 } from '@ant-design/icons'
 
 const { Text, Paragraph } = Typography
 
 type Period = 'day' | 'week' | 'month'
 
-const PROFILE_GROUP_PREVIEW = 3
+const PROJECT_PREVIEW_COUNT = 3
+const CARD_PREVIEW_COUNT = 2
+const WORK_LOG_PAGE_SIZE = 20
 
 const PROJECT_STATUS_COLORS: Record<string, string> = {
   active: 'green',
@@ -44,8 +53,6 @@ const PROJECT_STATUS_COLORS: Record<string, string> = {
   done: 'blue',
   archived: 'default',
 }
-
-const CARD_BODY_STYLE = { body: { padding: '16px 18px' } }
 
 interface ProfileSections {
   identity?: string
@@ -70,10 +77,13 @@ interface MemoryEntity {
   summary: string
   status: string
   updated_at: number
+  last_seen_at?: number | null
 }
 
 interface ConversationCard {
   conversation_id: string
+  employee_id?: string
+  employee_name?: string
   title: string
   summary: string
   outcome: string
@@ -90,12 +100,14 @@ interface ProjectBrief {
 }
 
 interface WorkDigest {
+  id: string
   period_type: Period
   period_key: string
   summary: string
   highlights: string[]
   open_items: string[]
   projects: Array<{ name: string; status?: string }>
+  updated_at: number
 }
 
 interface MemoryOverviewProps {
@@ -108,6 +120,13 @@ function formatDate(ts: number): string {
   const d = new Date(ts * 1000)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function formatDateTime(ts?: number | null): string {
+  if (!ts) return ''
+  const d = new Date(ts * 1000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 const PROFILE_LIST_FIELDS = [
@@ -133,8 +152,8 @@ function joinLines(values?: string[]): string {
 }
 
 /**
- * 记忆中心概览：把「用户画像 / 项目 / 最近会话 / 工作日志」放在记忆管理面板上方，
- * 让用户能直接看到系统记住了什么，并可刷新画像。
+ * 记忆中心概览：首屏只放「用户画像 / 项目 / 工作日志 / 最近会话」的精简摘要，
+ * 完整条目统一收进各自的抽屉（二次菜单，默认隐藏），避免信息过载。
  */
 const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly }) => {
   const { t } = useTranslation()
@@ -153,12 +172,25 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
   const [briefOpen, setBriefOpen] = useState(false)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [profileSaving, setProfileSaving] = useState(false)
+  const [profileDetailOpen, setProfileDetailOpen] = useState(false)
+  const [projectsDetailOpen, setProjectsDetailOpen] = useState(false)
+  const [cardsDetailOpen, setCardsDetailOpen] = useState(false)
+  const [workLogHistoryOpen, setWorkLogHistoryOpen] = useState(false)
+  const [workLogs, setWorkLogs] = useState<WorkDigest[]>([])
+  const [workLogsTotal, setWorkLogsTotal] = useState(0)
+  const [workLogsHasMore, setWorkLogsHasMore] = useState(false)
+  const [workLogsLoading, setWorkLogsLoading] = useState(false)
+  const [workLogsLoadingMore, setWorkLogsLoadingMore] = useState(false)
+  const [expandedLogs, setExpandedLogs] = useState<Record<string, boolean>>({})
+  const [projectQuery, setProjectQuery] = useState('')
   const [projectModalOpen, setProjectModalOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<MemoryEntity | null>(null)
   const [projectSaving, setProjectSaving] = useState(false)
+  const [mergeSource, setMergeSource] = useState<MemoryEntity | null>(null)
+  const [mergeTargetId, setMergeTargetId] = useState<string | undefined>(undefined)
+  const [merging, setMerging] = useState(false)
   const [backfilling, setBackfilling] = useState(false)
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null)
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [profileForm] = Form.useForm()
   const [projectForm] = Form.useForm()
 
@@ -166,11 +198,9 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
     setLoading(true)
     try {
       const [profileResult, entityResult, cardResult] = await Promise.all([
-        window.electronAPI.employee.getMemoryProfile(),
-        window.electronAPI.employee.listMemoryEntities({ employee_id: employeeId, limit: 20 }),
-        employeeId
-          ? window.electronAPI.employee.listMemoryCards({ employee_id: employeeId, limit: 8 })
-          : Promise.resolve([]),
+        window.electronAPI.employee.getMemoryProfile({ employee_id: employeeId }),
+        window.electronAPI.employee.listMemoryEntities({ employee_id: employeeId, type: 'project', limit: 200 }),
+        window.electronAPI.employee.listMemoryCards({ employee_id: employeeId, limit: 50 }),
       ])
       setProfile(profileResult?.sections || null)
       setEntities(Array.isArray(entityResult) ? entityResult.filter(entity => entity.type === 'project') : [])
@@ -186,7 +216,11 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
     if (useLlm) setLogGenerating(true)
     else setLogLoading(true)
     try {
-      const result = await window.electronAPI.employee.getMemoryWorkLog({ period: nextPeriod, use_llm: useLlm })
+      const result = await window.electronAPI.employee.getMemoryWorkLog({
+        period: nextPeriod,
+        use_llm: useLlm,
+        employee_id: employeeId,
+      })
       setDigest(result?.success ? result.digest : null)
     } catch {
       setDigest(null)
@@ -194,6 +228,46 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
       if (useLlm) setLogGenerating(false)
       else setLogLoading(false)
     }
+  }, [employeeId])
+
+  const fetchWorkLogsPage = useCallback(async (offset: number, append: boolean) => {
+    if (append) setWorkLogsLoadingMore(true)
+    else setWorkLogsLoading(true)
+    try {
+      const result = await window.electronAPI.employee.listMemoryWorkLogs({
+        employee_id: employeeId,
+        limit: WORK_LOG_PAGE_SIZE,
+        offset,
+      })
+      const items = Array.isArray(result?.items) ? result.items : []
+      const total = typeof result?.total === 'number' ? result.total : items.length
+      setWorkLogs(prev => (append ? [...prev, ...items] : items))
+      setWorkLogsTotal(total)
+      setWorkLogsHasMore(Boolean(result?.hasMore))
+    } catch {
+      if (!append) {
+        setWorkLogs([])
+        setWorkLogsTotal(0)
+        setWorkLogsHasMore(false)
+      }
+    } finally {
+      if (append) setWorkLogsLoadingMore(false)
+      else setWorkLogsLoading(false)
+    }
+  }, [employeeId])
+
+  const loadWorkLogHistory = useCallback(async () => {
+    setExpandedLogs({})
+    await fetchWorkLogsPage(0, false)
+  }, [fetchWorkLogsPage])
+
+  const loadMoreWorkLogs = useCallback(() => {
+    if (workLogsLoadingMore || !workLogsHasMore) return
+    void fetchWorkLogsPage(workLogs.length, true)
+  }, [fetchWorkLogsPage, workLogs.length, workLogsLoadingMore, workLogsHasMore])
+
+  const toggleLogExpanded = useCallback((id: string) => {
+    setExpandedLogs(prev => ({ ...prev, [id]: !prev[id] }))
   }, [])
 
   useEffect(() => {
@@ -207,7 +281,7 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
   const handleRefreshProfile = useCallback(async () => {
     setRefreshing(true)
     try {
-      const result = await window.electronAPI.employee.refreshMemoryProfile()
+      const result = await window.electronAPI.employee.refreshMemoryProfile({ employee_id: employeeId })
       if (result?.success) {
         setProfile(result.profile?.sections || profile)
         message.success(t('employeeSettings.memoryRefreshSuccess'))
@@ -262,7 +336,7 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
         sections[field] = splitLines(values[field])
       }
       setProfileSaving(true)
-      const result = await window.electronAPI.employee.updateMemoryProfile({ sections })
+      const result = await window.electronAPI.employee.updateMemoryProfile({ sections, employee_id: employeeId })
       if (result?.sections) setProfile(result.sections)
       message.success(t('employeeSettings.memoryProfileUpdated'))
       setProfileModalOpen(false)
@@ -307,6 +381,7 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
           status: values.status || 'active',
           aliases: splitLines(values.aliases),
           summary: values.summary || '',
+          employee_id: employeeId,
         })
       }
       message.success(t(editingProject ? 'employeeSettings.memoryProjectUpdated' : 'employeeSettings.memoryProjectCreated'))
@@ -335,6 +410,43 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
       },
     })
   }, [loadOverview, message, modal, t])
+
+  const openMergeModal = useCallback((entity: MemoryEntity) => {
+    setMergeSource(entity)
+    setMergeTargetId(undefined)
+  }, [])
+
+  const closeMergeModal = useCallback(() => {
+    if (merging) return
+    setMergeSource(null)
+    setMergeTargetId(undefined)
+  }, [merging])
+
+  const confirmMerge = useCallback(async () => {
+    if (!mergeSource || !mergeTargetId) {
+      message.warning(t('employeeSettings.memoryMergeTargetRequired'))
+      return
+    }
+    setMerging(true)
+    try {
+      const result = await window.electronAPI.employee.mergeMemoryEntities({
+        source_id: mergeSource.id,
+        target_id: mergeTargetId,
+      })
+      if (result) {
+        message.success(t('employeeSettings.memoryMergeSuccess'))
+        setMergeSource(null)
+        setMergeTargetId(undefined)
+        await loadOverview()
+      } else {
+        message.error(t('employeeSettings.memoryMergeFailed'))
+      }
+    } catch {
+      message.error(t('employeeSettings.memoryMergeFailed'))
+    } finally {
+      setMerging(false)
+    }
+  }, [loadOverview, mergeSource, mergeTargetId, message, t])
 
   const regenerateCard = useCallback(async (card: ConversationCard) => {
     setRegeneratingId(card.conversation_id)
@@ -394,12 +506,37 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
       cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
       onOk: async () => {
-        await window.electronAPI.employee.deleteMemoryWorkLog({ period })
+        await window.electronAPI.employee.deleteMemoryWorkLog({ period, employee_id: employeeId })
         message.success(t('employeeSettings.memoryWorkLogDeleted'))
         await loadWorkLog(period)
       },
     })
-  }, [loadWorkLog, message, modal, period, t])
+  }, [employeeId, loadWorkLog, message, modal, period, t])
+
+  const openWorkLogHistory = useCallback(() => {
+    setWorkLogHistoryOpen(true)
+    loadWorkLogHistory()
+  }, [loadWorkLogHistory])
+
+  const deleteHistoryWorkLog = useCallback((item: WorkDigest) => {
+    modal.confirm({
+      title: t('employeeSettings.memoryConfirmDeleteWorkLog'),
+      content: `${item.period_key} · ${item.summary}`,
+      okText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        await window.electronAPI.employee.deleteMemoryWorkLog({
+          period: item.period_type,
+          id: item.id,
+          employee_id: employeeId,
+        })
+        message.success(t('employeeSettings.memoryWorkLogDeleted'))
+        loadWorkLogHistory()
+        if (digest?.id === item.id) loadWorkLog(period)
+      },
+    })
+  }, [digest?.id, employeeId, loadWorkLog, loadWorkLogHistory, message, modal, period, t])
 
   const profileTags = useMemo(() => {
     if (!profile) return []
@@ -432,6 +569,26 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
     )
   )
 
+  const previewProjects = useMemo(() => entities.slice(0, PROJECT_PREVIEW_COUNT), [entities])
+  const previewCards = useMemo(() => cards.slice(0, CARD_PREVIEW_COUNT), [cards])
+
+  const filteredProjects = useMemo(() => {
+    const q = projectQuery.trim().toLowerCase()
+    if (!q) return entities
+    return entities.filter(entity =>
+      entity.name.toLowerCase().includes(q)
+      || entity.summary.toLowerCase().includes(q)
+      || (entity.aliases || []).some(alias => alias.toLowerCase().includes(q))
+    )
+  }, [entities, projectQuery])
+
+  const mergeOptions = useMemo(() => entities
+    .filter(entity => entity.id !== mergeSource?.id)
+    .map(entity => ({
+      value: entity.id,
+      label: `${entity.name}${entity.status ? ` (${entity.status})` : ''}`,
+    })), [entities, mergeSource?.id])
+
   /** 长文本用可换行的胶囊承载（antd Tag 是 nowrap，长句会撑破容器） */
   const renderChip = (value: string, accent = false) => (
     <span
@@ -459,8 +616,8 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        gap: 10,
-        padding: '20px 16px',
+        gap: 8,
+        padding: '14px 12px',
         borderRadius: 10,
         border: `1px dashed ${token.colorBorderSecondary}`,
         background: token.colorFillQuaternary,
@@ -472,107 +629,499 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
     </div>
   )
 
-  return (
-    <div data-testid="memory-overview" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <Card
-        data-testid="memory-profile-card"
-        title={(
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <UserOutlined style={{ color: token.colorPrimary }} />
-            {t('employeeSettings.memoryProfileTitle')}
-          </span>
-        )}
-        extra={(
-          <Space size={8}>
-            <Button data-testid="memory-edit-profile" icon={<EditOutlined />} onClick={openProfileEditor} disabled={readonly}>
-              {t('employeeSettings.memoryEditProfile')}
-            </Button>
-            <Button
-              data-testid="memory-refresh-profile"
-              icon={<ReloadOutlined />}
-              onClick={handleRefreshProfile}
-              loading={refreshing}
-              disabled={readonly}
-            >
-              {t('employeeSettings.memoryRefreshProfile')}
-            </Button>
-          </Space>
-        )}
-        styles={CARD_BODY_STYLE}
-      >
-        {loading ? (
-          <div style={{ padding: 24, textAlign: 'center' }}><Spin /></div>
-        ) : !hasProfile ? (
-          renderEmptyBlock(t('employeeSettings.memoryProfileEmpty'))
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {metaItems.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
-                {metaItems.map(item => (
-                  <div key={item.label} style={{ minWidth: 0 }}>
-                    <Text type="secondary" style={{ fontSize: 11 }}>{item.label}</Text>
-                    <div style={{ fontSize: 13, fontWeight: 500, lineHeight: '20px', overflowWrap: 'anywhere' }}>
-                      {item.value}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-            {(profile?.domains || []).length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {(profile?.domains || []).map(domain => renderChip(domain, true))}
-              </div>
-            )}
-            {profileTags.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 14 }}>
-                {profileTags.map(group => {
-                  const expanded = Boolean(expandedGroups[group.label])
-                  const hiddenCount = group.values.length - PROFILE_GROUP_PREVIEW
-                  const visible = expanded || hiddenCount <= 0
-                    ? group.values
-                    : group.values.slice(0, PROFILE_GROUP_PREVIEW)
-                  return (
-                    <div key={group.label} style={{ minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 6 }}>
-                        <Text type="secondary" style={{ fontSize: 12 }}>{group.label}</Text>
-                        <Text type="secondary" style={{ fontSize: 11, opacity: 0.7 }}>{group.values.length}</Text>
-                      </div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {visible.map(value => renderChip(value))}
-                        {hiddenCount > 0 && (
-                          <Button
-                            type="link"
-                            size="small"
-                            style={{ padding: 0, height: 22, fontSize: 12 }}
-                            onClick={() => setExpandedGroups(prev => ({ ...prev, [group.label]: !expanded }))}
-                          >
-                            {expanded
-                              ? t('employeeSettings.memoryCollapse')
-                              : t('employeeSettings.memoryShowMore', { count: hiddenCount })}
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
+  const renderProjectRow = (entity: MemoryEntity, inDrawer = false) => (
+    <div
+      key={entity.id}
+      data-testid="memory-project-card"
+      data-project-id={entity.id}
+      className="wa-memory-card wa-memory-card--interactive"
+      role="button"
+      tabIndex={0}
+      onClick={() => openBrief(entity)}
+      onKeyDown={event => { if (event.key === 'Enter') openBrief(entity) }}
+      style={{
+        padding: inDrawer ? '10px 12px' : '8px 10px',
+        borderRadius: 8,
+        border: `1px solid ${token.colorBorderSecondary}`,
+        background: token.colorBgContainer,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <Text strong style={{ fontSize: 13 }}>{entity.name}</Text>
+            {entity.status && (
+              <Tag color={PROJECT_STATUS_COLORS[entity.status] || 'default'} style={{ margin: 0 }}>
+                {entity.status}
+              </Tag>
             )}
           </div>
-        )}
-      </Card>
+          <Paragraph
+            type="secondary"
+            style={{ margin: inDrawer ? '4px 0 0' : '2px 0 0', fontSize: 12 }}
+            ellipsis={{ rows: inDrawer ? 2 : 1 }}
+          >
+            {entity.summary || t('employeeSettings.memoryProjectNoBrief')}
+          </Paragraph>
+        </div>
+        <Dropdown
+          trigger={['click']}
+          menu={{
+            items: [
+              { key: 'edit', label: t('common.edit'), icon: <EditOutlined /> },
+              {
+                key: 'merge',
+                label: t('employeeSettings.memoryProjectMerge'),
+                icon: <MergeCellsOutlined />,
+                disabled: entities.length < 2,
+              },
+              { type: 'divider' },
+              { key: 'delete', label: t('common.delete'), icon: <DeleteOutlined />, danger: true },
+            ],
+            onClick: ({ key, domEvent }) => {
+              domEvent.stopPropagation()
+              if (key === 'edit') openProjectEditor(entity)
+              else if (key === 'merge') openMergeModal(entity)
+              else deleteProject(entity)
+            },
+          }}
+        >
+          <Button
+            data-testid="memory-project-menu"
+            type="text"
+            size="small"
+            icon={<MoreOutlined />}
+            onClick={event => event.stopPropagation()}
+            disabled={readonly}
+          />
+        </Dropdown>
+      </div>
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        marginTop: 4,
+        fontSize: 11,
+        color: token.colorTextTertiary,
+      }}>
+        <span>
+          {t('employeeSettings.memoryLastActive')} {formatDateTime(entity.last_seen_at || entity.updated_at)}
+        </span>
+        {inDrawer
+          ? (entity.aliases || []).length > 0 && (
+              <span style={{ textAlign: 'right', overflowWrap: 'anywhere' }}>
+                {t('employeeSettings.memoryProjectAliases')} · {(entity.aliases || []).join(' / ')}
+              </span>
+            )
+          : (entity.aliases || []).length > 0 && (
+              <span style={{ flexShrink: 0 }}>
+                {t('employeeSettings.memoryProjectAliases')} · {(entity.aliases || []).length}
+              </span>
+            )}
+      </div>
+    </div>
+  )
 
-      <Card
-        data-testid="memory-projects-card"
-        title={(
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <ProjectOutlined style={{ color: token.colorPrimary }} />
-            {t('employeeSettings.memoryProjectsTitle')}
-          </span>
+  const renderCardRow = (card: ConversationCard, inDrawer = false) => (
+    <div
+      key={card.conversation_id}
+      data-testid="memory-card-item"
+      data-conversation-id={card.conversation_id}
+      className="wa-memory-card"
+      style={{
+        padding: inDrawer ? '10px 12px' : '8px 0',
+        borderRadius: 8,
+        border: inDrawer ? `1px solid ${token.colorBorderSecondary}` : 'none',
+        background: inDrawer ? token.colorBgContainer : 'transparent',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+            <Text strong style={{ fontSize: 13 }}>{card.title}</Text>
+            {!employeeId && card.employee_name && (
+              <Tag style={{ margin: 0 }}>{card.employee_name}</Tag>
+            )}
+            <Text type="secondary" style={{ fontSize: 11 }}>
+              {formatDate(card.conversation_at || card.updated_at)}
+            </Text>
+          </div>
+          <Paragraph type="secondary" style={{ margin: '3px 0 0', fontSize: 12 }} ellipsis={{ rows: inDrawer ? 3 : 1 }}>
+            {card.outcome || card.summary}
+          </Paragraph>
+          {inDrawer && (card.tags || []).length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+              {card.tags.map(tag => <Tag key={tag} style={{ margin: 0 }}>{tag}</Tag>)}
+            </div>
+          )}
+        </div>
+        {inDrawer && (
+          <Space size={0} style={{ flexShrink: 0 }}>
+            <Tooltip title={t('employeeSettings.memoryRegenerateCard')}>
+              <Button
+                data-testid="memory-card-regenerate"
+                type="text"
+                size="small"
+                icon={<SyncOutlined spin={regeneratingId === card.conversation_id} />}
+                onClick={() => regenerateCard(card)}
+                disabled={readonly}
+              />
+            </Tooltip>
+            <Tooltip title={t('employeeSettings.memoryDeleteCard')}>
+              <Button
+                data-testid="memory-card-delete"
+                type="text"
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                onClick={() => deleteCard(card)}
+                disabled={readonly}
+              />
+            </Tooltip>
+          </Space>
         )}
+      </div>
+    </div>
+  )
+
+  const periodLabel = (value: Period) => value === 'day'
+    ? t('employeeSettings.memoryWorkLogDay')
+    : value === 'week'
+      ? t('employeeSettings.memoryWorkLogWeek')
+      : t('employeeSettings.memoryWorkLogMonth')
+
+  const cardTitle = (icon: React.ReactNode, label: string, count?: number) => (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      {icon}
+      {label}
+      {typeof count === 'number' && (
+        <Text type="secondary" style={{ fontSize: 11, fontWeight: 400 }}>{count}</Text>
+      )}
+    </span>
+  )
+
+  return (
+    <div data-testid="memory-overview" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="wa-memory-bento">
+        <Card
+          data-testid="memory-profile-card"
+          className="wa-memory-bento__wide"
+          size="small"
+          title={cardTitle(<UserOutlined style={{ color: token.colorPrimary }} />, t('employeeSettings.memoryProfileTitle'))}
+          extra={(
+            <Space size={2}>
+              <Tooltip title={t('employeeSettings.memoryEditProfile')}>
+                <Button
+                  data-testid="memory-edit-profile"
+                  type="text"
+                  size="small"
+                  icon={<EditOutlined />}
+                  onClick={openProfileEditor}
+                  disabled={readonly}
+                />
+              </Tooltip>
+              <Tooltip title={t('employeeSettings.memoryRefreshProfile')}>
+                <Button
+                  data-testid="memory-refresh-profile"
+                  type="text"
+                  size="small"
+                  icon={<ReloadOutlined />}
+                  loading={refreshing}
+                  onClick={handleRefreshProfile}
+                  disabled={readonly}
+                />
+              </Tooltip>
+              <Button
+                data-testid="memory-profile-detail"
+                type="link"
+                size="small"
+                style={{ paddingInline: 4 }}
+                onClick={() => setProfileDetailOpen(true)}
+              >
+                {t('employeeSettings.memoryViewDetails')}
+              </Button>
+            </Space>
+          )}
+        >
+          {loading ? (
+            <div style={{ padding: 12, textAlign: 'center' }}><Spin size="small" /></div>
+          ) : !hasProfile ? (
+            renderEmptyBlock(t('employeeSettings.memoryProfileEmpty'))
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {metaItems.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 18px', alignItems: 'baseline' }}>
+                  {metaItems.map(item => (
+                    <span key={item.label} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                      <Text type="secondary" style={{ fontSize: 11, marginRight: 4 }}>{item.label}</Text>
+                      <Text strong style={{ fontSize: 13 }}>{item.value}</Text>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {(profile?.domains || []).length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {(profile?.domains || []).slice(0, 4).map(domain => renderChip(domain, true))}
+                  {(profile?.domains || []).length > 4 && (
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      +{(profile?.domains || []).length - 4}
+                    </Text>
+                  )}
+                </div>
+              )}
+              {profileTags.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 14px' }}>
+                  {profileTags.map(group => (
+                    <Text key={group.label} type="secondary" style={{ fontSize: 12 }}>
+                      {group.label} · {group.values.length}
+                    </Text>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+
+        <Card
+          data-testid="memory-projects-card"
+          size="small"
+          title={cardTitle(<ProjectOutlined style={{ color: token.colorPrimary }} />, t('employeeSettings.memoryProjectsTitle'), entities.length)}
+          extra={(
+            <Space size={2}>
+              <Tooltip title={t('employeeSettings.memoryAddProject')}>
+                <Button
+                  data-testid="memory-add-project"
+                  type="text"
+                  size="small"
+                  icon={<PlusOutlined />}
+                  onClick={() => openProjectEditor()}
+                  disabled={readonly}
+                />
+              </Tooltip>
+              <Button
+                data-testid="memory-projects-all"
+                type="link"
+                size="small"
+                style={{ paddingInline: 4 }}
+                onClick={() => { setProjectQuery(''); setProjectsDetailOpen(true) }}
+              >
+                {t('employeeSettings.memoryProjectsAll', { count: entities.length })}
+              </Button>
+            </Space>
+          )}
+        >
+          {entities.length === 0 ? (
+            renderEmptyBlock(t('employeeSettings.memoryProjectsEmpty'))
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {previewProjects.map(entity => renderProjectRow(entity))}
+              {entities.length > previewProjects.length && (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0, height: 20, alignSelf: 'flex-start', fontSize: 12 }}
+                  onClick={() => { setProjectQuery(''); setProjectsDetailOpen(true) }}
+                >
+                  {t('employeeSettings.memoryShowMore', { count: entities.length - previewProjects.length })}
+                </Button>
+              )}
+            </div>
+          )}
+        </Card>
+
+        <Card
+          data-testid="memory-worklog"
+          size="small"
+          title={cardTitle(<CalendarOutlined style={{ color: token.colorPrimary }} />, t('employeeSettings.memoryWorkLogTitle'))}
+          extra={(
+            <Space size={2}>
+              <Segmented
+                size="small"
+                value={period}
+                onChange={value => setPeriod(value as Period)}
+                options={[
+                  { label: t('employeeSettings.memoryWorkLogDay'), value: 'day' },
+                  { label: t('employeeSettings.memoryWorkLogWeek'), value: 'week' },
+                  { label: t('employeeSettings.memoryWorkLogMonth'), value: 'month' },
+                ]}
+              />
+              <Tooltip title={t('employeeSettings.memoryGenerateSummary')}>
+                <Button
+                  data-testid="memory-generate-summary"
+                  type="text"
+                  size="small"
+                  icon={<BulbOutlined />}
+                  loading={logGenerating}
+                  onClick={() => loadWorkLog(period, true)}
+                  disabled={readonly}
+                />
+              </Tooltip>
+              <Tooltip title={t('employeeSettings.memoryWorkLogHistory')}>
+                <Button
+                  data-testid="memory-worklog-history"
+                  type="text"
+                  size="small"
+                  icon={<HistoryOutlined />}
+                  onClick={openWorkLogHistory}
+                />
+              </Tooltip>
+              <Tooltip title={t('employeeSettings.memoryDeleteWorkLog')}>
+                <Button
+                  data-testid="memory-delete-worklog"
+                  type="text"
+                  size="small"
+                  danger
+                  icon={<DeleteOutlined />}
+                  onClick={deleteWorkLog}
+                  disabled={readonly}
+                />
+              </Tooltip>
+            </Space>
+          )}
+        >
+          {logLoading ? (
+            <div style={{ padding: 12, textAlign: 'center' }}><Spin size="small" /></div>
+          ) : !digest ? (
+            renderEmptyBlock(t('employeeSettings.memoryWorkLogEmpty'))
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{
+                padding: '8px 10px',
+                borderRadius: 8,
+                borderLeft: `3px solid ${token.colorPrimary}`,
+                background: token.colorFillQuaternary,
+              }}>
+                <Text style={{ fontSize: 13 }}>{digest.summary}</Text>
+              </div>
+              {digest.highlights.length > 0 && (
+                <ul className="wa-memory-compact-list">
+                  {digest.highlights.slice(0, 3).map(item => <li key={item}>{item}</li>)}
+                </ul>
+              )}
+              {digest.highlights.length > 3 && (
+                <Text type="secondary" style={{ fontSize: 11 }}>+{digest.highlights.length - 3}</Text>
+              )}
+              {digest.open_items.length > 0 && (
+                <Text type="secondary" style={{ fontSize: 11 }}>
+                  {t('employeeSettings.memoryOpenItems')} · {digest.open_items.length}
+                </Text>
+              )}
+            </div>
+          )}
+        </Card>
+
+        <Card
+          data-testid="memory-recent-cards"
+          className="wa-memory-bento__wide"
+          size="small"
+          title={cardTitle(<MessageOutlined style={{ color: token.colorPrimary }} />, t('employeeSettings.memoryRecentCardsTitle'), cards.length)}
+          extra={(
+            <Space size={2}>
+              <Tooltip title={t('employeeSettings.memoryBackfillCards')}>
+                <Button
+                  data-testid="memory-backfill-cards"
+                  type="text"
+                  size="small"
+                  icon={<PlusOutlined />}
+                  loading={backfilling}
+                  onClick={backfillCards}
+                  disabled={readonly}
+                />
+              </Tooltip>
+              <Button
+                data-testid="memory-cards-all"
+                type="link"
+                size="small"
+                style={{ paddingInline: 4 }}
+                onClick={() => setCardsDetailOpen(true)}
+              >
+                {t('employeeSettings.memoryCardsAll', { count: cards.length })}
+              </Button>
+            </Space>
+          )}
+        >
+          {cards.length === 0 ? (
+            renderEmptyBlock(t('employeeSettings.memoryRecentCardsEmpty'))
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {previewCards.map((card, index) => (
+                <div key={card.conversation_id} style={{ borderTop: index > 0 ? `1px solid ${token.colorBorderSecondary}` : 'none' }}>
+                  {renderCardRow(card)}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      <Drawer
+        title={t('employeeSettings.memoryProfileTitle')}
+        open={profileDetailOpen}
+        onClose={() => setProfileDetailOpen(false)}
+        width={560}
+        destroyOnHidden
         extra={(
           <Button
-            data-testid="memory-add-project"
+            data-testid="memory-profile-drawer-edit"
             size="small"
+            icon={<EditOutlined />}
+            onClick={openProfileEditor}
+            disabled={readonly}
+          >
+            {t('employeeSettings.memoryEditProfile')}
+          </Button>
+        )}
+      >
+        <div data-testid="memory-profile-detail-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {!hasProfile ? (
+            <Empty description={t('employeeSettings.memoryProfileEmpty')} />
+          ) : (
+            <>
+              {metaItems.length > 0 && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+                  {metaItems.map(item => (
+                    <div key={item.label} style={{ minWidth: 0 }}>
+                      <Text type="secondary" style={{ fontSize: 11 }}>{item.label}</Text>
+                      <div style={{ fontSize: 13, fontWeight: 500, lineHeight: '20px', overflowWrap: 'anywhere' }}>
+                        {item.value}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(profile?.domains || []).length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {(profile?.domains || []).map(domain => renderChip(domain, true))}
+                </div>
+              )}
+              {profileTags.map(group => (
+                <div key={group.label} style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 6 }}>
+                    <Text type="secondary" style={{ fontSize: 12 }}>{group.label}</Text>
+                    <Text type="secondary" style={{ fontSize: 11, opacity: 0.7 }}>{group.values.length}</Text>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {group.values.map(value => renderChip(value))}
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      </Drawer>
+
+      <Drawer
+        title={cardTitle(<ProjectOutlined style={{ color: token.colorPrimary }} />, t('employeeSettings.memoryProjectsDrawerTitle'), entities.length)}
+        open={projectsDetailOpen}
+        onClose={() => setProjectsDetailOpen(false)}
+        width={600}
+        destroyOnHidden
+        extra={(
+          <Button
+            data-testid="memory-drawer-add-project"
+            size="small"
+            type="primary"
             icon={<PlusOutlined />}
             onClick={() => openProjectEditor()}
             disabled={readonly}
@@ -580,107 +1129,40 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
             {t('employeeSettings.memoryAddProject')}
           </Button>
         )}
-        styles={CARD_BODY_STYLE}
       >
-        {entities.length === 0 ? (
-          renderEmptyBlock(
-            t('employeeSettings.memoryProjectsEmpty'),
-            <Button size="small" icon={<PlusOutlined />} onClick={() => openProjectEditor()} disabled={readonly}>
-              {t('employeeSettings.memoryAddProject')}
-            </Button>
-          )
-        ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
-            {entities.map(entity => (
-              <div
-                key={entity.id}
-                data-testid="memory-project-card"
-                data-project-id={entity.id}
-                className="wa-memory-card wa-memory-card--interactive"
-                role="button"
-                tabIndex={0}
-                onClick={() => openBrief(entity)}
-                onKeyDown={event => { if (event.key === 'Enter') openBrief(entity) }}
-                style={{
-                  padding: '12px 14px',
-                  borderRadius: 10,
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  background: token.colorBgContainer,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <Text strong style={{ fontSize: 13 }}>{entity.name}</Text>
-                      {entity.status && (
-                        <Tag color={PROJECT_STATUS_COLORS[entity.status] || 'default'} style={{ margin: 0 }}>
-                          {entity.status}
-                        </Tag>
-                      )}
-                    </div>
-                    <Paragraph
-                      type="secondary"
-                      style={{ margin: '4px 0 0', fontSize: 12 }}
-                      ellipsis={{ rows: 2 }}
-                    >
-                      {entity.summary || t('employeeSettings.memoryProjectNoBrief')}
-                    </Paragraph>
-                  </div>
-                  <Dropdown
-                    trigger={['click']}
-                    menu={{
-                      items: [
-                        { key: 'edit', label: t('common.edit'), icon: <EditOutlined /> },
-                        { key: 'delete', label: t('common.delete'), icon: <DeleteOutlined />, danger: true },
-                      ],
-                      onClick: ({ key, domEvent }) => {
-                        domEvent.stopPropagation()
-                        if (key === 'edit') openProjectEditor(entity)
-                        else deleteProject(entity)
-                      },
-                    }}
-                  >
-                    <Button
-                      data-testid="memory-project-menu"
-                      type="text"
-                      size="small"
-                      icon={<MoreOutlined />}
-                      onClick={event => event.stopPropagation()}
-                      disabled={readonly}
-                    />
-                  </Dropdown>
-                </div>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  marginTop: 8,
-                  fontSize: 11,
-                  color: token.colorTextTertiary,
-                }}>
-                  <span>{formatDate(entity.updated_at)}</span>
-                  {(entity.aliases || []).length > 0 && (
-                    <span>{t('employeeSettings.memoryProjectAliases')} · {(entity.aliases || []).length}</span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
+        <div data-testid="memory-projects-detail" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Input
+            data-testid="memory-projects-search"
+            prefix={<SearchOutlined />}
+            allowClear
+            placeholder={t('employeeSettings.memoryProjectsSearchPlaceholder')}
+            value={projectQuery}
+            onChange={event => setProjectQuery(event.target.value)}
+          />
+          {filteredProjects.length === 0 ? (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={entities.length > 0
+                ? t('employeeSettings.memoryProjectsNoMatch')
+                : t('employeeSettings.memoryProjectsEmpty')}
+            />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {filteredProjects.map(entity => renderProjectRow(entity, true))}
+            </div>
+          )}
+        </div>
+      </Drawer>
 
-      <Card
-        data-testid="memory-recent-cards"
-        title={(
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <MessageOutlined style={{ color: token.colorPrimary }} />
-            {t('employeeSettings.memoryRecentCardsTitle')}
-          </span>
-        )}
+      <Drawer
+        title={cardTitle(<MessageOutlined style={{ color: token.colorPrimary }} />, t('employeeSettings.memoryCardsDrawerTitle'), cards.length)}
+        open={cardsDetailOpen}
+        onClose={() => setCardsDetailOpen(false)}
+        width={620}
+        destroyOnHidden
         extra={(
           <Button
-            data-testid="memory-backfill-cards"
+            data-testid="memory-drawer-backfill-cards"
             size="small"
             icon={<PlusOutlined />}
             loading={backfilling}
@@ -690,162 +1172,151 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
             {t('employeeSettings.memoryBackfillCards')}
           </Button>
         )}
-        styles={CARD_BODY_STYLE}
       >
-        {cards.length === 0 ? (
-          renderEmptyBlock(t('employeeSettings.memoryRecentCardsEmpty'))
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {cards.map(card => (
+        <div data-testid="memory-cards-detail" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {cards.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('employeeSettings.memoryRecentCardsEmpty')} />
+          ) : cards.map(card => renderCardRow(card, true))}
+        </div>
+      </Drawer>
+
+      <Drawer
+        title={(
+          <Space size={8}>
+            <span>{t('employeeSettings.memoryWorkLogHistoryTitle')}</span>
+            <Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
+              {t('employeeSettings.memoryCount', { count: workLogsTotal })}
+            </Text>
+          </Space>
+        )}
+        open={workLogHistoryOpen}
+        onClose={() => setWorkLogHistoryOpen(false)}
+        width={600}
+        destroyOnHidden
+      >
+        <div data-testid="memory-worklog-history-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {workLogsLoading ? (
+            <div style={{ padding: 24, textAlign: 'center' }}><Spin /></div>
+          ) : workLogs.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('employeeSettings.memoryWorkLogHistoryEmpty')} />
+          ) : workLogs.map(item => {
+            const expanded = Boolean(expandedLogs[item.id])
+            return (
               <div
-                key={card.conversation_id}
-                data-testid="memory-card-item"
-                data-conversation-id={card.conversation_id}
-                className="wa-memory-card"
+                key={item.id}
+                data-testid="memory-worklog-history-item"
+                data-digest-id={item.id}
                 style={{
                   padding: '10px 12px',
                   borderRadius: 10,
                   border: `1px solid ${token.colorBorderSecondary}`,
+                  background: token.colorBgContainer,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-                      <Text strong style={{ fontSize: 13 }}>{card.title}</Text>
-                      <Text type="secondary" style={{ fontSize: 11 }}>
-                        {formatDate(card.conversation_at || card.updated_at)}
-                      </Text>
-                    </div>
-                    <Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 12 }} ellipsis={{ rows: 2 }}>
-                      {card.outcome || card.summary}
-                    </Paragraph>
-                  </div>
-                  <Space size={0} style={{ flexShrink: 0 }}>
-                    <Tooltip title={t('employeeSettings.memoryRegenerateCard')}>
-                      <Button
-                        data-testid="memory-card-regenerate"
-                        type="text"
-                        size="small"
-                        icon={<SyncOutlined spin={regeneratingId === card.conversation_id} />}
-                        onClick={() => regenerateCard(card)}
-                        disabled={readonly}
-                      />
-                    </Tooltip>
-                    <Tooltip title={t('employeeSettings.memoryDeleteCard')}>
-                      <Button
-                        data-testid="memory-card-delete"
-                        type="text"
-                        size="small"
-                        danger
-                        icon={<DeleteOutlined />}
-                        onClick={() => deleteCard(card)}
-                        disabled={readonly}
-                      />
-                    </Tooltip>
-                  </Space>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="wa-memory-group-toggle"
+                    onClick={() => toggleLogExpanded(item.id)}
+                    style={{ minWidth: 0, flex: 1 }}
+                  >
+                    {expanded
+                      ? <DownOutlined style={{ fontSize: 10, flexShrink: 0 }} />
+                      : <RightOutlined style={{ fontSize: 10, flexShrink: 0 }} />}
+                    <Tag color="blue" style={{ margin: 0 }}>{periodLabel(item.period_type)}</Tag>
+                    <Text strong style={{ fontSize: 13 }}>{item.period_key}</Text>
+                    <Text type="secondary" style={{ fontSize: 11 }}>
+                      {t('employeeSettings.memoryWorkLogUpdatedAt')} {formatDate(item.updated_at)}
+                    </Text>
+                  </button>
+                  <Tooltip title={t('employeeSettings.memoryDeleteWorkLog')}>
+                    <Button
+                      size="small"
+                      type="text"
+                      danger
+                      icon={<DeleteOutlined />}
+                      onClick={() => deleteHistoryWorkLog(item)}
+                      disabled={readonly}
+                    />
+                  </Tooltip>
                 </div>
-                {(card.tags || []).length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
-                    {card.tags.map(tag => <Tag key={tag} style={{ margin: 0 }}>{tag}</Tag>)}
-                  </div>
+                <Paragraph
+                  style={{ margin: '6px 0 0', fontSize: 12 }}
+                  ellipsis={expanded ? undefined : { rows: 2 }}
+                >
+                  {item.summary}
+                </Paragraph>
+                {expanded && (
+                  <>
+                    {item.highlights.length > 0 && (
+                      <div style={{ marginTop: 6 }}>
+                        <Text type="secondary" style={{ fontSize: 11 }}>{t('employeeSettings.memoryHighlights')}</Text>
+                        <ul className="wa-memory-compact-list">
+                          {item.highlights.map(highlight => <li key={highlight}>{highlight}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {item.open_items.length > 0 && (
+                      <div style={{ marginTop: 6 }}>
+                        <Text type="secondary" style={{ fontSize: 11 }}>{t('employeeSettings.memoryOpenItems')}</Text>
+                        <ul className="wa-memory-compact-list">
+                          {item.open_items.map(openItem => <li key={openItem}>{openItem}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {item.projects.length > 0 && (
+                      <div style={{ marginTop: 6 }}>
+                        <Text type="secondary" style={{ fontSize: 11 }}>{t('employeeSettings.memoryProjectsTitle')}</Text>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                          {item.projects.map(project => (
+                            <Tag key={project.name} style={{ margin: 0 }}>
+                              {project.name}{project.status ? ` · ${project.status}` : ''}
+                            </Tag>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
-            ))}
-          </div>
-        )}
-      </Card>
-
-      <Card
-        data-testid="memory-worklog"
-        title={(
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <CalendarOutlined style={{ color: token.colorPrimary }} />
-            {t('employeeSettings.memoryWorkLogTitle')}
-          </span>
-        )}
-        extra={(
-          <Space size={8} wrap>
-            <Segmented
-              size="small"
-              value={period}
-              onChange={value => setPeriod(value as Period)}
-              options={[
-                { label: t('employeeSettings.memoryWorkLogDay'), value: 'day' },
-                { label: t('employeeSettings.memoryWorkLogWeek'), value: 'week' },
-                { label: t('employeeSettings.memoryWorkLogMonth'), value: 'month' },
-              ]}
-            />
-            <Button
-              data-testid="memory-generate-summary"
-              size="small"
-              icon={<BulbOutlined />}
-              loading={logGenerating}
-              onClick={() => loadWorkLog(period, true)}
-            >
-              {t('employeeSettings.memoryGenerateSummary')}
-            </Button>
-            <Tooltip title={t('employeeSettings.memoryDeleteWorkLog')}>
+            )
+          })}
+          {workLogsHasMore && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, paddingTop: 4 }}>
               <Button
-                data-testid="memory-delete-worklog"
+                data-testid="memory-worklog-history-more"
                 size="small"
-                danger
-                icon={<DeleteOutlined />}
-                onClick={deleteWorkLog}
-                disabled={readonly}
-              />
-            </Tooltip>
-          </Space>
-        )}
-        styles={CARD_BODY_STYLE}
-      >
-        {logLoading ? (
-          <div style={{ padding: 24, textAlign: 'center' }}><Spin /></div>
-        ) : !digest ? (
-          renderEmptyBlock(t('employeeSettings.memoryWorkLogEmpty'))
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{
-              padding: '10px 12px',
-              borderRadius: 10,
-              borderLeft: `3px solid ${token.colorPrimary}`,
-              background: token.colorFillQuaternary,
-            }}>
-              <Text>{digest.summary}</Text>
+                loading={workLogsLoadingMore}
+                onClick={loadMoreWorkLogs}
+              >
+                {t('employeeSettings.memoryLoadMore')}
+              </Button>
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                {t('employeeSettings.memoryHistoryProgress', { loaded: workLogs.length, total: workLogsTotal })}
+              </Text>
             </div>
-            {digest.highlights.length > 0 && (
-              <div>
-                <Text type="secondary" style={{ fontSize: 12 }}>{t('employeeSettings.memoryHighlights')}</Text>
-                <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 12 }}>
-                  {digest.highlights.map(item => <li key={item}>{item}</li>)}
-                </ul>
-              </div>
-            )}
-            {digest.open_items.length > 0 && (
-              <div>
-                <Text type="secondary" style={{ fontSize: 12 }}>{t('employeeSettings.memoryOpenItems')}</Text>
-                <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 12 }}>
-                  {digest.open_items.map(item => <li key={item}>{item}</li>)}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
-      </Card>
+          )}
+        </div>
+      </Drawer>
 
       <Drawer
         title={t('employeeSettings.memoryProjectBriefTitle')}
         open={briefOpen}
         onClose={() => setBriefOpen(false)}
         width={560}
+        destroyOnHidden
       >
         {!brief ? (
           <Empty description={t('employeeSettings.memoryProjectNoBrief')} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div>
-              <Space size={8}>
+              <Space size={8} wrap>
                 <Text strong>{brief.entity.name}</Text>
                 {brief.entity.status && <Tag>{brief.entity.status}</Tag>}
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {t('employeeSettings.memoryLastActive')} {formatDateTime(brief.entity.last_seen_at || brief.entity.updated_at)}
+                </Text>
               </Space>
               <Paragraph style={{ margin: '8px 0 0' }}>{brief.entity.summary}</Paragraph>
             </div>
@@ -906,6 +1377,7 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
         okText={t('common.save')}
         cancelText={t('common.cancel')}
         width={680}
+        destroyOnHidden
       >
         <Form form={profileForm} layout="vertical">
           <Form.Item name="identity" label={t('employeeSettings.memoryProfileIdentity')}>
@@ -924,7 +1396,7 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
               label={t(`employeeSettings.memoryProfileField_${field}`)}
               extra={t('employeeSettings.memoryLineSeparatedHint')}
             >
-              <Input.TextArea rows={2} />
+              <Input.TextArea rows={field === 'domains' ? 2 : 3} />
             </Form.Item>
           ))}
         </Form>
@@ -932,14 +1404,14 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
 
       <Modal
         data-testid="memory-project-modal"
-        title={t(editingProject ? 'employeeSettings.memoryEditProject' : 'employeeSettings.memoryAddProject')}
+        title={editingProject ? t('employeeSettings.memoryEditProject') : t('employeeSettings.memoryAddProject')}
         open={projectModalOpen}
         onOk={saveProject}
         onCancel={() => { setProjectModalOpen(false); setEditingProject(null) }}
         confirmLoading={projectSaving}
         okText={t('common.save')}
         cancelText={t('common.cancel')}
-        width={560}
+        destroyOnHidden
       >
         <Form form={projectForm} layout="vertical">
           <Form.Item
@@ -950,19 +1422,51 @@ const MemoryOverview: React.FC<MemoryOverviewProps> = ({ employeeId, readonly })
             <Input />
           </Form.Item>
           <Form.Item name="status" label={t('employeeSettings.memoryProjectStatus')}>
-            <Input />
+            <Input placeholder="active / paused / done / archived" />
           </Form.Item>
-          <Form.Item
-            name="aliases"
-            label={t('employeeSettings.memoryProjectAliases')}
-            extra={t('employeeSettings.memoryLineSeparatedHint')}
-          >
+          <Form.Item name="aliases" label={t('employeeSettings.memoryProjectAliases')} extra={t('employeeSettings.memoryLineSeparatedHint')}>
             <Input.TextArea rows={2} />
           </Form.Item>
           <Form.Item name="summary" label={t('employeeSettings.memoryProjectSummary')}>
             <Input.TextArea rows={3} />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        data-testid="memory-merge-modal"
+        title={t('employeeSettings.memoryMergeTitle')}
+        open={Boolean(mergeSource)}
+        onOk={confirmMerge}
+        onCancel={closeMergeModal}
+        confirmLoading={merging}
+        okText={t('employeeSettings.memoryMergeAction')}
+        cancelText={t('common.cancel')}
+        destroyOnHidden
+      >
+        {mergeSource && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <Text type="secondary" style={{ fontSize: 12 }}>{t('employeeSettings.memoryMergeSource')}</Text>
+              <div><Text strong>{mergeSource.name}</Text></div>
+            </div>
+            <div>
+              <Text type="secondary" style={{ fontSize: 12 }}>{t('employeeSettings.memoryMergeTarget')}</Text>
+              <Select
+                data-testid="memory-merge-target"
+                style={{ width: '100%', marginTop: 4 }}
+                showSearch
+                optionFilterProp="label"
+                placeholder={t('employeeSettings.memoryMergeTargetPlaceholder')}
+                value={mergeTargetId}
+                onChange={setMergeTargetId}
+                options={mergeOptions}
+                notFoundContent={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('employeeSettings.memoryMergeNoTargets')} />}
+              />
+            </div>
+            <Alert type="warning" showIcon title={t('employeeSettings.memoryMergeHint')} />
+          </div>
+        )}
       </Modal>
     </div>
   )
