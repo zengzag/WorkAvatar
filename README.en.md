@@ -1,3 +1,9 @@
+> **Project status:**
+>
+> WorkAvatar was originally built around one problem: how to make good use of a large number of local documents and get office work done well. Today's models and general-purpose agents already handle this well, so the project is no longer regularly updated — only occasional experimental updates will be made.
+>
+> The code and ideas stay here for reference, learning and personal use.
+
 <div align="center">
 
 # WorkAvatar
