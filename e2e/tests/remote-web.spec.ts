@@ -1,0 +1,521 @@
+import fs from 'node:fs'
+import https from 'node:https'
+import path from 'node:path'
+import { Document, Packer, Paragraph, TextRun } from 'docx'
+import PptxGenJS from 'pptxgenjs'
+import * as XLSX from 'xlsx'
+import { chromium, type Page } from 'playwright'
+import { expect, test } from '../fixtures/app.fixture'
+import { AppShellPage } from '../pages/app-shell.page'
+import { EmployeesPage } from '../pages/employees.page'
+import { SettingsPage } from '../pages/settings.page'
+import { TasksPage } from '../pages/tasks.page'
+
+const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='
+
+/** 优先使用本机 Chrome/Edge，缺失时回退到 Playwright 自带 Chromium */
+async function launchBrowser() {
+  try {
+    return await chromium.launch({ headless: true, channel: 'chrome' })
+  } catch {
+    try {
+      return await chromium.launch({ headless: true, channel: 'msedge' })
+    } catch {
+      return await chromium.launch({ headless: true })
+    }
+  }
+}
+
+/** A 端开启远程访问并读取配对码与端口 */
+async function enableWebRemote(window: Page): Promise<{ pairCode: string; port: number }> {
+  await new AppShellPage(window).openSettings()
+  const settings = new SettingsPage(window)
+  await settings.openTab('remoteAccess', /远程访问/)
+  await window.getByTestId('remote-access-enable').click()
+  await expect(window.getByText('运行中')).toBeVisible({ timeout: 20_000 })
+  const codeEl = window.getByTestId('remote-access-pair-code')
+  await expect(codeEl).toBeVisible({ timeout: 10_000 })
+  const pairCode = (await codeEl.innerText()).trim()
+  const port = Number((await window.getByTestId('remote-access-port').inputValue()).trim())
+  return { pairCode, port }
+}
+
+/** 浏览器打开配对登录页并登录进入应用 */
+async function openWebSession(page: Page, port: number, pairCode: string): Promise<void> {
+  await page.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('web-login-code').fill(pairCode)
+  await page.getByTestId('web-login-submit').click()
+  await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+}
+
+async function latestWorkspacePath(window: Page): Promise<string> {
+  const conversations = await window.evaluate(async () => {
+    const api = (window as any).electronAPI
+    return api.conversation.listAll({ limit: 1 })
+  })
+  return conversations[0].workspace_path as string
+}
+
+/** 以原始 HTTPS 请求探测网关状态码（可伪造 Host/Origin 头验证信任围栏） */
+function rawHttpsStatus(port: number, requestPath: string, headers: Record<string, string> = {}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: requestPath,
+        method: 'GET',
+        headers,
+        rejectUnauthorized: false,
+        agent: false,
+      },
+      (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode || 0))
+      },
+    )
+    req.on('error', reject)
+    req.setTimeout(8000, () => req.destroy(new Error('TIMEOUT')))
+    req.end()
+  })
+}
+
+test.describe('远程访问 · 浏览器直连', () => {
+  test('完整流程：安全围栏 → 配对登录 → 数据/插件/图片附件/对话 → 刷新恢复 → 断线重连 → 退出重登', async ({ app }, testInfo) => {
+    await app.seed({ employee: { name: 'E2E-Web-Employee', rules: '负责网页远程测试。' }, locale: 'zh-CN' })
+    const { window, mock } = app
+    await new AppShellPage(window).openSettings()
+    const settings = new SettingsPage(window)
+    await settings.openTab('remoteAccess', /远程访问/)
+
+    // 安全提示默认收起，仅显示图标；悬停后展示提示文案
+    await expect(window.getByText('开启后，已配对的设备可在局域网内打开本机的任务').first()).toHaveCount(0)
+    const securityTip = window.getByTestId('remote-access-security-tip')
+    await expect(securityTip).toBeVisible()
+    await securityTip.hover()
+    await expect(window.getByText('请仅在可信网络中使用，并按需吊销不再使用的设备。').first()).toBeVisible({ timeout: 10_000 })
+
+    // A 端开启远程访问
+    await window.getByTestId('remote-access-enable').click()
+    await expect(window.getByText('运行中')).toBeVisible({ timeout: 20_000 })
+
+    // 读取配对码与端口
+    const codeEl = window.getByTestId('remote-access-pair-code')
+    await expect(codeEl).toBeVisible({ timeout: 10_000 })
+    const pairCode = (await codeEl.innerText()).trim()
+    expect(pairCode).toMatch(/^\d{6}$/)
+    const port = Number((await window.getByTestId('remote-access-port').inputValue()).trim())
+    expect(port).toBeGreaterThanOrEqual(1024)
+
+    // A 端设置页展示浏览器访问地址
+    await expect(window.getByTestId('remote-access-web-url').first()).toContainText('https://')
+
+    // 安全围栏：未登录访问 API 返回 401；伪造 Host / 跨站 Origin 返回 403
+    expect(await rawHttpsStatus(port, '/api/blob/file?path=/etc/passwd', { Host: `127.0.0.1:${port}` })).toBe(401)
+    expect(await rawHttpsStatus(port, '/', { Host: 'evil.example' })).toBe(403)
+    expect(await rawHttpsStatus(port, '/', { Host: `127.0.0.1:${port}`, Origin: 'https://evil.example' })).toBe(403)
+    expect(await rawHttpsStatus(port, '/', { Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'cross-site' })).toBe(403)
+
+    const browser = await launchBrowser()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page = await context.newPage()
+      const pageErrors: string[] = []
+      page.on('pageerror', (err) => { pageErrors.push(err.message) })
+
+      await page.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+
+      // 未登录返回配对登录页
+      const codeInput = page.getByTestId('web-login-code')
+      await expect(codeInput).toBeVisible({ timeout: 15_000 })
+
+      // 错误配对码给出提示
+      const wrongCode = pairCode === '000000' ? '111111' : '000000'
+      await codeInput.fill(wrongCode)
+      await page.getByTestId('web-login-submit').click()
+      await expect(page.getByTestId('web-login-error')).not.toHaveText('', { timeout: 10_000 })
+
+      // 正确配对码登录，登录后加载应用（页面自动刷新）
+      await codeInput.fill(pairCode)
+      await page.getByTestId('web-login-submit').click()
+
+      const webShell = new AppShellPage(page)
+      await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+      const badge = page.getByTestId('remote-window-badge')
+      await expect(badge).toContainText('网页', { timeout: 20_000 })
+      await expect(badge).toContainText('已连接', { timeout: 20_000 })
+
+      // 配对码一次性：另一个未登录浏览器用旧配对码登录失败
+      const context2 = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page2 = await context2.newPage()
+      await page2.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+      await page2.getByTestId('web-login-code').fill(pairCode)
+      await page2.getByTestId('web-login-submit').click()
+      await expect(page2.getByTestId('web-login-error')).not.toHaveText('', { timeout: 10_000 })
+      await expect(page2.locator('[data-nav-key="employees"]')).toHaveCount(0)
+      await context2.close()
+
+      // 浏览器中能看到 A 端数据（员工列表来自 A）
+      await webShell.openEmployees()
+      const webEmployees = new EmployeesPage(page)
+      await expect(webEmployees.cardByName('E2E-Web-Employee')).toBeVisible({ timeout: 20_000 })
+
+      // 插件渲染端经 /api/plugin 加载并调用 A 端插件能力（notes 页面可见）
+      await webShell.openPluginRoute('notes')
+      await expect(page.getByTestId('notes-create-inline')).toBeVisible({ timeout: 30_000 })
+
+      // KMS 页面可用
+      await webShell.openKms()
+      await expect(page.getByTestId('kms-search-input')).toBeVisible({ timeout: 20_000 })
+
+      // 浏览器中不显示“远程访问”设置页签（避免在网页端改 A 的远程配置）
+      await webShell.openSettings()
+      await expect(page.locator('.settings-tabs')).toBeVisible({ timeout: 15_000 })
+      await expect(page.locator('.settings-tabs .ant-tabs-tab[data-node-key="remoteAccess"]')).toHaveCount(0)
+
+      // 在浏览器中发起任务：真实执行在 A，流式回复经 WS 回传
+      await webShell.openTasks()
+      const webTasks = new TasksPage(page)
+      await webTasks.expectReady()
+      await webTasks.typeMessage('请回复：网页 E2E 消息')
+
+      // 浏览器选择本地文件（普通文件 + 图片）：普通文件上传到 A 的 web-uploads；图片走附件落盘
+      const uploadSource = testInfo.outputPath('web-upload.txt')
+      fs.writeFileSync(uploadSource, 'hello from browser', 'utf8')
+      await page.locator('.wa-composer input[type="file"]').setInputFiles([
+        { name: 'web-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('hello from browser', 'utf8') },
+        { name: 'web-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('hello from browser', 'utf8') },
+        { name: 'web-e2e.png', mimeType: 'image/png', buffer: Buffer.from(PNG_BASE64, 'base64') },
+      ])
+      await expect(webTasks.editor).toContainText('web-upload.txt', { timeout: 15_000 })
+      await expect(page.locator('.wa-image-thumb img[alt="web-e2e.png"]')).toBeVisible({ timeout: 15_000 })
+      // 同一浏览器设备的上传归入同一个 8 位短码目录，同名文件自动追加后缀避免覆盖
+      const uploadRoot = path.join(app.dataDir, 'web-uploads')
+      await expect.poll(() => fs.existsSync(uploadRoot), { timeout: 10_000 }).toBe(true)
+      await expect.poll(() => {
+        try { return fs.readdirSync(uploadRoot) } catch { return [] }
+      }, { timeout: 10_000 }).toHaveLength(1)
+      const uploadDirs = fs.readdirSync(uploadRoot)
+      expect(uploadDirs[0]).toMatch(/^[a-f0-9]{8}$/)
+      const deviceDir = path.join(uploadRoot, uploadDirs[0])
+      await expect.poll(() => fs.readdirSync(deviceDir).sort(), { timeout: 10_000 })
+        .toEqual(['web-upload-1.txt', 'web-upload.txt'])
+
+      await webTasks.sendButton.click()
+      await webTasks.waitForReplyContains('E2E 回复')
+      await webTasks.waitForIdle()
+      await expect(webTasks.userMessages.last()).toContainText('网页 E2E 消息')
+
+      // 图片附件经 /api/blob/attachment 代理加载成功（wa-attachment:// 已被浏览器桥重写）
+      const userMsgImg = webTasks.userMessages.last().locator('img').first()
+      await expect(userMsgImg).toBeVisible({ timeout: 15_000 })
+      const imgSrc = await userMsgImg.getAttribute('src')
+      expect(imgSrc || '').toMatch(/^\/api\/blob\/attachment\/[a-f0-9]{64}\.png$/)
+      await expect.poll(
+        () => userMsgImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0),
+        { timeout: 15_000 },
+      ).toBe(true)
+
+      // 图片以多模态消息送达 A 的模型请求
+      const streamRequest = [...mock.requests]
+        .reverse()
+        .find((request) => JSON.stringify(request.body?.messages ?? []).includes('image_url'))
+      expect(streamRequest).toBeTruthy()
+      const lastUser = [...(streamRequest?.body?.messages ?? [])].reverse().find((message: any) => message.role === 'user')
+      expect(JSON.stringify(lastUser?.content)).toContain('data:image/png')
+
+      // 产物预览：A 端工作区写入 Word 文档，浏览器端经 /api/blob/file 下载并渲染
+      const conversations = await window.evaluate(async () => {
+        const api = (window as any).electronAPI
+        return api.conversation.listAll({ limit: 1 })
+      })
+      const workspacePath = conversations[0].workspace_path as string
+      const report = new Document({
+        sections: [{ children: [new Paragraph({ children: [new TextRun('E2E-DOCX-CONTENT')] })] }],
+      })
+      fs.mkdirSync(workspacePath, { recursive: true })
+      fs.writeFileSync(path.join(workspacePath, 'e2e-report.docx'), await Packer.toBuffer(report))
+      const workbook = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['E2E-XLSX-CONTENT', 'Value']]), 'Sheet1')
+      XLSX.writeFile(workbook, path.join(workspacePath, 'e2e-report.xlsx'))
+      const deck = new PptxGenJS()
+      deck.addSlide().addText('E2E-PPTX-CONTENT', { x: 1, y: 1, w: 5, h: 1 })
+      fs.writeFileSync(path.join(workspacePath, 'e2e-report.pptx'), await deck.write({ outputType: 'nodebuffer' }) as Buffer)
+      await webTasks.openWorkspacePanel()
+      await webTasks.openWorkspaceFiles()
+      const filesTab = page.locator('.wa-panel-tab').filter({ hasText: '工作区文件' })
+      const openWorkspaceFile = async (name: string) => {
+        await filesTab.click()
+        const file = page.locator('[data-testid="workspace-file"]').filter({ hasText: name }).first()
+        await expect(file).toBeVisible({ timeout: 20_000 })
+        await file.click()
+      }
+      await openWorkspaceFile('e2e-report.docx')
+      await expect(page.getByText('E2E-DOCX-CONTENT').first()).toBeVisible({ timeout: 30_000 })
+      await openWorkspaceFile('e2e-report.xlsx')
+      await expect(page.getByRole('button', { name: 'Sheet1' })).toBeVisible({ timeout: 30_000 })
+      await openWorkspaceFile('e2e-report.pptx')
+      await expect(page.getByText('E2E-PPTX-CONTENT').first()).toBeVisible({ timeout: 30_000 })
+
+      // 刷新后 Cookie 会话仍有效：直接进入应用而不是登录页；历史消息恢复
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByTestId('web-login-code')).toHaveCount(0)
+      const restoredTasks = new TasksPage(page)
+      await expect(restoredTasks.taskItems).toHaveCount(1, { timeout: 20_000 })
+      await restoredTasks.taskItems.first().click()
+      await expect(restoredTasks.userMessages.last()).toContainText('网页 E2E 消息', { timeout: 20_000 })
+      await expect(restoredTasks.assistantMessages.last()).toContainText('E2E 回复')
+
+      // A 端任务列表可见浏览器发起的会话
+      await new AppShellPage(window).openTasks()
+      await expect(window.getByTestId('task-item')).toHaveCount(1, { timeout: 20_000 })
+
+      // A 端「全部断开」后浏览器自动重连并恢复（页面刷新重新同步）
+      await new AppShellPage(window).openSettings()
+      await settings.openTab('remoteAccess', /远程访问/)
+      await expect(window.getByText('当前远程连接（1）')).toBeVisible({ timeout: 20_000 })
+      await window.getByTestId('remote-access-disconnect-all').click()
+      await expect(badge).toContainText('已连接', { timeout: 30_000 })
+      await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+
+      // 退出登录：回到配对登录页；配对码已消耗，重新生成后可再次登录
+      await page.getByTestId('remote-web-logout').click()
+      await expect(page.getByTestId('web-login-code')).toBeVisible({ timeout: 20_000 })
+      await window.getByTestId('remote-access-generate-pairing').click()
+      const newCodeEl = window.getByTestId('remote-access-pair-code')
+      await expect(newCodeEl).toBeVisible({ timeout: 10_000 })
+      const newCode = (await newCodeEl.innerText()).trim()
+      expect(newCode).toMatch(/^\d{6}$/)
+      await page.getByTestId('web-login-code').fill(newCode)
+      await page.getByTestId('web-login-submit').click()
+      await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByTestId('remote-window-badge')).toContainText('已连接', { timeout: 20_000 })
+
+      // A 端已配对设备列表中出现网页浏览器
+      await expect(window.getByText('网页浏览器').first()).toBeVisible({ timeout: 20_000 })
+
+      expect(pageErrors).toEqual([])
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test('连续输错配对码触发锁定，正确配对码也被拒绝', async ({ app }) => {
+    await app.seed({ employee: { name: 'E2E-Web-Lock' }, locale: 'zh-CN' })
+    const { window } = app
+    await new AppShellPage(window).openSettings()
+    const settings = new SettingsPage(window)
+    await settings.openTab('remoteAccess', /远程访问/)
+
+    await window.getByTestId('remote-access-enable').click()
+    await expect(window.getByText('运行中')).toBeVisible({ timeout: 20_000 })
+    const codeEl = window.getByTestId('remote-access-pair-code')
+    await expect(codeEl).toBeVisible({ timeout: 10_000 })
+    const pairCode = (await codeEl.innerText()).trim()
+    const port = Number((await window.getByTestId('remote-access-port').inputValue()).trim())
+    const wrongCode = pairCode === '000000' ? '111111' : '000000'
+
+    const browser = await launchBrowser()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page = await context.newPage()
+      await page.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+      const codeInput = page.getByTestId('web-login-code')
+      const errorEl = page.getByTestId('web-login-error')
+      await expect(codeInput).toBeVisible({ timeout: 15_000 })
+
+      for (let i = 0; i < 5; i += 1) {
+        await codeInput.fill(wrongCode)
+        await page.getByTestId('web-login-submit').click()
+        await expect(errorEl).not.toHaveText('', { timeout: 10_000 })
+      }
+      await expect(errorEl).toContainText('锁定', { timeout: 10_000 })
+
+      // 锁定期间即使输入正确配对码也拒绝登录
+      await codeInput.fill(pairCode)
+      await page.getByTestId('web-login-submit').click()
+      await expect(errorEl).toContainText('锁定', { timeout: 10_000 })
+      await expect(page.locator('[data-nav-key="employees"]')).toHaveCount(0)
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test('宿主机文件：浏览、预览、添加到对话并选择宿主机工作区目录', async ({ app }, testInfo) => {
+    await app.seed({ employee: { name: 'E2E-Host-Employee', rules: '负责宿主机文件测试。' }, locale: 'zh-CN' })
+    const { window, mock } = app
+    const rawHostDir = testInfo.outputPath('host-files')
+    fs.mkdirSync(rawHostDir, { recursive: true })
+    const hostDir = fs.realpathSync.native(rawHostDir)
+    const hostFile = path.join(hostDir, 'host-note.txt')
+    fs.writeFileSync(hostFile, 'HOST-NOTE-CONTENT', 'utf8')
+
+    await new AppShellPage(window).openSettings()
+    const settings = new SettingsPage(window)
+    await settings.openTab('remoteAccess', /远程访问/)
+    await window.getByTestId('remote-access-enable').click()
+    await expect(window.getByText('运行中')).toBeVisible({ timeout: 20_000 })
+    const codeEl = window.getByTestId('remote-access-pair-code')
+    await expect(codeEl).toBeVisible({ timeout: 10_000 })
+    const pairCode = (await codeEl.innerText()).trim()
+    const port = Number((await window.getByTestId('remote-access-port').inputValue()).trim())
+
+    const browser = await launchBrowser()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page = await context.newPage()
+      const pageErrors: string[] = []
+      page.on('pageerror', (err) => { pageErrors.push(err.message) })
+      await page.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+      await page.getByTestId('web-login-code').fill(pairCode)
+      await page.getByTestId('web-login-submit').click()
+      await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+
+      const webShell = new AppShellPage(page)
+      await webShell.openTasks()
+      const webTasks = new TasksPage(page)
+      await webTasks.expectReady()
+
+      // 打开宿主机文件选择器并导航到宿主机目录
+      await page.getByTestId('chat-host-files').click()
+      const picker = page.getByTestId('host-file-picker')
+      await expect(picker).toBeVisible({ timeout: 15_000 })
+      await page.getByTestId('host-fs-path').fill(hostDir)
+      await page.getByTestId('host-fs-path').press('Enter')
+      const fileRow = picker.locator('[data-testid="host-fs-file"][data-name="host-note.txt"]')
+      await expect(fileRow).toBeVisible({ timeout: 15_000 })
+
+      // 预览宿主机文件（路径位于 dataDir 之外）
+      await fileRow.getByTestId('host-fs-preview').click()
+      const previewWrap = page.getByTestId('host-file-preview')
+      await expect(previewWrap).toBeVisible({ timeout: 20_000 })
+      await expect(page.getByText('HOST-NOTE-CONTENT').first()).toBeVisible({ timeout: 20_000 })
+      await page.locator('.ant-modal').filter({ has: previewWrap }).locator('.ant-modal-close').click()
+      await expect(previewWrap).toHaveCount(0, { timeout: 10_000 })
+
+      // 选中并添加到对话：令牌直接引用宿主机原路径，不复制到 web-uploads
+      await fileRow.click()
+      await page.getByTestId('host-fs-add').click()
+      await expect(picker).toHaveCount(0, { timeout: 10_000 })
+      const token = page.locator('.chat-input-file-token[data-name="host-note.txt"]')
+      await expect(token).toBeVisible({ timeout: 10_000 })
+      await expect(token).toHaveAttribute('data-path', hostFile)
+
+      await webTasks.sendButton.click()
+      await webTasks.waitForReplyContains('E2E 回复')
+      await webTasks.waitForIdle()
+      const hostRequest = [...mock.requests].reverse().find((request) => JSON.stringify(request.body?.messages ?? []).includes('host-note.txt'))
+      expect(hostRequest).toBeTruthy()
+      expect(fs.existsSync(path.join(app.dataDir, 'web-uploads'))).toBe(false)
+
+      // 新任务工作区：浏览器中直接选择宿主机目录作为任务工作区
+      await webTasks.startNewTask()
+      await page.getByTestId('chat-workspace-trigger').click()
+      await page.getByText('选择工作区目录').click()
+      const dirPicker = page.getByTestId('host-file-picker')
+      await expect(dirPicker).toBeVisible({ timeout: 15_000 })
+      await page.getByTestId('host-fs-path').fill(hostDir)
+      await page.getByTestId('host-fs-path').press('Enter')
+      await expect(dirPicker.locator('[data-testid="host-fs-file"][data-name="host-note.txt"]')).toBeVisible({ timeout: 15_000 })
+      await page.getByTestId('host-fs-select-dir').click()
+      await expect(page.getByTestId('host-fs-select-dir')).toHaveCount(0, { timeout: 10_000 })
+      await expect(page.getByTestId('chat-workspace-trigger')).toContainText('host-files', { timeout: 10_000 })
+
+      await webTasks.typeMessage('请使用宿主机目录')
+      await webTasks.sendButton.click()
+      await webTasks.waitForReplyContains('E2E 回复')
+      await webTasks.waitForIdle()
+      const conversations = await window.evaluate(async () => {
+        const api = (window as any).electronAPI
+        return api.conversation.listAll({ limit: 1 })
+      })
+      expect(conversations[0].workspace_path).toBe(hostDir)
+
+      expect(pageErrors).toEqual([])
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test('浏览器权限确认：允许后宿主机落盘，拒绝后不落盘', async ({ app }) => {
+    await app.seed({ employee: { name: 'E2E-Web-Permission', rules: '负责权限确认测试。' }, locale: 'zh-CN' })
+    const { window } = app
+    const { pairCode, port } = await enableWebRemote(window)
+    const browser = await launchBrowser()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page = await context.newPage()
+      const pageErrors: string[] = []
+      page.on('pageerror', (err) => { pageErrors.push(err.message) })
+      await openWebSession(page, port, pairCode)
+      await new AppShellPage(page).openTasks()
+      const webTasks = new TasksPage(page)
+      await webTasks.expectReady()
+
+      // 工作区外写入：浏览器收到内联确认卡，允许一次后宿主机真实落盘
+      await webTasks.send('[[tool:file_write]] 写入工作区外文件')
+      await expect(webTasks.interactionCard).toBeVisible({ timeout: 30_000 })
+      await expect(webTasks.interactionCard).toContainText('e2e-permission.txt')
+      await webTasks.approveOnce()
+      await webTasks.waitForReplyContains('E2E 回复')
+      await webTasks.waitForIdle()
+      const target = path.resolve(await latestWorkspacePath(window), '../e2e-permission.txt')
+      await expect.poll(() => fs.existsSync(target), { timeout: 20_000 }).toBe(true)
+      expect(fs.readFileSync(target, 'utf-8')).toBe('E2E-PERMISSION-CONTENT')
+      fs.rmSync(target, { force: true })
+
+      // 拒绝授权：工具返回错误，宿主机不落盘
+      await webTasks.startNewTask()
+      await webTasks.send('[[tool:file_write]] 请求被拒绝的写入')
+      await expect(webTasks.interactionCard).toBeVisible({ timeout: 30_000 })
+      await webTasks.rejectInteraction()
+      await webTasks.waitForIdle()
+      await expect(webTasks.toolCallSegments('file_write')).toHaveCount(1)
+      await expect(webTasks.toolCallSegments('file_write')).toHaveAttribute('data-status', 'error')
+      expect(fs.existsSync(target)).toBe(false)
+      expect(pageErrors).toEqual([])
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test('浏览器任务工作区：文件预览与终端命令', async ({ app }) => {
+    await app.seed({ employee: { name: 'E2E-Web-Workspace', rules: '负责工作区测试。' }, locale: 'zh-CN' })
+    const { window } = app
+    const { pairCode, port } = await enableWebRemote(window)
+    const browser = await launchBrowser()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page = await context.newPage()
+      const pageErrors: string[] = []
+      page.on('pageerror', (err) => { pageErrors.push(err.message) })
+      await openWebSession(page, port, pairCode)
+      await new AppShellPage(page).openTasks()
+      const webTasks = new TasksPage(page)
+      await webTasks.expectReady()
+
+      await webTasks.send('[[tool:file_write_local]] 写入工作区产物')
+      await webTasks.waitForReplyContains('E2E 回复')
+      await webTasks.waitForIdle()
+
+      // 工作区文件树读取 A 端工作区并预览文本产物
+      await webTasks.openWorkspacePanel()
+      await webTasks.openWorkspaceFiles()
+      const file = page.locator('[data-testid="workspace-file"]').filter({ hasText: 'e2e-artifact.txt' }).first()
+      await expect(file).toBeVisible({ timeout: 20_000 })
+      await file.click()
+      await expect(page.getByText('E2E-ARTIFACT-CONTENT').first()).toBeVisible({ timeout: 20_000 })
+
+      // 工作区终端在 A 端执行命令并回传输出
+      await page.getByTestId('workspace-panel-home').click()
+      await page.getByTestId('workspace-start-terminal').click()
+      await expect(page.getByTestId('task-terminal')).toBeVisible({ timeout: 15_000 })
+      await webTasks.runTerminalCommand('echo E2E-WEB-TERMINAL')
+      await expect(page.locator('.xterm-rows')).toContainText('E2E-WEB-TERMINAL', { timeout: 20_000 })
+      expect(pageErrors).toEqual([])
+    } finally {
+      await browser.close()
+    }
+  })
+})

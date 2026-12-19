@@ -98,7 +98,7 @@ const SETTINGS_KEY = 'registered_employees.config'
 const service = EmployeeRegistryService.getInstance()
 
 function makeWindow(destroyed = false) {
-  return { destroyed, isDestroyed: () => destroyed, webContents: { send: vi.fn() } }
+  return { destroyed, isDestroyed: () => destroyed, webContents: { send: vi.fn(), isDestroyed: () => destroyed } }
 }
 
 function pluginEmployee(overrides: Partial<RegisteredEmployee> = {}): RegisteredEmployee {
