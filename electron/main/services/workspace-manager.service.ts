@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import { BrowserWindow } from 'electron'
 import type { Employee, Conversation } from '../../shared/types'
+import { broadcastToRenderers } from '../ipc/_shared'
 import DatabaseService from './database.service'
 import PathService, { getTaskTempDir, getTaskTempRootDir } from './path.service'
 import EmployeeRegistryService from './employee-registry.service'
@@ -91,11 +91,7 @@ class WorkspaceManagerService {
   }
 
   private broadcastEmployeeChanged(): void {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) {
-        try { win.webContents.send(IPC_CHANNELS.EMPLOYEE_ON_CHANGED, { ts: Date.now() }) } catch { /* ignore */ }
-      }
-    }
+    try { broadcastToRenderers(IPC_CHANNELS.EMPLOYEE_ON_CHANGED, { ts: Date.now() }) } catch { /* ignore */ }
   }
 
   getEmployee(id: string): Employee | null {

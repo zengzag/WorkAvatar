@@ -10,6 +10,7 @@ import DatabaseService from '../database.service'
 import mainUiI18n from '../ui-i18n.service'
 import { IPC_CHANNELS } from '../../../shared/ipc-channels'
 import { broadcastToRenderers } from '../../ipc/_shared'
+import { broadcastRemoteSessions } from '../remote/remote-sink'
 import { PLUGIN_PACKAGE_EXT } from '../../../shared/channels/plugin'
 import type {
   PluginEventPayload,
@@ -538,6 +539,7 @@ class PluginHostService {
         try { win.webContents.send(IPC_CHANNELS.PLUGIN_CHANGED, payload) } catch { /* ignore */ }
       }
     }
+    broadcastRemoteSessions(IPC_CHANNELS.PLUGIN_CHANGED, payload)
   }
 
   /** 校验某插件的依赖是否满足（缺失/未启用/无效/版本不满足均返回错误文案） */
@@ -1696,7 +1698,7 @@ class PluginHostService {
     return Promise.resolve().then(() => handler(payload))
   }
 
-  /** 主进程 → 本插件所有渲染端推送事件 */
+  /** 主进程 → 本插件所有渲染端推送事件（含浏览器远端会话） */
   broadcast(pluginId: string, event: string, payload?: unknown): void {
     const message: PluginEventPayload = { pluginId, event, payload }
     for (const win of this.targets) {
@@ -1704,6 +1706,7 @@ class PluginHostService {
         win.webContents.send(IPC_CHANNELS.PLUGIN_EVENT, message)
       }
     }
+    broadcastRemoteSessions(IPC_CHANNELS.PLUGIN_EVENT, message)
   }
 
   addTarget(win: BrowserWindow): void {

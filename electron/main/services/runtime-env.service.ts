@@ -2,8 +2,8 @@ import { spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { BrowserWindow } from 'electron'
 import { IPC_CHANNELS, type RuntimeEnvTool, type RuntimeEnvToolId, type RuntimeEnvInstallProgress } from '../../shared/ipc-channels'
+import { broadcastToRenderers } from '../ipc/_shared'
 import mainUiI18n from './ui-i18n.service'
 import { createLogger } from './logger'
 
@@ -397,12 +397,7 @@ class RuntimeEnvService {
 
   private emitProgress(progress: RuntimeEnvInstallProgress): void {
     try {
-      const windows = BrowserWindow.getAllWindows()
-      for (const win of windows) {
-        if (!win.isDestroyed()) {
-          win.webContents.send(IPC_CHANNELS.RUNTIME_ENV_PROGRESS, progress)
-        }
-      }
+      broadcastToRenderers(IPC_CHANNELS.RUNTIME_ENV_PROGRESS, progress)
     } catch (err) {
       logger.warn('Failed to emit runtime env progress:', err)
     }

@@ -1,9 +1,10 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { createLogger } from '../services/logger'
+import { broadcastRemoteSessions } from '../services/remote/remote-sink'
 
 const logger = createLogger('IPC')
 
-/** 广播到所有渲染窗口（含发起窗口）：会话变更等需要多窗口同步的状态 */
+/** 广播到所有渲染窗口（含远程会话与发起窗口）：会话变更等需要多窗口同步的状态 */
 export function broadcastToRenderers(channel: string, payload?: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed() || win.webContents.isDestroyed()) continue
@@ -11,6 +12,7 @@ export function broadcastToRenderers(channel: string, payload?: unknown): void {
       win.webContents.send(channel, payload)
     } catch { /* 窗口正在销毁，忽略 */ }
   }
+  broadcastRemoteSessions(channel, payload)
 }
 
 /** 广播到除发送方以外的渲染窗口（发起方已自行维护状态，避免自触发同步） */
@@ -22,6 +24,7 @@ export function broadcastToOtherRenderers(sender: Electron.WebContents, channel:
       win.webContents.send(channel, payload)
     } catch { /* 窗口正在销毁，忽略 */ }
   }
+  broadcastRemoteSessions(channel, payload, sender)
 }
 
 /**

@@ -509,6 +509,28 @@ class DatabaseService {
       CREATE INDEX IF NOT EXISTS idx_workflow_runs_template ON workflow_runs(template_id);
       CREATE INDEX IF NOT EXISTS idx_workflow_runs_started ON workflow_runs(started_at DESC);
 
+      -- 远程访问：已配对设备（令牌只存 sha256，不落明文）与远程操作审计
+      CREATE TABLE IF NOT EXISTS remote_devices (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL DEFAULT '',
+        token_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        last_seen_at INTEGER,
+        last_ip TEXT DEFAULT '',
+        revoked_at INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS remote_audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id TEXT NOT NULL DEFAULT '',
+        session_id TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT '',
+        channel TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL DEFAULT (unixepoch())
+      );
+      CREATE INDEX IF NOT EXISTS idx_remote_audit_created ON remote_audit_logs(created_at DESC);
+
       CREATE VIRTUAL TABLE IF NOT EXISTS employee_memories_fts USING fts5(
         key,
         topic,

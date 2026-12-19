@@ -1,3 +1,5 @@
+// 必须最先导入：拦截 ipcMain 注册，供远程网关复用同一份 handler 分发
+import './ipc/registry'
 import { mainBootElapsedMs, startupMark } from './services/startup-timer'
 import { app, BrowserWindow, shell, Tray, Menu, nativeImage, nativeTheme, protocol, session, desktopCapturer, dialog } from 'electron'
 import path from 'path'
@@ -15,6 +17,7 @@ import WindowStateService from './services/window-state.service'
 import BackgroundShellService from './services/background-shell.service'
 import mainUiI18n from './services/ui-i18n.service'
 import { registerIpcHandlers } from './ipc'
+import RemoteGatewayService from './services/remote/remote-gateway.service'
 import { IPC_CHANNELS } from '../shared/ipc-channels'
 import { PLUGIN_PACKAGE_EXT } from '../shared/channels/plugin'
 import { createLogger, LoggerBackend } from './services/logger'
@@ -715,6 +718,11 @@ app.whenReady().then(() => {
   registerAttachmentProtocol()
   registerIpcHandlers()
   startupMark('IPC 注册与内核服务初始化完成')
+
+  // 远程访问网关：仅当用户在设置中显式开启过才自动拉起
+  RemoteGatewayService.getInstance().init().catch((err: any) => {
+    logger.error('远程访问网关启动失败:', err?.message || err)
+  })
 
   // 清理会话已不存在的残留任务临时目录（系统临时目录下，由应用按会话管理）
   try {

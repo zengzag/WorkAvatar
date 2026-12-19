@@ -1,5 +1,6 @@
 import { app } from 'electron'
 import { registerWorkspaceHandlers } from './workspace.handlers'
+import { registerHostFsHandlers } from './host-fs.handlers'
 import { registerEmployeeHandlers } from './employee.handlers'
 import { registerLLMHandlers } from './llm.handlers'
 import { registerAppHandlers } from './app.handlers'
@@ -12,6 +13,8 @@ import { registerAttachmentHandlers } from './attachment.handlers'
 import { registerShellBgHandlers } from './shell-bg.handlers'
 import { registerSubagentHandlers } from './subagent.handlers'
 import { registerTerminalHandlers } from './terminal.handlers'
+import { registerRemoteHandlers } from './remote.handlers'
+import RemoteGatewayService from '../services/remote/remote-gateway.service'
 import TerminalService from '../services/terminal.service'
 import AttachmentService from '../services/attachment.service'
 import KMSService from '../services/kms/kms.service'
@@ -44,6 +47,7 @@ export function registerIpcHandlers() {
   startupMark('内核服务单例初始化完成')
 
   registerWorkspaceHandlers()
+  registerHostFsHandlers()
   registerEmployeeHandlers(workspaceManager, profilingService, employeeExportService, memoryService)
   registerLLMHandlers(llmClient, employeeAgent)
   registerAppHandlers(db)
@@ -56,6 +60,7 @@ export function registerIpcHandlers() {
   registerShellBgHandlers()
   registerSubagentHandlers()
   registerTerminalHandlers()
+  registerRemoteHandlers()
   startupMark('IPC handlers 注册完成')
 
   // 播种内置子智能体模板（explore/general）：幂等刷新，作为开箱即用的委托执行者
@@ -91,5 +96,6 @@ export function registerIpcHandlers() {
     McpRegistryService.getInstance().shutdownAll().catch(() => { /* ignore */ })
     PowerSaveService.getInstance().shutdown()
     TerminalService.getInstance().disposeAll()
+    RemoteGatewayService.getInstance().stop().catch(() => { /* ignore */ })
   })
 }

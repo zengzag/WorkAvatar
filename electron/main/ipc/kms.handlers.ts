@@ -1,4 +1,4 @@
-import { ipcMain, BrowserWindow, shell } from 'electron'
+import { ipcMain, shell } from 'electron'
 import { IPC_CHANNELS } from '../../shared/ipc-channels'
 import type {
   KMSAddDirParams,
@@ -29,7 +29,7 @@ import KMSMCPService from '../services/kms/kms-mcp.service'
 import { isBlockedOpenPath } from '../services/open-path-guard'
 import type { IndexProgress } from '../services/kms/kms-index-manager.service'
 import { createLogger } from '../services/logger'
-import { safeHandle } from './_shared'
+import { broadcastToRenderers, safeHandle } from './_shared'
 
 const logger = createLogger('KMS-Handler')
 
@@ -209,19 +209,17 @@ export function registerKMSHandlers(): void {
 
   // 进度通知（主进程 → 渲染进程）
   kmsService.onProgress((progress: IndexProgress) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      win.webContents.send(IPC_CHANNELS.KMS_INDEX_PROGRESS, {
-        phase: progress.phase,
-        current: progress.current,
-        total: progress.total,
-        message: progress.message,
-        fileId: progress.fileId,
-        fileName: progress.fileName,
-        collectionId: progress.collectionId,
-        collectionName: progress.collectionName,
-        startedAt: progress.startedAt,
-      })
-    }
+    broadcastToRenderers(IPC_CHANNELS.KMS_INDEX_PROGRESS, {
+      phase: progress.phase,
+      current: progress.current,
+      total: progress.total,
+      message: progress.message,
+      fileId: progress.fileId,
+      fileName: progress.fileName,
+      collectionId: progress.collectionId,
+      collectionName: progress.collectionName,
+      startedAt: progress.startedAt,
+    })
   })
 
   safeHandle(IPC_CHANNELS.KMS_GET_SETTINGS, async () => {
@@ -293,9 +291,7 @@ export function registerKMSHandlers(): void {
 
   // 合集增删改后广播，通知任务输入框等订阅方实时刷新合集列表
   function broadcastCollectionsChanged(): void {
-    for (const win of BrowserWindow.getAllWindows()) {
-      win.webContents.send(IPC_CHANNELS.KMS_COLLECTIONS_CHANGED)
-    }
+    broadcastToRenderers(IPC_CHANNELS.KMS_COLLECTIONS_CHANGED)
   }
 
   safeHandle(IPC_CHANNELS.KMS_CREATE_COLLECTION, async (params: KMSCreateCollectionParams) => {

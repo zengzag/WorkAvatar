@@ -1,4 +1,4 @@
-import { ipcMain, BrowserWindow } from 'electron'
+import { ipcMain } from 'electron'
 import { IPC_CHANNELS } from '../../shared/ipc-channels'
 import type {
   ToolAssignParams,
@@ -19,7 +19,7 @@ import { searchApiService } from '../services/search-api.service'
 import EmployeeAgentService from '../services/employee-agent.service'
 import { hideMemoryBoundCategories } from '../services/employee-memory-helpers'
 import PluginHostService from '../services/plugin/plugin-host.service'
-import { safeHandle } from './_shared'
+import { broadcastToRenderers, safeHandle } from './_shared'
 
 interface ToolCategoryDef {
   id: string
@@ -407,9 +407,7 @@ export function registerToolHandlers(
 
   /** 技能集合/员工技能开关变更后广播，渲染端据此即时刷新技能下拉（无需重启） */
   const broadcastSkillRegistryChanged = () => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      try { win.webContents.send(IPC_CHANNELS.SKILL_REGISTRY_CHANGED) } catch { /* 窗口销毁中忽略 */ }
-    }
+    try { broadcastToRenderers(IPC_CHANNELS.SKILL_REGISTRY_CHANGED) } catch { /* 窗口销毁中忽略 */ }
   }
 
   // 业务语义错误返回 { success: false, error }，保留原 try-catch

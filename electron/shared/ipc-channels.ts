@@ -6,6 +6,14 @@ export type {
   WorkspaceListFilesResult,
 } from './channels/workspace'
 export type {
+  HostFsRootKind,
+  HostFsRoot,
+  HostFsRootsResult,
+  HostFsEntry,
+  HostFsListDirParams,
+  HostFsListDirResult,
+} from './channels/host-fs'
+export type {
   EmployeeListParams,
   EmployeeCreateParams,
   EmployeeUpdateParams,
@@ -164,3 +172,14 @@ export type {
   TerminalEvent,
 } from './channels/terminal'
 export type { SubAgentProfile } from './types'
+export type {
+  RemotePolicy,
+  RemotePairingInfo,
+  RemoteSessionSummary,
+  RemoteStatus,
+  RemoteSetEnabledParams,
+  RemoteDeviceInfo,
+  RemoteAuditEntry,
+  RemoteWindowContext,
+  RemoteConnectionState,
+} from './channels/remote'
