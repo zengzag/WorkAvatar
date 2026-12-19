@@ -14,6 +14,7 @@ import {
   SmileOutlined,
   DatabaseOutlined,
   InfoCircleOutlined,
+  WifiOutlined,
 } from '@ant-design/icons'
 import type { TabsProps } from 'antd'
 import { useTranslation } from 'react-i18next'
@@ -32,6 +33,7 @@ import {
   RuntimeEnvSection,
   PluginsSection,
   GeneralSettings,
+  RemoteAccessSection,
 } from '../components/settings'
 import { PluginViewSlot } from '../plugins/view-slot'
 import SecretarySettingsPanel from '../components/secretary/SecretarySettingsPanel'
@@ -47,6 +49,8 @@ const Settings: React.FC = () => {
       <div className="wa-settings-panel">{node}</div>
     </div>
   )
+
+  const isBrowserRuntime = window.electronAPI.remote?.isBrowser === true
 
   const tabItems: TabsProps['items'] = [
     {
@@ -157,6 +161,15 @@ const Settings: React.FC = () => {
       ),
       children: contentWrap(<InternetSearchSettings />),
     },
+    ...(isBrowserRuntime ? [] : [{
+      key: 'remoteAccess',
+      label: (
+        <span>
+          <WifiOutlined /> {t('settings.tabRemoteAccess')}
+        </span>
+      ),
+      children: contentWrap(<RemoteAccessSection />),
+    }]),
     {
       key: 'about',
       label: (
@@ -168,7 +181,7 @@ const Settings: React.FC = () => {
     },
   ]
 
-  const validTabs = ['general', 'secretary', 'llm', 'defaultModel', 'kmsMcp', 'globalMemory', 'storage', 'appearance', 'nav', 'plugins', 'plugins-config', 'runtime', 'internetSearch', 'about']
+  const validTabs = ['general', 'secretary', 'llm', 'defaultModel', 'kmsMcp', 'globalMemory', 'storage', 'appearance', 'nav', 'plugins', 'plugins-config', 'runtime', 'internetSearch', 'remoteAccess', 'about']
 
   // 插件设置注入点：至少一个插件注册 settings.tab 视野时，追加聚合 Tab
   const pluginSettingsViews = usePluginViews('settings.tab')

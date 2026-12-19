@@ -234,7 +234,12 @@ async function loadSinglePlugin(info: PluginRendererInfo): Promise<void> {
     // cache-bust：ESM 动态 import 按 URL 缓存模块，插件升级/同版本覆盖重装后必须换 URL 防加载旧模块
     const cacheBust = `?v=${encodeURIComponent(info.version)}${info.rev ? `&r=${encodeURIComponent(info.rev)}` : ''}`
     const importStartedAt = performance.now()
-    const entry = await rendererModuleLoader.load(`plugin://${info.id}/${info.entry}${cacheBust}`)
+    // 浏览器直连模式不能使用 plugin:// 特权协议，改走宿主同源 HTTPS 端点（相对导入自动按该基址解析）
+    const isBrowser = typeof window !== 'undefined' && window.electronAPI?.remote?.isBrowser === true
+    const entryUrl = isBrowser
+      ? `/api/plugin/${encodeURIComponent(info.id)}/${info.entry}${cacheBust}`
+      : `plugin://${info.id}/${info.entry}${cacheBust}`
+    const entry = await rendererModuleLoader.load(entryUrl)
     const importMs = performance.now() - importStartedAt
     const def = entry.default
     if (!def || !Array.isArray(def.routes)) {

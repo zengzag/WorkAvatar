@@ -10,6 +10,7 @@ import { useTaskPermissionStore } from '../../stores/task-permission.store'
 import { type QueuedChatMessage, clearChatQueue, getChatQueue, saveChatQueue, takeChatMessage } from './chat-queue'
 import EmployeeAvatar from '../common/EmployeeAvatar'
 import CopyImageButton from '../common/CopyImageButton'
+import HostFilePicker from './HostFilePicker'
 import type { Employee, ThinkingLevel } from '../../types'
 
 const { Text } = Typography
@@ -491,6 +492,8 @@ const ChatInput: React.FC<{
   const { t } = useTranslation()
   const { message: messageApi } = App.useApp()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const isBrowserRuntime = window.electronAPI?.remote?.isBrowser === true
+  const [hostPickerOpen, setHostPickerOpen] = useState(false)
   const dragDepthRef = useRef(0)
   const [isDragOver, setIsDragOver] = useState(false)
   /** 任务级完全允许（高权限）：确认弹窗"本轮任务不再提醒"与执行模式选择器共用同一登记，整个任务期间生效 */
@@ -914,6 +917,29 @@ const ChatInput: React.FC<{
     }
   }, [])
 
+  /** 构造文件令牌：浏览器模式先上传到主机换取 A 端路径；Electron 直接取本地路径 */
+  const buildFileTokens = useCallback(async (files: File[]): Promise<Array<{ id: string; name: string; path: string }>> => {
+    if (files.length === 0) return []
+    const upload = window.electronAPI?.remote?.uploadFile
+    if (upload) {
+      const results = await Promise.all(files.map(async (f) => {
+        try {
+          const uploaded = await upload(f)
+          return { id: genFileId(), path: uploaded.path, name: f.name || uploaded.name }
+        } catch (err: any) {
+          messageApi.error(t('workbench.fileUploadFailed', { name: f.name, error: String(err?.message || err) }))
+          return null
+        }
+      }))
+      return results.filter((x): x is { id: string; name: string; path: string } => !!x)
+    }
+    return files.map(f => ({
+      id: genFileId(),
+      path: window.electronAPI?.getPathForFile?.(f) || (f as any).path || f.name,
+      name: f.name,
+    }))
+  }, [messageApi, t])
+
   const handleDrop = useCallback((e: React.DragEvent) => {
     if (!e.dataTransfer?.files || e.dataTransfer.files.length === 0) return
     e.preventDefault()
@@ -948,14 +974,11 @@ const ChatInput: React.FC<{
     }
 
     if (otherFiles.length > 0) {
-      const tokens = otherFiles.map(f => ({
-        id: genFileId(),
-        path: window.electronAPI?.getPathForFile?.(f) || (f as any).path || f.name,
-        name: f.name,
-      }))
-      insertFileTokenAtCursor(tokens)
+      void buildFileTokens(otherFiles).then((tokens) => {
+        if (tokens.length > 0) insertFileTokenAtCursor(tokens)
+      })
     }
-  }, [insertFileTokenAtCursor, onImagesChange])
+  }, [buildFileTokens, insertFileTokenAtCursor, onImagesChange])
 
   /** 在当前光标位置插入纯文本（\n 转 <br>），用于去除 Word 等复制的富文本格式 */
   const insertPlainTextAtCursor = useCallback((text: string) => {
@@ -1044,15 +1067,11 @@ const ChatInput: React.FC<{
       e.preventDefault()
       const pasted = Array.from(files)
       // 过滤非图片文件，作为令牌插入编辑器
-      const nonImgFiles = pasted
-        .filter(f => !f.type.startsWith('image/'))
-        .map(f => ({
-          id: genFileId(),
-          path: window.electronAPI?.getPathForFile?.(f) || (f as any).path || f.name,
-          name: f.name,
-        }))
+      const nonImgFiles = pasted.filter(f => !f.type.startsWith('image/'))
       if (nonImgFiles.length > 0) {
-        insertFileTokenAtCursor(nonImgFiles)
+        void buildFileTokens(nonImgFiles).then((tokens) => {
+          if (tokens.length > 0) insertFileTokenAtCursor(tokens)
+        })
       }
       return
     }
@@ -1064,7 +1083,7 @@ const ChatInput: React.FC<{
       e.preventDefault()
       insertTextWithFilePaths(text)
     }
-  }, [onImagesChange, insertFileTokenAtCursor, insertTextWithFilePaths])
+  }, [onImagesChange, insertFileTokenAtCursor, insertTextWithFilePaths, buildFileTokens])
 
   /** 复制选区：文件令牌写绝对路径，避免 Ctrl+C 后只得到令牌显示名或被整段丢弃 */
   const handleEditorCopy = useCallback((e: React.ClipboardEvent) => {
@@ -1279,16 +1298,13 @@ const ChatInput: React.FC<{
 
     // 2) 非图片文件：构造令牌插入光标位置
     if (otherFiles.length > 0) {
-      const tokens = otherFiles.map(f => ({
-        id: genFileId(),
-        path: window.electronAPI?.getPathForFile?.(f) || (f as any).path || f.name,
-        name: f.name,
-      }))
-      insertFileTokenAtCursor(tokens)
+      void buildFileTokens(otherFiles).then((tokens) => {
+        if (tokens.length > 0) insertFileTokenAtCursor(tokens)
+      })
     }
 
     if (fileInputRef.current) fileInputRef.current.value = ''
-  }, [onImagesChange, insertFileTokenAtCursor])
+  }, [buildFileTokens, onImagesChange, insertFileTokenAtCursor])
 
   const removeImage = useCallback((id: string) => {
     onImagesChange(attachedImages.filter(img => img.id !== id))
@@ -2317,6 +2333,15 @@ const ChatInput: React.FC<{
                   onClick={() => fileInputRef.current?.click()}
                   style={{ color: token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }} />
               </Tooltip>
+              {isBrowserRuntime && (
+                <Tooltip title={t('workbench.addHostFile')}>
+                  <Button type="text" size="small" icon={<FolderOpenOutlined style={{ fontSize: 13 }} />}
+                    data-testid="chat-host-files"
+                    className="wa-composer-tool"
+                    onClick={() => setHostPickerOpen(true)}
+                    style={{ color: token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }} />
+                </Tooltip>
+              )}
               {/* 插件视图注入点：对话输入框工具栏 */}
               <PluginViewSlot view="chat.toolbar" />
               {!hideToolbar && (
@@ -2417,6 +2442,18 @@ const ChatInput: React.FC<{
           </div>
         </div>
         <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleFileSelect} />
+        {isBrowserRuntime && (
+          <HostFilePicker
+            open={hostPickerOpen}
+            onClose={() => setHostPickerOpen(false)}
+            onSelectFiles={(files) => {
+              if (files.length > 0) {
+                insertFileTokenAtCursor(files.map((f) => ({ id: genFileId(), name: f.name, path: f.path })))
+              }
+              setHostPickerOpen(false)
+            }}
+          />
+        )}
         {isStreaming || isCompacting ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
             {isStreaming && (

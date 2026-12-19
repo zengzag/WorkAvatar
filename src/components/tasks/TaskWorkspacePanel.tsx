@@ -424,6 +424,7 @@ const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, termi
             className="wa-icon-btn"
             icon={<PlusOutlined style={{ fontSize: 13 }} />}
             onClick={goStart}
+            data-testid="workspace-panel-home"
             style={{ flexShrink: 0 }}
           />
         </Tooltip>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Tooltip } from 'antd'
+import { Button, Tag, Tooltip } from 'antd'
 import {
   MinusOutlined,
   BorderOutlined,
@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router-dom'
 import { useAppearanceStore, getEffectiveTheme } from '../../stores/appearance.store'
 import { useNavConfigStore } from '../../stores/nav.store'
+import type { RemoteWindowContext } from '../../../electron/shared/ipc-channels'
 
 /** 可分离为独立窗口的内置 tab key（与后端 DETACHABLE_TABS 对齐，排除 settings；插件 tab 走 nav.store 的 detachable） */
 const DETACHABLE_TABS = ['tasks', 'employees', 'kms']
@@ -32,6 +33,38 @@ const TitleBar: React.FC = () => {
   const setThemeMode = useAppearanceStore((s) => s.setThemeMode)
   // system 模式下按系统偏好判定，否则图标展示与 toggle 行为都会错
   const isDark = getEffectiveTheme(themeMode) === 'dark'
+
+  const isBrowserWindow = window.electronAPI.remote?.isBrowser === true
+  const [remoteCtx, setRemoteCtx] = useState<RemoteWindowContext | null>(null)
+  useEffect(() => {
+    if (!isBrowserWindow) return
+    let alive = true
+    window.electronAPI.remote.getWindowContext().then((ctx) => {
+      if (alive && ctx) setRemoteCtx(ctx)
+    }).catch(() => { /* ignore */ })
+    const off = window.electronAPI.remote.onConnectionState((ctx) => setRemoteCtx(ctx))
+    return () => {
+      alive = false
+      off()
+    }
+  }, [isBrowserWindow])
+
+  const remoteStateLabel = (() => {
+    switch (remoteCtx?.state) {
+      case 'connected': return t('remoteWindow.connected')
+      case 'connecting': return t('remoteWindow.connecting')
+      case 'reconnecting': return t('remoteWindow.reconnecting')
+      case 'error': return t('remoteWindow.error')
+      default: return t('remoteWindow.disconnected')
+    }
+  })()
+  const remoteTagColor = remoteCtx?.state === 'connected'
+    ? 'success'
+    : remoteCtx?.state === 'error'
+      ? 'error'
+      : remoteCtx?.state === 'reconnecting' || remoteCtx?.state === 'connecting'
+        ? 'processing'
+        : 'default'
 
   // 当前已分离为独立窗口的 tab 列表
   const [detachedTabs, setDetachedTabs] = useState<string[]>([])
@@ -110,6 +143,26 @@ const TitleBar: React.FC = () => {
       >
         <span className="wa-brand-mark">W</span>
         <span className="wa-brand-name">WorkAvatar</span>
+        {isBrowserWindow && (
+          <Tooltip title={remoteCtx?.error || remoteCtx?.address || ''}>
+            <Tag color={remoteTagColor} style={{ marginInlineStart: 4 }} data-testid="remote-window-badge">
+              {t('remoteWindow.badgeBrowser')} · {remoteCtx?.hostName || remoteCtx?.name || remoteCtx?.address || '...'} · {remoteStateLabel}
+            </Tag>
+          </Tooltip>
+        )}
+        {isBrowserWindow && (
+          <Button
+            type="text"
+            size="small"
+            style={{ marginInlineStart: 4, fontSize: 12 }}
+            data-testid="remote-web-logout"
+            onClick={() => {
+              void fetch('/api/logout', { method: 'POST' }).finally(() => window.location.reload())
+            }}
+          >
+            {t('remoteWindow.signOut')}
+          </Button>
+        )}
       </div>
 
       {/* 右侧：分离当前 tab + 主题切换 + 窗口控制（no-drag 区域）*/}
@@ -121,7 +174,7 @@ const TitleBar: React.FC = () => {
           ...({ WebkitAppRegion: 'no-drag' } as React.CSSProperties),
         }}
       >
-        {canDetach && (
+        {canDetach && !isBrowserWindow && (
           <Tooltip title={t('tabWindow.detach')} placement="bottom">
             <Button
               type="text"
@@ -143,30 +196,34 @@ const TitleBar: React.FC = () => {
             style={btnStyle}
           />
         </Tooltip>
-        <Button
-          type="text"
-          size="small"
-          className="wa-titlebar-btn"
-          icon={<MinusOutlined />}
-          onClick={() => window.electronAPI.window.minimize()}
-          style={btnStyle}
-        />
-        <Button
-          type="text"
-          size="small"
-          className="wa-titlebar-btn"
-          icon={isMaximized ? <BlockOutlined /> : <BorderOutlined />}
-          onClick={handleToggleMaximize}
-          style={btnStyle}
-        />
-        <Button
-          type="text"
-          size="small"
-          className="wa-titlebar-btn wa-titlebar-close"
-          icon={<CloseOutlined />}
-          onClick={() => window.electronAPI.window.close()}
-          style={btnStyle}
-        />
+        {!isBrowserWindow && (
+          <>
+            <Button
+              type="text"
+              size="small"
+              className="wa-titlebar-btn"
+              icon={<MinusOutlined />}
+              onClick={() => window.electronAPI.window.minimize()}
+              style={btnStyle}
+            />
+            <Button
+              type="text"
+              size="small"
+              className="wa-titlebar-btn"
+              icon={isMaximized ? <BlockOutlined /> : <BorderOutlined />}
+              onClick={handleToggleMaximize}
+              style={btnStyle}
+            />
+            <Button
+              type="text"
+              size="small"
+              className="wa-titlebar-btn wa-titlebar-close"
+              icon={<CloseOutlined />}
+              onClick={() => window.electronAPI.window.close()}
+              style={btnStyle}
+            />
+          </>
+        )}
       </div>
     </div>
   )

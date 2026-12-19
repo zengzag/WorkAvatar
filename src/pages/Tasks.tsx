@@ -6,6 +6,7 @@ import type { MenuProps } from 'antd'
 import { MenuUnfoldOutlined, PlusOutlined, RobotOutlined, FolderOpenOutlined, FolderOutlined, SettingOutlined } from '@ant-design/icons'
 import MessageList from '../components/workbench/MessageList'
 import ChatInput from '../components/workbench/ChatInput'
+import HostFilePicker from '../components/workbench/HostFilePicker'
 import BackgroundShellBar from '../components/workbench/BackgroundShellBar'
 import MultiChatPanel from '../components/workbench/MultiChatPanel'
 import { PendingApprovalsBar, TaskInteractionCard } from '../components/workbench/TaskInteractionCard'
@@ -66,6 +67,7 @@ const Tasks: React.FC = () => {
   const [selectedModels, setSelectedModels] = useState<ModelSelection[]>([])
   const [allCollections, setAllCollections] = useState<any[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [hostDirPickerOpen, setHostDirPickerOpen] = useState(false)
   const [showSidePanel, setShowSidePanel] = useState(true)
 
   // 右侧工作区面板（文件 / 终端 / 产物预览）
@@ -988,6 +990,11 @@ const Tasks: React.FC = () => {
 
   // 新任务：选择用户指定的工作区目录（选择后选择器切换到该目录，默认工作区不受影响）
   const handlePickWorkspace = useCallback(async () => {
+    // 浏览器模式无法打开宿主机原生对话框，改用宿主机目录选择器
+    if (window.electronAPI?.remote?.isBrowser === true) {
+      setHostDirPickerOpen(true)
+      return
+    }
     try {
       const result = await window.electronAPI.app.showOpenDialog({
         title: t('tasks.chooseWorkspaceDir'),
@@ -1499,6 +1506,16 @@ const Tasks: React.FC = () => {
         open={settingsOpen}
         employeeId={currentEmployeeId}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <HostFilePicker
+        open={hostDirPickerOpen}
+        mode="directory"
+        onClose={() => setHostDirPickerOpen(false)}
+        onSelectDirectory={(dir) => {
+          setNewTaskWorkspacePath(dir.path)
+          setHostDirPickerOpen(false)
+        }}
       />
     </div>
   )
