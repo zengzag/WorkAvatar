@@ -27,6 +27,7 @@ import {
   clearLlmRequestSegStart,
   createPersistentMessagesCache,
   completeConversations,
+  findRunSegment,
   fullMessagesCache,
   invalidateFullMessages,
   isConversationComplete,
@@ -291,6 +292,8 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
   const conversationMessagesRef = useRef<LRUCache<string, MessageWithThought[]>>(createPersistentMessagesCache())
   const activeConversationIdRef = useRef<string | null>(null)
   const isStreamingRef = useRef<boolean>(false)
+  /** 主进程历史事件回放入口（由 useStreamListeners 注册） */
+  const replaySessionEventsRef = useRef<(events: Array<{ channel: string; payload: any }>) => void>(() => {})
   /** 后台续发待发送队列（定义在 sendMessage 之后，通过 ref 供流式结束回调调用） */
   const flushQueuedRef = useRef<(convId: string) => void>(() => {})
   const initVersionRef = useRef(0)
@@ -451,6 +454,15 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
   // 不做互斥会为同一个 session 建出两个占位消息
   const reconcilingSessionsRef = useRef<Set<string>>(new Set())
 
+  /** 接入会话并回放主进程已产生的事件（补齐接入前/响应返回前错过的输出过程） */
+  async function attachAndReplaySession(sessionId: string): Promise<void> {
+    try {
+      const res = await window.electronAPI.llm.attachSession(sessionId)
+      const events = Array.isArray(res?.events) ? res.events : []
+      if (events.length > 0) replaySessionEventsRef.current(events)
+    } catch { /* 回放失败不阻断后续实时事件 */ }
+  }
+
   /**
    * 后端运行中会话重建：renderer 重载/异常导致前端丢失运行跟踪后，
    * 查询后端仍未结束的流式会话，为其重建 streamState 与会话内占位 assistant 消息，
@@ -469,122 +481,138 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
     for (const s of sessions) {
       if (!s.conversationId) continue
       if (conversationId && s.conversationId !== conversationId) continue
-      // 会话可能由其他窗口（小秘书 / 独立窗口）发起：接入后本窗口才能收到后续流式事件
-      void window.electronAPI.llm.attachSession(s.sessionId).catch(() => {})
-      // 已跟踪的活跃流跳过（正常运行时由 sendMessage 建立，无需重建）
+      // 已跟踪的活跃流跳过（正常运行时由 sendMessage 建立，无需重建）；
+      // 仍接入并回放一次，补齐注册流状态前可能错过的增量（序号去重保证幂等）
       const already = Array.from(streamStatesRef.current.values())
         .some(ss => ss.conversationId === s.conversationId && ss.isStreaming)
-      if (already) continue
+      if (already) {
+        await attachAndReplaySession(s.sessionId)
+        continue
+      }
       if (reconcilingSessionsRef.current.has(s.sessionId)) continue
       reconcilingSessionsRef.current.add(s.sessionId)
 
-      const ownerId = s.employeeId || employeeId
-      rememberConversationOwner(s.conversationId, ownerId)
-
-      // 运行中会话的历史以 DB 为准：其他窗口（小秘书）可能在会话开始前写入了新的用户追问，
-      // 本窗口缓存未必有这条消息。DB 条数不少于缓存时覆盖缓存，否则保留缓存（含尚未落库的本地消息）。
-      // 占位消息只写缓存不落库：流式过程中的内容不持久化，若把 isStreaming 占位写进 DB，
-      // 事件再丢失（见下方监听注册）就会留下一条永远"生成中"的空消息
-      const cache = ownerId ? getOrCreateEmployeeMessagesCache(ownerId) : resolveConvCache(s.conversationId)
-      let base = cache.get(s.conversationId)
       try {
-        const fullConv = await window.electronAPI.conversation.get(s.conversationId)
-        const fromDb = ((JSON.parse(fullConv?.messages_json || '[]') as MessageWithThought[]) || []).map(m => ensureSegments(m))
-        if (fromDb.length > 0 && fromDb.length >= (base?.length || 0)) base = fromDb
-        // 顺带恢复模型绑定：其他窗口（小秘书）发起的任务不在本窗口对话列表里，
-        // 打开任务时据此还原它实际使用的模型
-        if (!_persistentDefaultModels.has(s.conversationId)) {
-          const dbModel = parseConvDefaultModel(fullConv)
-          if (dbModel) _persistentDefaultModels.set(s.conversationId, dbModel)
-        }
-      } catch {
-        if (base === undefined) base = []
-      }
-      if (!base) base = []
-      // 已有流式占位时复用；否则若最后一条就是助手消息，也沿用它（小秘书后台运行会持续把过程
-      // 落库，打开任务时要接着这条消息继续写，而不是新建一条空占位）。
-      // 最后一条是用户消息时不复用，避免把输出写到上一轮已完成的回复上。
-      const lastMsg = base[base.length - 1]
-      const existingPlaceholder = base.find(m => m.role === 'assistant' && m.isStreaming)
-        || (lastMsg?.role === 'assistant' && !lastMsg.isError ? lastMsg : undefined)
-      const assistantMessageId = existingPlaceholder?.id || `msg_${generateId()}`
-      // 新建占位时带上会话绑定的模型，任务结束后消息底部的模型标签才有值
-      const boundModel = _persistentDefaultModels.get(s.conversationId)
-      const placeholder: MessageWithThought = {
-        id: assistantMessageId,
-        role: 'assistant',
-        content: '',
-        timestamp: Date.now(),
-        isStreaming: true,
-        segments: [],
-        ...(boundModel ? { comparisonProviderId: boundModel.providerId, comparisonModelId: boundModel.modelId } : {}),
-      }
-      if (!existingPlaceholder) {
-        setConvMessages(s.conversationId, [...base, placeholder])
-      } else {
-        // 复用后台已落库的助手消息：标记为流式，后续增量继续写进同一条消息
-        setConvMessages(s.conversationId, base.map(m => (
-          m.id === assistantMessageId ? { ...m, isStreaming: true } : m
-        )))
-      }
+        const ownerId = s.employeeId || employeeId
+        rememberConversationOwner(s.conversationId, ownerId)
 
-      streamStatesRef.current.set(s.sessionId, {
-        isStreaming: true,
-        conversationId: s.conversationId,
-        assistantMessageId,
-        // 复用的消息可能已有段，计数器从已有数量起算，避免新段 id 与历史段冲突
-        segCounter: existingPlaceholder?.segments?.length || 0,
-        toolCallCounter: existingPlaceholder?.segments?.filter(x => x.type === 'tool_call').length || 0,
-        runCounter: existingPlaceholder?.segments?.filter(x => x.type === 'delegation').length || 0,
-        groupSeq: 0,
-      })
-      if (s.conversationId === activeConversationIdRef.current) {
-        setIsStreaming(true)
-        isStreamingRef.current = true
-      }
-
-      // 恢复子会话运行卡片：从后端事件日志重建 delegation 段，
-      // 重载后该 run 的后续事件流仍会实时注入（useStreamListeners.onRunEvent）
-      try {
-        const runs = await window.electronAPI.llm.listActiveRuns({ parentConversationId: s.conversationId }) as any[]
-        if (Array.isArray(runs) && runs.length > 0) {
-          const segs: MessageSegment[] = runs.map((run: any, i: number) => {
-            const log: Array<{ eventType: string; data: any }> = run.eventLog || []
-            const startEv = log.find(e => e.eventType === 'start')
-            const isActiveRun = run.status === 'running' || run.status === 'queued'
-            // 记录里带错误的 completed 视为失败：子任务中途出错时不能显示为已完成
-            const settledStatus = run.status === 'completed' && run.error ? 'failed' : run.status
-            return {
-              type: 'delegation',
-              id: `${assistantMessageId}_run_rec_${i}_${run.runId}`,
-              runId: run.runId,
-              delegationId: run.runId,
-              targetEmployeeId: startEv?.data?.targetEmployeeId || run.employeeId,
-              targetEmployeeName: startEv?.data?.targetEmployeeName || run.employeeName || t('workbench.delegationUnknown'),
-              targetAvatarType: startEv?.data?.targetAvatarType || run.employeeAvatarType,
-              instruction: startEv?.data?.instruction || run.instruction,
-              delegationStatus: isActiveRun ? 'streaming' as const : ((settledStatus || 'streaming') as MessageSegment['delegationStatus']),
-              subSegments: recoverSubSegmentsFromLog(log, run.runId),
-              isToolComplete: false,
-              // 恢复的委托段默认折叠，用户可手动展开
-              collapsed: true,
-              timestamp: Date.now(),
-            }
-          })
-          const cache = resolveConvCache(s.conversationId)
-          const cached = cache.get(s.conversationId)
-          if (cached && cached.length > 0) {
-            const updated = cached.map(m => (m.id === assistantMessageId ? { ...m, segments: segs } : m))
-            setConvMessages(s.conversationId, updated)
-            window.electronAPI.conversation.update({
-              id: s.conversationId,
-              messages_json: JSON.stringify(updated),
-              message_count: updated.length,
-            }).catch(() => {})
+        // 运行中会话的历史以 DB 为准：其他窗口（小秘书）可能在会话开始前写入了新的用户追问，
+        // 本窗口缓存未必有这条消息。DB 条数不少于缓存时覆盖缓存，否则保留缓存（含尚未落库的本地消息）。
+        // 占位消息只写缓存不落库：流式过程中的内容不持久化，若把 isStreaming 占位写进 DB，
+        // 事件再丢失（见下方监听注册）就会留下一条永远"生成中"的空消息
+        const cache = ownerId ? getOrCreateEmployeeMessagesCache(ownerId) : resolveConvCache(s.conversationId)
+        let base = cache.get(s.conversationId)
+        try {
+          const fullConv = await window.electronAPI.conversation.get(s.conversationId)
+          const fromDb = ((JSON.parse(fullConv?.messages_json || '[]') as MessageWithThought[]) || []).map(m => ensureSegments(m))
+          if (fromDb.length > 0 && fromDb.length >= (base?.length || 0)) base = fromDb
+          // 顺带恢复模型绑定：其他窗口（小秘书）发起的任务不在本窗口对话列表里，
+          // 打开任务时据此还原它实际使用的模型
+          if (!_persistentDefaultModels.has(s.conversationId)) {
+            const dbModel = parseConvDefaultModel(fullConv)
+            if (dbModel) _persistentDefaultModels.set(s.conversationId, dbModel)
           }
+        } catch {
+          if (base === undefined) base = []
         }
-      } catch { /* 子会话恢复失败不阻断主管会话恢复 */ }
-      reconcilingSessionsRef.current.delete(s.sessionId)
+        if (!base) base = []
+        // 已有流式占位时复用；否则若最后一条就是助手消息，也沿用它（小秘书后台运行会持续把过程
+        // 落库，打开任务时要接着这条消息继续写，而不是新建一条空占位）。
+        // 最后一条是用户消息时不复用，避免把输出写到上一轮已完成的回复上。
+        const lastMsg = base[base.length - 1]
+        const existingPlaceholder = base.find(m => m.role === 'assistant' && m.isStreaming)
+          || (lastMsg?.role === 'assistant' && !lastMsg.isError ? lastMsg : undefined)
+        const assistantMessageId = existingPlaceholder?.id || `msg_${generateId()}`
+        // 新建占位时带上会话绑定的模型，任务结束后消息底部的模型标签才有值
+        const boundModel = _persistentDefaultModels.get(s.conversationId)
+        const placeholder: MessageWithThought = {
+          id: assistantMessageId,
+          role: 'assistant',
+          content: '',
+          timestamp: Date.now(),
+          isStreaming: true,
+          segments: [],
+          ...(boundModel ? { comparisonProviderId: boundModel.providerId, comparisonModelId: boundModel.modelId } : {}),
+        }
+        if (!existingPlaceholder) {
+          setConvMessages(s.conversationId, [...base, placeholder])
+        } else {
+          // 复用后台已落库的助手消息：标记为流式，后续增量继续写进同一条消息
+          setConvMessages(s.conversationId, base.map(m => (
+            m.id === assistantMessageId ? { ...m, isStreaming: true } : m
+          )))
+        }
+
+        streamStatesRef.current.set(s.sessionId, {
+          isStreaming: true,
+          conversationId: s.conversationId,
+          assistantMessageId,
+          // 复用的消息可能已有段，计数器从已有数量起算，避免新段 id 与历史段冲突
+          segCounter: existingPlaceholder?.segments?.length || 0,
+          toolCallCounter: existingPlaceholder?.segments?.filter(x => x.type === 'tool_call').length || 0,
+          runCounter: existingPlaceholder?.segments?.filter(x => x.type === 'delegation').length || 0,
+          groupSeq: 0,
+        })
+        if (s.conversationId === activeConversationIdRef.current) {
+          setIsStreaming(true)
+          isStreamingRef.current = true
+        }
+
+        // 注册流状态后再接入并回放历史事件：补齐接入前已产生的思考、工具调用与正文
+        await attachAndReplaySession(s.sessionId)
+
+        // 恢复子会话运行卡片：历史事件未覆盖到的既有 run 从后端事件日志补齐（合并而非覆盖已有段），
+        // 重载后该 run 的后续事件流仍会实时注入（useStreamListeners.onRunEvent）
+        if (streamStatesRef.current.has(s.sessionId)) {
+          try {
+            const runs = await window.electronAPI.llm.listActiveRuns({ parentConversationId: s.conversationId }) as any[]
+            if (Array.isArray(runs) && runs.length > 0) {
+              const convCache = resolveConvCache(s.conversationId)
+              const cached = convCache.get(s.conversationId)
+              const target = cached?.find(m => m.id === assistantMessageId)
+              if (cached && target) {
+                const existingSegs = target.segments || []
+                const missingRuns = runs.filter((run: any) =>
+                  run?.runId &&
+                  (!run.parentSessionId || run.parentSessionId === s.sessionId) &&
+                  !findRunSegment(existingSegs, run.runId)
+                )
+                if (missingRuns.length > 0) {
+                  const segs: MessageSegment[] = missingRuns.map((run: any, i: number) => {
+                    const log: Array<{ eventType: string; data: any }> = run.eventLog || []
+                    const startEv = log.find(e => e.eventType === 'start')
+                    const isActiveRun = run.status === 'running' || run.status === 'queued'
+                    // 记录里带错误的 completed 视为失败：子任务中途出错时不能显示为已完成
+                    const settledStatus = run.status === 'completed' && run.error ? 'failed' : run.status
+                    return {
+                      type: 'delegation',
+                      id: `${assistantMessageId}_run_rec_${i}_${run.runId}`,
+                      runId: run.runId,
+                      delegationId: run.runId,
+                      targetEmployeeId: startEv?.data?.targetEmployeeId || run.employeeId,
+                      targetEmployeeName: startEv?.data?.targetEmployeeName || run.employeeName || t('workbench.delegationUnknown'),
+                      targetAvatarType: startEv?.data?.targetAvatarType || run.employeeAvatarType,
+                      instruction: startEv?.data?.instruction || run.instruction,
+                      delegationStatus: isActiveRun ? 'streaming' as const : ((settledStatus || 'streaming') as MessageSegment['delegationStatus']),
+                      subSegments: recoverSubSegmentsFromLog(log, run.runId),
+                      isToolComplete: false,
+                      // 恢复的委托段默认折叠，用户可手动展开
+                      collapsed: true,
+                      timestamp: Date.now(),
+                    }
+                  })
+                  const updated = cached.map(m => (
+                    m.id === assistantMessageId ? { ...m, segments: [...(m.segments || []), ...segs] } : m
+                  ))
+                  setConvMessages(s.conversationId, updated)
+                }
+              }
+            }
+          } catch { /* 子会话恢复失败不阻断主管会话恢复 */ }
+        }
+      } finally {
+        reconcilingSessionsRef.current.delete(s.sessionId)
+      }
     }
   }
 
@@ -906,7 +934,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
     }
   }, [])
 
-  const { setupGlobalListeners } = useStreamListeners({
+  const { setupGlobalListeners, replaySessionEvents } = useStreamListeners({
     streamStatesRef,
     conversationMessagesRef,
     activeConversationIdRef,
@@ -933,6 +961,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
 
   const setupGlobalListenersRef = useRef(setupGlobalListeners)
   setupGlobalListenersRef.current = setupGlobalListeners
+  replaySessionEventsRef.current = replaySessionEvents
 
   useEffect(() => {
     // 无条件注册全局流监听：渲染进程重建后模块级流状态为空，
@@ -1699,6 +1728,8 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
 
           if (result?.sessionId) {
             streamStatesRef.current.set(result.sessionId, streamState)
+            // 首包事件可能先于 IPC 响应到达而被丢弃：接入并回放已产生的事件
+            void attachAndReplaySession(result.sessionId)
           }
         } catch (err) {
           streamState.isStreaming = false
@@ -1772,6 +1803,8 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
 
         if (result?.sessionId) {
           streamStatesRef.current.set(result.sessionId, streamState)
+          // 首包事件可能先于 IPC 响应到达而被丢弃：接入并回放已产生的事件
+          void attachAndReplaySession(result.sessionId)
         }
       } catch (err) {
         streamState.isStreaming = false
@@ -1902,6 +1935,8 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
 
       if (result?.sessionId) {
         streamStatesRef.current.set(result.sessionId, streamState)
+        // 首包事件可能先于 IPC 响应到达而被丢弃：接入并回放已产生的事件
+        void attachAndReplaySession(result.sessionId)
       }
     } catch (err) {
       streamState.isStreaming = false
@@ -2057,6 +2092,7 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
         message.warning(t('workbench.retryUnavailable'))
         return false
       }
+      void attachAndReplaySession(sessionId)
       return true
     } catch (err) {
       restoreFailedState()

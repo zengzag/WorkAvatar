@@ -14,7 +14,7 @@ import { createPiProvider } from '../services/agent/llm/pi-provider-factory'
 import UnifiedInteractionService, { interactionContext } from '../services/unified-interaction.service'
 import { generateId } from '../services/common-utils'
 import { broadcastToOtherRenderers, safeHandle } from './_shared'
-import { flushRunStream, hasOtherSessionViewer, registerSessionObserver, registerSessionWebContents, sendToSessionWebContents, unregisterSessionObserver, unregisterSessionWebContents } from './agent-run-events'
+import { flushRunStream, getSessionEventHistory, hasOtherSessionViewer, registerSessionObserver, registerSessionWebContents, sendToSessionWebContents, unregisterSessionObserver, unregisterSessionWebContents } from './agent-run-events'
 import SubAgentRuntime from '../services/agent-runtime/runtime'
 import WorkspaceManagerService from '../services/workspace-manager.service'
 import { clearResumableRun, getResumableRun, takeResumableRun } from '../services/agent/core/resumable-runs'
@@ -81,11 +81,13 @@ export function registerLLMHandlers(
   })
 
   // 其他窗口接入仍在运行的会话：任务页打开小秘书等后台窗口发起的任务时，
-  // 把后续流式事件同时推给当前窗口（不影响原发起窗口）
+  // 把后续流式事件同时推给当前窗口（不影响原发起窗口）；同时返回已产生的事件历史，
+  // 由接入窗口回放补齐接入前错过的思考、工具调用与正文
   ipcMain.handle(IPC_CHANNELS.LLM_ATTACH_SESSION, (event, sessionId?: string) => {
-    if (!sessionId || !activeSessions.has(sessionId)) return { success: false }
-    registerSessionWebContents(sessionId, event.sender)
-    return { success: true }
+    if (!sessionId) return { success: false, events: [] }
+    const active = activeSessions.has(sessionId)
+    if (active) registerSessionWebContents(sessionId, event.sender)
+    return { success: active, events: getSessionEventHistory(sessionId) }
   })
 
   // 运行中会话是否已有其他窗口接入（发起方据此让出收尾落库）

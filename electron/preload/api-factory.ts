@@ -284,8 +284,11 @@ const electronAPI = {
     getContextStats: (params: any) => transport.invoke(IPC_CHANNELS.EMPLOYEE_GET_CONTEXT_STATS, params),
     abortChat: (sessionId?: string) => transport.invoke(IPC_CHANNELS.LLM_ABORT_CHAT, sessionId),
     listActiveSessions: (employeeId?: string) => transport.invoke(IPC_CHANNELS.LLM_LIST_ACTIVE_SESSIONS, employeeId),
-    /** 接入其他窗口发起的运行中会话（打开小秘书任务时同步接收流式事件） */
-    attachSession: (sessionId: string) => transport.invoke(IPC_CHANNELS.LLM_ATTACH_SESSION, sessionId),
+    /** 接入其他窗口发起的运行中会话（同步接收流式事件），返回已产生的事件历史供回放 */
+    attachSession: (sessionId: string) => transport.invoke(IPC_CHANNELS.LLM_ATTACH_SESSION, sessionId) as Promise<{
+      success: boolean
+      events?: Array<{ channel: string; payload: any }>
+    }>,
     /** 运行中会话是否已有其他窗口接入（发起方据此让出收尾落库） */
     isSessionAttached: (sessionId: string) => transport.invoke(IPC_CHANNELS.LLM_SESSION_ATTACHED, sessionId) as Promise<boolean>,
     /** 只读观察全部会话事件（小秘书显示主窗口任务执行细节，不参与接入判定） */
