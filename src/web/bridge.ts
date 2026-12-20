@@ -34,6 +34,7 @@ export class BrowserBridge {
   private reconnectTimer: number | null = null
   private reconnectAttempts = 0
   private closedByPage = false
+  private authRedirecting = false
 
   readonly ipc: IpcLike = {
     invoke: (channel: string, ...args: any[]): Promise<any> => {
@@ -142,13 +143,17 @@ export class BrowserBridge {
         }
         this.handleFrame(frame)
       }
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (this.ws !== ws) return
         this.ws = null
         this.connected = false
         this.rejectAllConnectWaiters(new Error('REMOTE_DISCONNECTED'))
         this.rejectAllPending('REMOTE_DISCONNECTED')
         this.emitState()
+        if (ev?.code === 4003) {
+          this.redirectToLogin()
+          return
+        }
         if (!this.closedByPage) this.scheduleReconnect()
       }
       ws.onerror = () => { /* close 事件统一处理 */ }
@@ -206,9 +211,31 @@ export class BrowserBridge {
       this.reconnectTimer = null
       if (this.closedByPage) return
       this.openSocket().catch(() => {
-        this.scheduleReconnect()
+        void this.handleReconnectFailure()
       })
     }, delay)
+  }
+
+  private redirectToLogin(): void {
+    if (this.authRedirecting) return
+    this.authRedirecting = true
+    this.closedByPage = true
+    window.location.reload()
+  }
+
+  /** 重连失败时探测凭证是否仍有效：已吊销/过期则回到登录页，网络不可达则继续退避重连 */
+  private async handleReconnectFailure(): Promise<void> {
+    if (this.closedByPage) return
+    try {
+      const res = await fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' })
+      if (res.status === 401) {
+        this.redirectToLogin()
+        return
+      }
+    } catch {
+      /* 主机离线或网络不可达，继续重试 */
+    }
+    this.scheduleReconnect()
   }
 
   private request(channel: string, args: unknown[]): Promise<unknown> {
@@ -266,6 +293,10 @@ async function uploadBrowserFile(file: File): Promise<{ path: string; name: stri
     body: file,
   })
   const data = await res.json().catch(() => ({}))
+  if (res.status === 401) {
+    window.location.reload()
+    throw new Error('REMOTE_NEED_AUTH')
+  }
   if (!res.ok || !data?.success || !data?.path) {
     throw new Error(String(data?.error || `UPLOAD_FAILED_${res.status}`))
   }
