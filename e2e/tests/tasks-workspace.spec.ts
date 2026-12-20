@@ -24,9 +24,16 @@ test.describe('任务工作区与权限', () => {
     await tasks.send('[[tool:file_write_local]] 写入工作区产物')
     await tasks.waitForReplyContains('E2E 回复')
     await tasks.waitForIdle()
+    await tasks.send('[[tool:report_generated_files]] 声明工作区产物')
+    await tasks.waitForReplyContains('E2E 回复')
+    await tasks.waitForIdle()
 
     await tasks.openWorkspacePanel()
     await tasks.openWorkspaceFiles()
+
+    // 非远程（桌面端）不提供下载入口
+    await expect(window.locator('[data-testid="generated-file-download"]')).toHaveCount(0)
+    await expect(window.locator('[data-testid="workspace-file-download"]')).toHaveCount(0)
 
     const file = window.locator('[data-testid="workspace-file"]').filter({ hasText: 'e2e-artifact.txt' }).first()
     await expect(file).toBeVisible({ timeout: 20_000 })

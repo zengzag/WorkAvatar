@@ -92,6 +92,12 @@ function resolveToolCall(userText: string): ToolInvocation | null {
       args: { path: 'e2e-artifact.txt', content: 'E2E-ARTIFACT-CONTENT' },
     }
   }
+  if (userText.includes('[[tool:report_generated_files]]')) {
+    return {
+      name: 'report_generated_files',
+      args: { files: ['e2e-artifact.txt'] },
+    }
+  }
   const delegate = userText.match(/\[\[tool:delegate:([^\]]+)\]\]/)
   if (delegate) {
     return {

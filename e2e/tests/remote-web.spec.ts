@@ -704,17 +704,48 @@ test.describe('远程访问 · 浏览器直连', () => {
       await webTasks.send('[[tool:file_write_local]] 写入工作区产物')
       await webTasks.waitForReplyContains('E2E 回复')
       await webTasks.waitForIdle()
+      await webTasks.send('[[tool:report_generated_files]] 声明工作区产物')
+      await webTasks.waitForReplyContains('E2E 回复')
+      await webTasks.waitForIdle()
+
+      // 对话产物下载：浏览器端直接下载到本地
+      const chatDownloadPromise = page.waitForEvent('download')
+      await page.locator('[data-testid="generated-file-download"]').first().click()
+      const chatDownload = await chatDownloadPromise
+      expect(chatDownload.suggestedFilename()).toBe('e2e-artifact.txt')
+      expect(fs.readFileSync((await chatDownload.path())!, 'utf-8')).toBe('E2E-ARTIFACT-CONTENT')
 
       // 工作区文件树读取 A 端工作区并预览文本产物
       await webTasks.openWorkspacePanel()
       await webTasks.openWorkspaceFiles()
       const file = page.locator('[data-testid="workspace-file"]').filter({ hasText: 'e2e-artifact.txt' }).first()
       await expect(file).toBeVisible({ timeout: 20_000 })
+
+      // 侧边栏文件下载按钮
+      const treeDownloadPromise = page.waitForEvent('download')
+      await file.locator('[data-testid="workspace-file-download"]').click()
+      const treeDownload = await treeDownloadPromise
+      expect(treeDownload.suggestedFilename()).toBe('e2e-artifact.txt')
+      expect(fs.readFileSync((await treeDownload.path())!, 'utf-8')).toBe('E2E-ARTIFACT-CONTENT')
+
       await file.click()
       await expect(page.getByText('E2E-ARTIFACT-CONTENT').first()).toBeVisible({ timeout: 20_000 })
 
-      // 工作区终端在 A 端执行命令并回传输出
+      // 预览面板内下载
+      const previewDownloadPromise = page.waitForEvent('download')
+      await page.getByTestId('file-preview-download').click()
+      const previewDownload = await previewDownloadPromise
+      expect(previewDownload.suggestedFilename()).toBe('e2e-artifact.txt')
+
+      // 工作区面板产物列表下载
       await page.getByTestId('workspace-panel-home').click()
+      const artifactDownloadPromise = page.waitForEvent('download')
+      await page.getByTestId('workspace-artifact-download').first().click()
+      const artifactDownload = await artifactDownloadPromise
+      expect(artifactDownload.suggestedFilename()).toBe('e2e-artifact.txt')
+      expect(fs.readFileSync((await artifactDownload.path())!, 'utf-8')).toBe('E2E-ARTIFACT-CONTENT')
+
+      // 工作区终端在 A 端执行命令并回传输出
       await page.getByTestId('workspace-start-terminal').click()
       await expect(page.getByTestId('task-terminal')).toBeVisible({ timeout: 15_000 })
       await webTasks.runTerminalCommand('echo E2E-WEB-TERMINAL')
