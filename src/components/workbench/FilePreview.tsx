@@ -10,11 +10,14 @@ import {
   MoonOutlined,
   SunOutlined,
   ExportOutlined,
+  DownloadOutlined,
 } from '@ant-design/icons'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { GeneratedFileInfo } from '../../types'
 import { pathToAppFileUrl } from '../../utils/file-url'
+import { isBrowserRuntime } from '../../utils/runtime'
+import { useHostFileDownload } from '../../hooks/useHostFileDownload'
 import { useAppearanceStore, getEffectiveTheme } from '../../stores/appearance.store'
 import { isCodePreviewPath, MAX_CODE_PREVIEW_BYTES } from '../../utils/shiki'
 import CodePreview from './CodePreview'
@@ -61,16 +64,21 @@ interface FilePreviewProps {
   file: GeneratedFileInfo
   /** 隐藏依赖桌面能力（系统打开/文件管理器）的操作，供浏览器/远程预览使用 */
   hideSystemActions?: boolean
+  /** 浏览器远程模式在预览内提供下载按钮（非远程保持原样） */
+  showDownload?: boolean
 }
 
 /**
  * 文件预览正文（不含弹窗容器）：供任务右侧面板内嵌使用。
  * 文件被用户删除时 app-file:// 返回 404，这里提前拦截并给出可恢复提示。
  */
-const FilePreview: React.FC<FilePreviewProps> = ({ file, hideSystemActions }) => {
+const FilePreview: React.FC<FilePreviewProps> = ({ file, hideSystemActions, showDownload }) => {
   const { token } = theme.useToken()
   const { message } = App.useApp()
   const { t } = useTranslation()
+  const isBrowser = isBrowserRuntime()
+  const hideDesktopActions = hideSystemActions || isBrowser
+  const { downloading, download } = useHostFileDownload()
   const themeMode = useAppearanceStore((s) => s.themeMode)
   const effectiveTheme = getEffectiveTheme(themeMode)
   const isSpreadsheet = useMemo(() => SPREADSHEET_EXTS.has((file.ext || '').toLowerCase()), [file.ext])
@@ -135,7 +143,7 @@ const FilePreview: React.FC<FilePreviewProps> = ({ file, hideSystemActions }) =>
           title={t('workbench.fileNotFoundTitle')}
           subTitle={t('workbench.fileNotFoundDesc', { path: file.path })}
           extra={[
-            ...(hideSystemActions ? [] : [
+            ...(hideDesktopActions ? [] : [
               <Button key="open" type="primary" onClick={openInExplorer}>
                 {t('workbench.fileNotFoundOpenDir')}
               </Button>,
@@ -162,7 +170,7 @@ const FilePreview: React.FC<FilePreviewProps> = ({ file, hideSystemActions }) =>
       {codePreview ? (
         <CodePreview file={file} fileUrl={fileUrl} dark={previewTheme === 'dark'} />
       ) : imagePreview ? (
-        <ImagePreview fileUrl={fileUrl} fileName={file.name} onOpenWithSystem={hideSystemActions ? undefined : openWithSystem} />
+        <ImagePreview fileUrl={fileUrl} fileName={file.name} onOpenWithSystem={hideDesktopActions ? undefined : openWithSystem} />
       ) : (
         <Suspense
           fallback={
@@ -184,7 +192,17 @@ const FilePreview: React.FC<FilePreviewProps> = ({ file, hideSystemActions }) =>
               title={t('workbench.togglePreviewTheme')}
             />
           )}
-          {!hideSystemActions && (
+          {showDownload && isBrowser && (
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              loading={downloading}
+              onClick={() => void download([{ path: file.path, name: file.name }])}
+              title={t('workbench.downloadFile')}
+              data-testid="file-preview-download"
+            />
+          )}
+          {!hideDesktopActions && (
             <Button
               size="small"
               icon={<ExportOutlined />}

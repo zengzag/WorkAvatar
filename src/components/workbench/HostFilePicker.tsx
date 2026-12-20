@@ -24,7 +24,7 @@ import {
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import type { HostFsEntry, HostFsRoot, HostFsRootKind } from '../../../electron/shared/channels/host-fs'
-import { downloadHostTargets, type HostDownloadTarget } from '../../utils/host-file-download'
+import { useHostFileDownload } from '../../hooks/useHostFileDownload'
 import FilePreview, { getFileColor, getFileIcon } from './FilePreview'
 import {
   addHostFsBookmark,
@@ -211,7 +211,7 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
   const [sortKey, setSortKey] = useState<HostFsSortKey>('name')
   const [sortDir, setSortDir] = useState<HostFsSortDir>('asc')
   const [history, setHistory] = useState<{ stack: string[]; index: number }>({ stack: [], index: -1 })
-  const [downloading, setDownloading] = useState(false)
+  const { downloading, download: handleDownload } = useHostFileDownload()
   const [creatingTag, setCreatingTag] = useState(false)
   const [newTagName, setNewTagName] = useState('')
   const [editingTagId, setEditingTagId] = useState<string | null>(null)
@@ -418,26 +418,6 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
     setHistory((prev) => ({ ...prev, index: prev.index + 1 }))
     void loadDir(target, { history: 'none' })
   }, [history, loadDir])
-
-  const handleDownload = useCallback(async (targets: HostDownloadTarget[]) => {
-    if (targets.length === 0 || downloading) return
-    setDownloading(true)
-    try {
-      await downloadHostTargets(targets)
-    } catch (err: any) {
-      const code = String(err?.message || err)
-      if (code === 'REMOTE_NEED_AUTH') return
-      let text = t('workbench.hostFiles.downloadFailed', { error: code })
-      if (code === 'RESTRICTED') text = t('workbench.hostFiles.errRestricted')
-      else if (code === 'ZIP_TOO_LARGE') text = t('workbench.hostFiles.downloadTooLarge')
-      else if (code === 'ZIP_TOO_MANY_FILES') text = t('workbench.hostFiles.downloadTooMany')
-      else if (code === 'ZIP_EMPTY') text = t('workbench.hostFiles.downloadEmpty')
-      else if (code === 'BUSY') text = t('workbench.hostFiles.downloadBusy')
-      message.error(text)
-    } finally {
-      setDownloading(false)
-    }
-  }, [downloading, message, t])
 
   const handleAddFiles = useCallback(() => {
     if (selectedEntries.length === 0) return

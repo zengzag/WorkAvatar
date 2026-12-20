@@ -530,6 +530,7 @@ export default {
     dropFileHint: '松开以附加文件路径',
     attachedFile: '附件文件',
     previewFile: '预览文件',
+    downloadFile: '下载',
     openWithSystem: '使用系统程序打开',
     openWithSystemFailed: '打开文件失败',
     openInExplorer: '在文件管理器中打开',

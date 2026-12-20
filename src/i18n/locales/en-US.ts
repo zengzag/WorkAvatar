@@ -530,6 +530,7 @@ export default {
     dropFileHint: 'Release to attach file path',
     attachedFile: 'Attached File',
     previewFile: 'Preview File',
+    downloadFile: 'Download',
     openWithSystem: 'Open with System App',
     openWithSystemFailed: 'Failed to open file',
     openInExplorer: 'Open in File Explorer',

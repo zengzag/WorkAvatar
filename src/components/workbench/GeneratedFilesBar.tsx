@@ -1,11 +1,13 @@
 import { App, theme, Tooltip } from 'antd'
-import { EyeOutlined, ExportOutlined, FolderOpenOutlined } from '@ant-design/icons'
+import { DownloadOutlined, EyeOutlined, ExportOutlined, FolderOpenOutlined } from '@ant-design/icons'
 import React, { useState, memo, useMemo, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { GeneratedFileInfo } from '../../types'
 import type { MessageSegment } from './types'
 import { getFileIcon, getFileColor } from './FilePreview'
 import { pathToAppFileUrl } from '../../utils/file-url'
+import { isBrowserRuntime } from '../../utils/runtime'
+import { useHostFileDownload } from '../../hooks/useHostFileDownload'
 import { useTaskPanelStore } from '../../stores/task-panel.store'
 
 function formatFileSize(bytes: number): string {
@@ -22,6 +24,8 @@ const GeneratedFilesBar: React.FC<GeneratedFilesBarProps> = ({ segments }) => {
   const { token } = theme.useToken()
   const { message } = App.useApp()
   const { t } = useTranslation()
+  const isBrowser = isBrowserRuntime()
+  const { downloading, download } = useHostFileDownload()
   const openPreview = useTaskPanelStore((s) => s.openPreview)
   const [missingPaths, setMissingPaths] = useState<Set<string>>(new Set())
 
@@ -147,24 +151,45 @@ const GeneratedFilesBar: React.FC<GeneratedFilesBarProps> = ({ segments }) => {
                   <Tooltip title={t('workbench.previewFile')}>
                     <EyeOutlined style={{ color: token.colorPrimary, fontSize: 14, flexShrink: 0 }} />
                   </Tooltip>
-                  <Tooltip title={t('workbench.openWithSystem')}>
-                    <ExportOutlined
-                      style={{ color: token.colorTextTertiary, fontSize: 14, flexShrink: 0 }}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        openWithSystem(file.path)
-                      }}
-                    />
-                  </Tooltip>
-                  <Tooltip title={t('workbench.openInExplorer')}>
-                    <FolderOpenOutlined
-                      style={{ color: token.colorTextTertiary, fontSize: 14, flexShrink: 0 }}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        window.electronAPI.kms.openFileDir(file.path)
-                      }}
-                    />
-                  </Tooltip>
+                  {isBrowser ? (
+                    <Tooltip title={t('workbench.downloadFile')}>
+                      <DownloadOutlined
+                        data-testid="generated-file-download"
+                        aria-label={t('workbench.downloadFile')}
+                        style={{
+                          color: token.colorTextTertiary,
+                          fontSize: 14,
+                          flexShrink: 0,
+                          cursor: downloading ? 'default' : 'pointer',
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          if (!downloading) void download([{ path: file.path, name: file.name }])
+                        }}
+                      />
+                    </Tooltip>
+                  ) : (
+                    <>
+                      <Tooltip title={t('workbench.openWithSystem')}>
+                        <ExportOutlined
+                          style={{ color: token.colorTextTertiary, fontSize: 14, flexShrink: 0 }}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            openWithSystem(file.path)
+                          }}
+                        />
+                      </Tooltip>
+                      <Tooltip title={t('workbench.openInExplorer')}>
+                        <FolderOpenOutlined
+                          style={{ color: token.colorTextTertiary, fontSize: 14, flexShrink: 0 }}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            window.electronAPI.kms.openFileDir(file.path)
+                          }}
+                        />
+                      </Tooltip>
+                    </>
+                  )}
                 </>
               )}
             </div>

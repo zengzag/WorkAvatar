@@ -3,6 +3,7 @@ import { Button, theme, Tooltip, Typography } from 'antd'
 import {
   CloseOutlined,
   CodeOutlined,
+  DownloadOutlined,
   DownOutlined,
   FolderOutlined,
   FullscreenExitOutlined,
@@ -13,6 +14,8 @@ import { useTranslation } from 'react-i18next'
 import type { WorkspaceFileEntry } from '../../../electron/shared/ipc-channels'
 import type { GeneratedFileInfo } from '../../types'
 import { useTaskPanelStore, type TaskPanelTab } from '../../stores/task-panel.store'
+import { isBrowserRuntime } from '../../utils/runtime'
+import { useHostFileDownload } from '../../hooks/useHostFileDownload'
 import WorkspaceFileTree from './WorkspaceFileTree'
 import WorkspaceEntryMenu from './WorkspaceEntryMenu'
 import TaskTerminal from './TaskTerminal'
@@ -107,6 +110,8 @@ const TabChip: React.FC<{
 const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, terminalId, artifacts = [], onClose }) => {
   const { token } = theme.useToken()
   const { t } = useTranslation()
+  const isBrowser = isBrowserRuntime()
+  const { downloading, download } = useHostFileDownload()
   const tabs = useTaskPanelStore((s) => s.tabs)
   const activeTabId = useTaskPanelStore((s) => s.activeTabId)
   const expanded = useTaskPanelStore((s) => s.expanded)
@@ -333,6 +338,22 @@ const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, termi
                             {t('workbench.fileDeleted')}
                           </span>
                         )}
+                        {isBrowser && !isMissing && (
+                          <Tooltip title={t('workbench.downloadFile')}>
+                            <Button
+                              type="text"
+                              size="small"
+                              icon={<DownloadOutlined style={{ fontSize: 13 }} />}
+                              data-testid="workspace-artifact-download"
+                              loading={downloading}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                void download([{ path: file.path, name: file.name }])
+                              }}
+                              style={{ width: 22, height: 22, minWidth: 22, padding: 0, color: token.colorTextTertiary, flexShrink: 0 }}
+                            />
+                          </Tooltip>
+                        )}
                       </div>
                     </WorkspaceEntryMenu>
                   )
@@ -492,7 +513,7 @@ const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, termi
                   </Text>
                 ))}
               {tab.kind === 'preview' && tab.file && (
-                <FilePreview file={tab.file} />
+                <FilePreview file={tab.file} showDownload={isBrowser} />
               )}
             </div>
           )
