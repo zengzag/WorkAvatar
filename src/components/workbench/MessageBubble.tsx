@@ -500,7 +500,7 @@ const MessageBubble: React.FC<{
           )}
         </div>
 
-        <div style={{
+        <div className="wa-msg-content" style={{
           // 用户气泡最多占 88% 宽度保持右对齐层次；助手正文占满内容列，便于阅读与复制
           maxWidth: msg.role === 'user' ? '88%' : '100%',
           minWidth: 0,

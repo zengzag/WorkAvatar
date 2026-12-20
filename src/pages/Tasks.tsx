@@ -20,6 +20,7 @@ import EmployeeSettingsDrawer from '../components/employee-settings/EmployeeSett
 import EmployeeAvatar from '../components/common/EmployeeAvatar'
 import { useTranslation } from 'react-i18next'
 import useEmployeeChat from '../hooks/useEmployeeChat'
+import { useIsMobile, isMobileViewport } from '../hooks/useResponsive'
 import { getActiveBranchData } from '../hooks/chat-helpers'
 import { getCachedSceneDefaultModel } from '../utils/default-model'
 import { requestPendingTaskJump, subscribePendingTaskJump } from '../utils/pending-task-jump'
@@ -68,7 +69,13 @@ const Tasks: React.FC = () => {
   const [allCollections, setAllCollections] = useState<any[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [hostDirPickerOpen, setHostDirPickerOpen] = useState(false)
-  const [showSidePanel, setShowSidePanel] = useState(true)
+  const isMobile = useIsMobile()
+  // 窄屏默认收起任务侧栏，避免把对话区挤到屏幕外
+  const [showSidePanel, setShowSidePanel] = useState(() => !isMobileViewport())
+
+  useEffect(() => {
+    if (isMobile) setShowSidePanel(false)
+  }, [isMobile])
 
   // 右侧工作区面板（文件 / 终端 / 产物预览）
   const panelOpen = useTaskPanelStore((s) => s.open)
@@ -663,7 +670,8 @@ const Tasks: React.FC = () => {
     setAttachedImages([])
     setSelectedModels([])
     clearActiveConversation()
-  }, [currentEmployeeId, clearActiveConversation])
+    if (isMobile) setShowSidePanel(false)
+  }, [currentEmployeeId, clearActiveConversation, isMobile])
 
   // 选择已有任务
   const handleSelectTask = useCallback((taskId: string) => {
@@ -671,6 +679,7 @@ const Tasks: React.FC = () => {
     if (!task) return
 
     setTaskMode('chat')
+    if (isMobile) setShowSidePanel(false)
     if (task.employee_id === currentEmployeeId) {
       selectConversation(taskId)
     } else {
@@ -678,7 +687,7 @@ const Tasks: React.FC = () => {
       prevEmployeeLoadedRef.current = false
       setCurrentEmployeeId(task.employee_id)
     }
-  }, [globalTasks, currentEmployeeId, selectConversation])
+  }, [globalTasks, currentEmployeeId, selectConversation, isMobile])
 
   // 跨页面"定位任务"跳转消费（全局搜索 / 通知点击发起）
   useEffect(() => {
@@ -1266,6 +1275,14 @@ const Tasks: React.FC = () => {
             onLoadMore={loadMoreTasks}
           />
         )}
+        {!panelFullscreen && showSidePanel && isMobile && (
+          <div
+            className="wa-mobile-backdrop"
+            data-testid="task-sidebar-backdrop"
+            aria-hidden
+            onClick={() => setShowSidePanel(false)}
+          />
+        )}
 
         {!panelFullscreen && (
           <div className="wa-task-stage">
@@ -1275,6 +1292,7 @@ const Tasks: React.FC = () => {
               <>
                 <Tooltip title={t('workbench.historyConv')}>
                   <Button type="text" size="small"
+                    data-testid="task-sidebar-open"
                     className="wa-icon-btn"
                     icon={<MenuUnfoldOutlined style={{ fontSize: 14 }} />}
                     onClick={() => setShowSidePanel(true)}
@@ -1282,6 +1300,7 @@ const Tasks: React.FC = () => {
                 </Tooltip>
                 <Tooltip title={t('tasks.newTask')}>
                   <Button type="text" size="small"
+                    data-testid="topbar-new-task"
                     className="wa-icon-btn"
                     icon={<PlusOutlined style={{ fontSize: 14 }} />}
                     onClick={handleNewTask}

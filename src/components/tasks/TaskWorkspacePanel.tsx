@@ -378,6 +378,7 @@ const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, termi
       {/* 左侧拖拽调宽（全屏模式下禁用） */}
       {!expanded && (
         <div
+          className="wa-panel-resize-handle"
           onMouseDown={(event) => { event.preventDefault(); setResizing(true) }}
           style={{
             position: 'absolute',

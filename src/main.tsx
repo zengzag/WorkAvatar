@@ -8,6 +8,8 @@ import { buildRouter } from './router'
 import './i18n'
 import './styles/index.css'
 import './styles/theme.css'
+import './styles/responsive.css'
+import { installViewportHeightSync } from './utils/viewport'
 import {
   useAppearanceStore,
   getEffectiveTheme,
@@ -226,6 +228,7 @@ const AppWithTheme: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 // 启动时序：读取导航配置 → 共享库注入 → 加载插件（locale/路由/导航贡献）→ 装配静态路由（插件路由为占位动态分发）→ 挂载
 async function bootstrap() {
   startupMark('bootstrap 开始')
+  installViewportHeightSync()
   // 必须先读完持久化导航配置再加载插件：插件注入导航项时才能保留用户已保存的排序/显隐
   await useNavConfigStore.getState().initialize()
   startupMark('导航配置加载完成')

@@ -134,19 +134,25 @@ const TitleBar: React.FC = () => {
     >
       {/* 左侧：品牌标识 */}
       <div
+        className="wa-titlebar-left"
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 8,
           paddingLeft: 12,
+          minWidth: 0,
         }}
       >
         <span className="wa-brand-mark">W</span>
         <span className="wa-brand-name">WorkAvatar</span>
         {isBrowserWindow && (
           <Tooltip title={remoteCtx?.error || remoteCtx?.address || ''}>
-            <Tag color={remoteTagColor} style={{ marginInlineStart: 4 }} data-testid="remote-window-badge">
-              {t('remoteWindow.badgeBrowser')} · {remoteCtx?.hostName || remoteCtx?.name || remoteCtx?.address || '...'} · {remoteStateLabel}
+            <Tag color={remoteTagColor} className="wa-titlebar-remote-badge" style={{ marginInlineStart: 4, minWidth: 0 }} data-testid="remote-window-badge">
+              {t('remoteWindow.badgeBrowser')}
+              <span className="wa-titlebar-remote-host">
+                {' '}· {remoteCtx?.hostName || remoteCtx?.name || remoteCtx?.address || '...'}
+              </span>
+              {' '}· {remoteStateLabel}
             </Tag>
           </Tooltip>
         )}
@@ -154,6 +160,7 @@ const TitleBar: React.FC = () => {
           <Button
             type="text"
             size="small"
+            className="wa-titlebar-logout"
             style={{ marginInlineStart: 4, fontSize: 12 }}
             data-testid="remote-web-logout"
             onClick={() => {
@@ -167,6 +174,7 @@ const TitleBar: React.FC = () => {
 
       {/* 右侧：分离当前 tab + 主题切换 + 窗口控制（no-drag 区域）*/}
       <div
+        className="wa-titlebar-right"
         style={{
           display: 'flex',
           alignItems: 'center',

@@ -2253,6 +2253,7 @@ const ChatInput: React.FC<{
           {editorEmpty && !isCompacting && (
             <div
               aria-hidden
+              className="wa-composer-placeholder"
               onClick={() => editorRef.current?.focus()}
               style={{
                 position: 'absolute',
@@ -2276,6 +2277,7 @@ const ChatInput: React.FC<{
           {isCompacting && (
             <div
               aria-hidden
+              className="wa-composer-placeholder"
               style={{
                 position: 'absolute',
                 zIndex: 1,
@@ -2294,7 +2296,7 @@ const ChatInput: React.FC<{
           {/* 插件视图注入点：对话输入框上方快捷建议区 */}
           <PluginViewSlot view="chat.quick" />
           <div className="wa-composer-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingTop: 6, borderTop: '1px solid var(--wa-line-2)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <div className="wa-composer-tools-left" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
               {!hideToolbar && (
                 <Popover
                   content={modePickerContent}
@@ -2321,7 +2323,7 @@ const ChatInput: React.FC<{
                       padding: '0 8px', height: 28, gap: 5, borderRadius: 8,
                       background: executionMode === 'fullAllow' ? token.colorWarningBg : 'transparent',
                     }}>
-                    <span style={{ fontSize: 12 }}>{modeLabel}</span>
+                    <span className="wa-composer-mode-label" style={{ fontSize: 12 }}>{modeLabel}</span>
                   </Button>
                 </Popover>
               )}
@@ -2387,7 +2389,7 @@ const ChatInput: React.FC<{
                 </>
               )}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center' }}>
+            <div className="wa-composer-tools-right" style={{ display: 'flex', alignItems: 'center' }}>
               {onDefaultModelChange && (
                 <Popover
                   content={defaultModelPickerContent}
@@ -2460,18 +2462,21 @@ const ChatInput: React.FC<{
               <Tooltip title={t('workbench.queueSendHint')}>
                 <Button icon={<SendOutlined />} type="primary" onClick={handleSend}
                   data-testid="chat-send"
+                  className="wa-send-btn"
                   disabled={isCompacting || (!hasEditorContent() && attachedImages.length === 0)}
                   style={{ width: 32, height: 32, minWidth: 32, borderRadius: 16, padding: 0, flexShrink: 0 }}
                   size="middle" />
               </Tooltip>
             )}
             <Button icon={isCompacting ? <LoadingOutlined /> : <StopOutlined />} danger={isStreaming} disabled={isCompacting} onClick={onStop}
+              className="wa-send-btn"
               style={{ width: 32, height: 32, minWidth: 32, borderRadius: 16, padding: 0, flexShrink: 0 }}
               size="middle" data-testid="chat-stop" />
           </div>
         ) : (
           <Button icon={<SendOutlined />} type="primary" onClick={handleSend}
             data-testid="chat-send"
+            className="wa-send-btn"
             disabled={!hasEditorContent() && attachedImages.length === 0}
             size="middle"
             style={{

@@ -470,7 +470,7 @@ const LLMSettings: React.FC = () => {
         cancelText={t('common.cancel')}
       >
         <Form form={form} layout="vertical" requiredMark={false} className="llm-compact-form" style={{ marginTop: 8 }}>
-          <div style={{ display: 'flex', gap: 12 }}>
+          <div className="wa-form-row" style={{ display: 'flex', gap: 12 }}>
             <Form.Item name="name" label={t('settings.providerName')} rules={[{ required: true, message: t('settings.enterName') }]} style={{ flex: 1 }}>
               <Input placeholder="DeepSeek" />
             </Form.Item>
@@ -482,7 +482,7 @@ const LLMSettings: React.FC = () => {
             </Form.Item>
           </div>
 
-          <div style={{ display: 'flex', gap: 12 }}>
+          <div className="wa-form-row" style={{ display: 'flex', gap: 12 }}>
             <Form.Item name="base_url" label={
               <span>{t('settings.apiEndpoint')} <Tooltip title={t('settings.apiEndpointTooltip')}><QuestionCircleOutlined style={{ marginLeft: 4 }} /></Tooltip></span>
             } style={{ flex: 1 }}>
@@ -537,7 +537,7 @@ const LLMSettings: React.FC = () => {
                     <Form.Item name="timeout_ms" label={t('settings.timeout')}>
                       <InputNumber min={1000} max={300000} step={1000} style={{ width: 160 }} />
                     </Form.Item>
-                    <div style={{ display: 'flex', gap: 12 }}>
+                    <div className="wa-form-row" style={{ display: 'flex', gap: 12 }}>
                       <Form.Item name="extra_headers_json" label={
                         <span>{t('settings.extraHeaders')} <Tooltip title={t('settings.extraHeadersTooltip')}><QuestionCircleOutlined style={{ marginLeft: 4 }} /></Tooltip></span>
                       } style={{ flex: 1 }}>
@@ -568,7 +568,7 @@ const LLMSettings: React.FC = () => {
         cancelText={t('common.cancel')}
       >
         <Form form={modelForm} layout="vertical" requiredMark={false} className="llm-compact-form" style={{ marginTop: 8 }}>
-          <div style={{ display: 'flex', gap: 12 }}>
+          <div className="wa-form-row" style={{ display: 'flex', gap: 12 }}>
             <Form.Item name="category" label={t('settings.modelCategory')} rules={[{ required: true }]} style={{ flex: 1 }}>
               <Select>
                 <Select.Option value="chat">{t('settings.modelCategory_chat')}</Select.Option>
@@ -587,7 +587,7 @@ const LLMSettings: React.FC = () => {
             <>
               <Divider plain style={{ margin: '8px 0 12px' }}>{t('settings.generateParams')}</Divider>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0 12px' }}>
+              <div className="wa-form-grid-3" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0 12px' }}>
                 <Form.Item name="temperature" label={
                   <span>{t('settings.temperatureParam')} <Tooltip title={t('settings.temperatureParamTooltip')}><QuestionCircleOutlined /></Tooltip></span>
                 }>

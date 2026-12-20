@@ -607,7 +607,7 @@ const Employees: React.FC = () => {
           <span className="wa-module-title">{t('digitalEmployees.title')}</span>
           <span className="wa-module-count">{totalCount}</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, marginLeft: 'auto' }}>
+        <div className="wa-employee-toolbar" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, marginLeft: 'auto' }}>
           <Input
             placeholder={t('digitalEmployees.searchPlaceholder')}
             data-testid="employee-search"

@@ -646,16 +646,16 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
         </span>
         {entry.isDirectory ? (
           <>
-            <span style={{ width: 74, flexShrink: 0 }} />
-            <span style={{ width: 138, flexShrink: 0 }} />
+            <span className="wa-hostfs-col-size" style={{ width: 74, flexShrink: 0 }} />
+            <span className="wa-hostfs-col-mtime" style={{ width: 138, flexShrink: 0 }} />
             <span style={{ color: token.colorTextTertiary, fontSize: 12, flexShrink: 0 }}>›</span>
           </>
         ) : (
           <>
-            <span style={{ fontSize: 11, color: token.colorTextTertiary, flexShrink: 0, width: 74, textAlign: 'right' }}>
+            <span className="wa-hostfs-col-size" style={{ fontSize: 11, color: token.colorTextTertiary, flexShrink: 0, width: 74, textAlign: 'right' }}>
               {formatFileSize(entry.size)}
             </span>
-            <span style={{ fontSize: 11, color: token.colorTextTertiary, flexShrink: 0, width: 138, textAlign: 'right' }}>
+            <span className="wa-hostfs-col-mtime" style={{ fontSize: 11, color: token.colorTextTertiary, flexShrink: 0, width: 138, textAlign: 'right' }}>
               {formatMtime(entry.mtime)}
             </span>
           </>
@@ -726,7 +726,7 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
   }
 
   const footer = (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+    <div className="wa-hostfs-footer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
       <Text type="secondary" ellipsis style={{ fontSize: 12, flex: 1, minWidth: 0 }}>
         {mode === 'files'
           ? t('workbench.hostFiles.selected', { count: selectedEntries.length })
@@ -807,10 +807,12 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
         onCancel={onClose}
         footer={footer}
         destroyOnHidden
+        rootClassName="wa-hostfs-modal"
         styles={{ body: { padding: 0 } }}
       >
         <div
           data-testid="host-file-picker"
+          className="wa-hostfs-layout"
           style={{
             display: 'flex',
             height: 560,
@@ -819,6 +821,7 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
           }}
         >
           <aside
+            className="wa-hostfs-aside"
             style={{
               width: 208,
               flexShrink: 0,
@@ -1063,7 +1066,7 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
                 gap: 8,
               }}
             >
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <div className="wa-hostfs-toolbar" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <Tooltip title={t('workbench.hostFiles.back')}>
                   <Button
                     size="small"
@@ -1141,7 +1144,7 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
                 </Tooltip>
               </div>
 
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <div className="wa-hostfs-subbar" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 {activeTag ? (
                   <div
                     style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}
@@ -1230,10 +1233,10 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
                 <button type="button" style={{ ...columnHeaderStyle, flex: 1, textAlign: 'left' }} onClick={() => handleSort('name')} data-testid="host-fs-sort-name">
                   {sortLabel(t('workbench.hostFiles.colName'), 'name')}
                 </button>
-                <button type="button" style={{ ...columnHeaderStyle, width: 74, textAlign: 'right' }} onClick={() => handleSort('size')} data-testid="host-fs-sort-size">
+                <button type="button" className="wa-hostfs-col-size" style={{ ...columnHeaderStyle, width: 74, textAlign: 'right' }} onClick={() => handleSort('size')} data-testid="host-fs-sort-size">
                   {sortLabel(t('workbench.hostFiles.colSize'), 'size')}
                 </button>
-                <button type="button" style={{ ...columnHeaderStyle, width: 138, textAlign: 'right' }} onClick={() => handleSort('mtime')} data-testid="host-fs-sort-mtime">
+                <button type="button" className="wa-hostfs-col-mtime" style={{ ...columnHeaderStyle, width: 138, textAlign: 'right' }} onClick={() => handleSort('mtime')} data-testid="host-fs-sort-mtime">
                   {sortLabel(t('workbench.hostFiles.colMtime'), 'mtime')}
                 </button>
                 <span style={{ width: 84, flexShrink: 0 }} />
@@ -1284,6 +1287,7 @@ const HostFilePicker: React.FC<HostFilePickerProps> = ({
         width={920}
         onCancel={() => setPreview(null)}
         destroyOnHidden
+        rootClassName="wa-hostfs-modal wa-hostfs-preview-modal"
         footer={(
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <Button

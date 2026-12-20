@@ -37,6 +37,7 @@ import {
 } from '../components/settings'
 import { PluginViewSlot } from '../plugins/view-slot'
 import SecretarySettingsPanel from '../components/secretary/SecretarySettingsPanel'
+import { useIsMobile } from '../hooks/useResponsive'
 
 const Settings: React.FC = () => {
   const { t } = useTranslation()
@@ -51,6 +52,7 @@ const Settings: React.FC = () => {
   )
 
   const isBrowserRuntime = window.electronAPI.remote?.isBrowser === true
+  const isMobile = useIsMobile()
 
   const tabItems: TabsProps['items'] = [
     {
@@ -213,9 +215,12 @@ const Settings: React.FC = () => {
         activeKey={activeKey}
         onChange={setActiveKey}
         items={finalItems}
-        tabPlacement="start"
+        tabPlacement={isMobile ? 'top' : 'start'}
         style={{ flex: 1, minHeight: 0, height: '100%' }}
-        tabBarStyle={{
+        tabBarStyle={isMobile ? {
+          margin: 0,
+          padding: 0,
+        } : {
           width: 196,
           minWidth: 196,
           margin: 0,
