@@ -368,6 +368,11 @@ function registerAppFileProtocol() {
   protocol.handle('app-file', (request) => {
     const url = new URL(request.url)
     let filePath = decodeURIComponent(url.pathname)
+    // 渲染端统一使用固定 host `local`；旧式 `app-file:///Users/...` 会被 Chromium 规范化成
+    // `app-file://users/...`（首段落入 host 且被小写），这里按 host 还原来兼容这类历史地址。
+    if (url.hostname && url.hostname !== 'local') {
+      filePath = `/${url.hostname}${filePath}`
+    }
     if (process.platform === 'win32' && filePath.startsWith('/') && /^[a-zA-Z]:/.test(filePath.slice(1))) {
       filePath = filePath.slice(1)
     }
