@@ -8,6 +8,7 @@ import type {
   HostFsRootKind,
   HostFsRootsResult,
 } from '../../shared/channels/host-fs'
+import { isRestrictedHostPath } from './host-fs-guard'
 
 const MAX_DIR_ENTRIES = 1000
 
@@ -51,8 +52,12 @@ export function getHostFsRoots(): HostFsRootsResult {
   return { roots, defaultPath: home }
 }
 
-/** 列出宿主机目录的直接子项（目录优先，按名称自然排序） */
-export async function listHostDir(inputPath?: string): Promise<HostFsListDirResult> {
+/** 列出宿主机目录的直接子项（目录优先，按名称自然排序）；敏感路径不列出、不可进入 */
+export async function listHostDir(
+  inputPath?: string,
+  options?: { dataDir?: string },
+): Promise<HostFsListDirResult> {
+  const dataDir = options?.dataDir || ''
   const raw = String(inputPath || '').trim() || os.homedir()
   if (raw.includes('\0')) {
     return { success: false, path: '', parent: null, entries: [], error: 'INVALID_PATH' }
@@ -71,6 +76,9 @@ export async function listHostDir(inputPath?: string): Promise<HostFsListDirResu
   try {
     resolved = await fs.promises.realpath(target)
   } catch { /* 保留原解析路径 */ }
+  if (isRestrictedHostPath(resolved, dataDir)) {
+    return { success: false, path: resolved, parent: parentOf(resolved), entries: [], error: 'RESTRICTED' }
+  }
   let dirents: fs.Dirent[]
   try {
     dirents = await fs.promises.readdir(resolved, { withFileTypes: true })
@@ -85,6 +93,15 @@ export async function listHostDir(inputPath?: string): Promise<HostFsListDirResu
       break
     }
     const fullPath = path.join(resolved, dirent.name)
+    let guardPath = fullPath
+    if (dirent.isSymbolicLink()) {
+      try {
+        guardPath = await fs.promises.realpath(fullPath)
+      } catch {
+        continue
+      }
+    }
+    if (isRestrictedHostPath(fullPath, dataDir) || isRestrictedHostPath(guardPath, dataDir)) continue
     let isDirectory = dirent.isDirectory()
     let size = 0
     let mtime = 0

@@ -9,6 +9,7 @@ import {
   buildConversationPreview,
   segmentConversationText,
 } from './conversation-fts'
+import { REMOTE_DEVICE_IDLE_TTL_S } from '../../shared/remote/device-credential'
 
 const logger = createLogger('DB')
 
@@ -517,7 +518,9 @@ class DatabaseService {
         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
         last_seen_at INTEGER,
         last_ip TEXT DEFAULT '',
-        revoked_at INTEGER
+        revoked_at INTEGER,
+        token_expires_at INTEGER,
+        user_agent TEXT DEFAULT ''
       );
 
       CREATE TABLE IF NOT EXISTS remote_audit_logs (
@@ -609,6 +612,22 @@ class DatabaseService {
         logger.info(`迁移：sub_agent_runs 增加 ${name} 列`)
       }
     }
+
+    // 远程访问设备凭证增量列（幂等）：凭证过期时间与客户端标识
+    const remoteDeviceColumns = this.db.prepare('PRAGMA table_info(remote_devices)').all() as Array<{ name: string }>
+    for (const [name, ddl] of [
+      ['token_expires_at', 'INTEGER'],
+      ['user_agent', "TEXT DEFAULT ''"],
+    ] as const) {
+      if (remoteDeviceColumns.length > 0 && !remoteDeviceColumns.some(c => c.name === name)) {
+        this.db.exec(`ALTER TABLE remote_devices ADD COLUMN ${name} ${ddl}`)
+        logger.info(`迁移：remote_devices 增加 ${name} 列`)
+      }
+    }
+    // 历史设备按最近活跃时间补齐凭证有效期（7 天），避免升级后现有登录立即失效
+    this.db.exec(
+      `UPDATE remote_devices SET token_expires_at = COALESCE(last_seen_at, created_at) + ${REMOTE_DEVICE_IDLE_TTL_S} WHERE token_expires_at IS NULL`
+    )
 
     // LLM 供应商接口形式增量列（幂等）：默认 chat-completions
     const llmProviderColumns = this.db.prepare('PRAGMA table_info(llm_providers)').all() as Array<{ name: string }>

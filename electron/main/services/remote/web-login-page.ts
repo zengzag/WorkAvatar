@@ -78,8 +78,8 @@ export function renderWebLoginPage(options: { hostName: string }): string {
     width: 100%;
     height: 48px;
     padding: 0 14px;
-    font-size: 24px;
-    letter-spacing: 10px;
+    font-size: 18px;
+    letter-spacing: 2px;
     text-align: center;
     font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     color: var(--text);
@@ -114,14 +114,14 @@ export function renderWebLoginPage(options: { hostName: string }): string {
       <span class="brand-name">WorkAvatar</span>
     </div>
     <h1 id="title">远程访问</h1>
-    <p class="sub" id="subtitle">输入主机上显示的 6 位配对码以登录</p>
+    <p class="sub" id="subtitle">输入配对码或固定配对码以登录</p>
     <label for="code" id="codeLabel">配对码</label>
-    <input id="code" data-testid="web-login-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" autofocus />
+    <input id="code" data-testid="web-login-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="15" placeholder="••••••" autofocus />
     <button id="submit" data-testid="web-login-submit" type="button">登录</button>
     <div id="error" class="error" data-testid="web-login-error"></div>
     <div class="hint">
       <span id="hintPrefix">配对码位于主机</span> <span class="host">${hostName}</span>
-      <span id="hintSuffix">的「设置 → 远程访问」中，5 分钟内有效且只能使用一次。</span>
+      <span id="hintSuffix">的「设置 → 远程访问」中，一次性配对码 5 分钟内有效且只能使用一次；若管理员已设置固定配对码，可直接输入固定配对码登录。绑定成功后会在本浏览器保存设备登录凭证，后续访问自动验证，无需再次输入配对码；网络或 IP 变化不影响凭证。</span>
     </div>
   </div>
 <script>
@@ -129,26 +129,30 @@ export function renderWebLoginPage(options: { hostName: string }): string {
   var zh = (navigator.language || 'zh').toLowerCase().indexOf('zh') === 0;
   var texts = zh ? {
     title: '远程访问',
-    subtitle: '输入主机上显示的 6 位配对码以登录',
+    subtitle: '输入配对码或固定配对码以登录',
     codeLabel: '配对码',
     submit: '登录',
     hintPrefix: '配对码位于主机',
-    hintSuffix: '的「设置 → 远程访问」中，5 分钟内有效且只能使用一次。',
+    hintSuffix: '的「设置 → 远程访问」中，一次性配对码 5 分钟内有效且只能使用一次；若管理员已设置固定配对码，可直接输入固定配对码登录。绑定成功后会在本浏览器保存设备登录凭证，后续访问自动验证，无需再次输入配对码；网络或 IP 变化不影响凭证。',
+    errEmpty: '请输入配对码',
     errInvalid: '配对码错误，请核对后重试',
     errExpired: '配对码已失效，请在主机上重新生成',
     errLocked: '错误次数过多，主机已暂时锁定配对，请稍后再试',
+    errRateLimited: '尝试次数过多，请稍后再试',
     errNetwork: '无法连接到主机，请确认服务仍在线',
     errFailed: '登录失败'
   } : {
     title: 'Remote access',
-    subtitle: 'Enter the 6-digit pairing code shown on the host to sign in',
+    subtitle: 'Enter the pairing code or fixed pairing code to sign in',
     codeLabel: 'Pairing code',
     submit: 'Sign in',
     hintPrefix: 'Find the code on host',
-    hintSuffix: 'under Settings → Remote Access. It expires in 5 minutes and works once.',
+    hintSuffix: 'under Settings → Remote Access. The one-time code expires in 5 minutes and works once; if a fixed pairing code is set, enter it directly. After pairing, a device credential is stored in this browser so future visits are verified automatically; changing networks or IPs does not invalidate it.',
+    errEmpty: 'Enter the pairing code',
     errInvalid: 'Wrong pairing code, please check and try again',
     errExpired: 'Pairing code expired, generate a new one on the host',
     errLocked: 'Too many attempts, pairing is temporarily locked on the host',
+    errRateLimited: 'Too many attempts, please try again later',
     errNetwork: 'Cannot reach the host, make sure the service is running',
     errFailed: 'Sign in failed'
   };
@@ -168,13 +172,14 @@ export function renderWebLoginPage(options: { hostName: string }): string {
     if (code === 'REMOTE_PAIR_CODE_INVALID') return texts.errInvalid;
     if (code === 'REMOTE_PAIR_CODE_EXPIRED') return texts.errExpired;
     if (code === 'REMOTE_PAIR_LOCKED') return texts.errLocked;
+    if (code === 'REMOTE_TOO_MANY_ATTEMPTS') return texts.errRateLimited;
     return texts.errFailed;
   }
   async function submit() {
     if (busy) return;
-    var code = String(codeInput.value || '').replace(/\\D/g, '').slice(0, 6);
+    var code = String(codeInput.value || '').trim().slice(0, 15);
     codeInput.value = code;
-    if (code.length !== 6) { errorEl.textContent = texts.errInvalid; return; }
+    if (!code) { errorEl.textContent = texts.errEmpty; return; }
     busy = true;
     submitBtn.disabled = true;
     errorEl.textContent = '';
@@ -200,7 +205,7 @@ export function renderWebLoginPage(options: { hostName: string }): string {
   submitBtn.addEventListener('click', submit);
   codeInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
   codeInput.addEventListener('input', function () {
-    codeInput.value = String(codeInput.value || '').replace(/\\D/g, '').slice(0, 6);
+    codeInput.value = String(codeInput.value || '').slice(0, 15);
     errorEl.textContent = '';
   });
 })();

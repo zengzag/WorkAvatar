@@ -20,7 +20,19 @@ export function registerRemoteHandlers(): void {
     }
   })
 
-  safeHandle(IPC_CHANNELS.REMOTE_GENERATE_PAIRING, () => auth.ensurePairingCode())
+  safeHandle(IPC_CHANNELS.REMOTE_GENERATE_PAIRING, () => auth.generatePairingCode())
+
+  safeHandle(IPC_CHANNELS.REMOTE_SET_FIXED_PAIR_CODE, (params: { code?: string }) => {
+    const result = auth.setFixedPairCode(String(params?.code || ''))
+    if (!result.success) return { success: false, error: result.error }
+    return { success: true, status: gateway.getStatus() }
+  })
+
+  safeHandle(IPC_CHANNELS.REMOTE_CLEAR_FIXED_PAIR_CODE, () => {
+    auth.clearFixedPairCode()
+    auth.ensurePairingCode()
+    return { success: true, status: gateway.getStatus() }
+  })
 
   safeHandle(IPC_CHANNELS.REMOTE_LIST_DEVICES, () => auth.listDevices())
 
@@ -31,6 +43,19 @@ export function registerRemoteHandlers(): void {
       gateway.disconnectDevice(id)
     }
     return { success: true }
+  })
+
+  safeHandle(IPC_CHANNELS.REMOTE_DELETE_DEVICE, (params: { id: string }) => {
+    const id = String(params?.id || '')
+    const deleted = id ? auth.deleteDevice(id) : false
+    if (id) gateway.disconnectDevice(id)
+    return { success: true, deleted }
+  })
+
+  safeHandle(IPC_CHANNELS.REMOTE_REVOKE_ALL_DEVICES, () => {
+    const count = auth.revokeAllDevices()
+    gateway.disconnectAll(4003, 'device-revoked')
+    return { success: true, count }
   })
 
   safeHandle(IPC_CHANNELS.REMOTE_DISCONNECT_ALL, () => {

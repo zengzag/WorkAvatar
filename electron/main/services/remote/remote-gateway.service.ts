@@ -11,15 +11,20 @@ import { renderWebLoginPage } from './web-login-page'
 import { RemoteSessionSink, addRemoteSink, removeRemoteSink } from './remote-sink'
 import { invokeRemoteChannel, fireRemoteChannel } from '../../ipc/registry'
 import { getChannelPolicy, type ChannelPolicy } from '../../../shared/remote/channel-policy'
+import { REMOTE_DEVICE_COOKIE_MAX_AGE_S } from '../../../shared/remote/device-credential'
+import { AbuseGuard } from '../../../shared/remote/abuse-guard'
 import { IPC_CHANNELS } from '../../../shared/ipc-channels'
 import {
   REMOTE_ERR,
   REMOTE_MAX_CONTROL_FRAME_BYTES,
+  REMOTE_WEB_HOME_PATH,
   type RemoteFrame,
 } from '../../../shared/remote/protocol'
 import { createLogger } from '../logger'
 import PathService from '../path.service'
 import PluginHostService from '../plugin/plugin-host.service'
+import { isRestrictedHostPath } from '../host-fs-guard'
+import { createHostFilesZip } from '../host-fs-archive'
 import type { RemoteSessionSummary, RemoteStatus } from '../../../shared/channels/remote'
 
 const logger = createLogger('RemoteGateway')
@@ -28,9 +33,10 @@ const MAX_SESSIONS = 16
 const ATTACHMENT_NAME_RE = /^[a-f0-9]{64}\.(png|jpg|jpeg|gif|bmp|webp|tiff|svg)$/i
 const WEB_COOKIE_NAME = 'wa_web'
 const WEB_WS_PATH = '/api/ws'
-/** 浏览器会话 Cookie 有效期（秒），Cookie 携带的设备令牌可在 A 端吊销 */
-const WEB_SESSION_TTL_S = 30 * 24 * 3600
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+const MAX_ZIP_REQUEST_BYTES = 64 * 1024
+const MAX_CONCURRENT_ZIP_JOBS = 2
+const MALFORMED_HTTP_CODES = /^HPE_(INVALID_METHOD|INVALID_VERSION|INVALID_CONSTANT|INVALID_HEADER_TOKEN|INVALID_URL|HEADER_OVERFLOW|INVALID_CHUNK_SIZE|UNEXPECTED_SPACE|INVALID_CONTENT_LENGTH|UNEXPECTED_CONTENT_LENGTH|INVALID_TRANSFER_ENCODING|INVALID_EXPECTATION|INVALID_STATUS)$/
 
 const BLOB_MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
@@ -86,14 +92,26 @@ function parseCookies(header: string): Record<string, string> {
   return out
 }
 
+function normalizeRemoteAddress(address?: string): string {
+  return String(address || '').replace(/^::ffff:/, '').trim()
+}
+
 function clientAddress(req: IncomingMessage): string {
-  return String(req.socket.remoteAddress || '').replace(/^::ffff:/, '')
+  return normalizeRemoteAddress(req.socket.remoteAddress)
 }
 
 function sanitizeFileName(input: string): string {
   const base = path.basename(String(input || '').replace(/\\/g, '/'))
   const cleaned = base.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim().slice(0, 120)
   return cleaned || 'upload.bin'
+}
+
+/** 下载响应头：ASCII 回退文件名 + RFC 5987 UTF-8 文件名 */
+function buildContentDisposition(fileName: string): string {
+  const base = path.basename(String(fileName || 'download')) || 'download'
+  const fallback = base.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_').slice(0, 120) || 'download'
+  const encoded = encodeURIComponent(base).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`
 }
 
 /**
@@ -105,6 +123,8 @@ export class RemoteGatewayService {
   private server: https.Server | null = null
   private browserWss: WebSocketServer | null = null
   private sessions = new Set<GatewaySession>()
+  private abuseGuard = new AbuseGuard()
+  private activeZipJobs = 0
   private lastError = ''
   private starting: Promise<void> | null = null
 
@@ -139,13 +159,40 @@ export class RemoteGatewayService {
     const port = this.auth.getPort()
     const cert = await this.auth.ensureCertificate()
     await new Promise<void>((resolve, reject) => {
-      const server = https.createServer({ key: cert.key, cert: cert.cert }, (req, res) => {
+      const server = https.createServer({ key: cert.key, cert: cert.cert, minVersion: 'TLSv1.2' }, (req, res) => {
         this.handleHttp(req, res).catch(() => {
           try { res.writeHead(500); res.end() } catch { /* ignore */ }
         })
       })
       const browserWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 })
       server.on('upgrade', (req, socket, head) => this.handleUpgrade(req, socket, head))
+      server.on('connection', (socket: any) => {
+        const ip = normalizeRemoteAddress(socket?.remoteAddress)
+        if (!ip) return
+        if (this.abuseGuard.isBanned(ip)) {
+          try { socket.destroy() } catch { /* ignore */ }
+          return
+        }
+        if (this.abuseGuard.recordConnection(ip)) {
+          this.onAbuseBanned(ip, '短时连接异常频繁')
+        }
+      })
+      server.on('tlsClientError', (err: any, tlsSocket: any) => {
+        const code = String(err?.code || '')
+        // 忽略客户端正常拒绝自签证书/主动断开产生的告警，仅统计协议异常（如明文 HTTP 打到 HTTPS 端口）
+        if (code.startsWith('ERR_SSL_SSLV3_ALERT_')) return
+        if (!code.startsWith('ERR_SSL_') && !code.startsWith('ERR_TLS_')) return
+        const ip = normalizeRemoteAddress(tlsSocket?.remoteAddress)
+        if (ip) this.flagAbuse(ip, 'TLS 握手异常')
+      })
+      server.on('clientError', (err: any, socket: any) => {
+        const code = String(err?.code || '')
+        if (MALFORMED_HTTP_CODES.test(code)) {
+          const ip = normalizeRemoteAddress(socket?.remoteAddress)
+          if (ip) this.flagAbuse(ip, '非法 HTTP 请求')
+        }
+        try { socket?.destroy() } catch { /* ignore */ }
+      })
       server.once('error', (err: any) => {
         this.lastError = String(err?.message || err)
         reject(err)
@@ -206,18 +253,25 @@ export class RemoteGatewayService {
     }
   }
 
-  disconnectAll(): void {
+  private closeSocket(ws: WebSocket, code: number, reason: string): void {
+    try { ws.close(code, reason) } catch { /* ignore */ }
+    const timer = setTimeout(() => {
+      try { ws.terminate() } catch { /* ignore */ }
+    }, 1000)
+    timer.unref?.()
+    ws.once('close', () => clearTimeout(timer))
+  }
+
+  disconnectAll(code = 4001, reason = 'disconnect-all'): void {
     for (const s of Array.from(this.sessions)) {
-      try { s.ws.close(4001, 'disconnect-all') } catch { /* ignore */ }
-      try { s.ws.terminate() } catch { /* ignore */ }
+      this.closeSocket(s.ws, code, reason)
     }
   }
 
   disconnectDevice(deviceId: string): void {
     for (const s of Array.from(this.sessions)) {
       if (s.deviceId !== deviceId) continue
-      try { s.ws.close(4003, 'device-revoked') } catch { /* ignore */ }
-      try { s.ws.terminate() } catch { /* ignore */ }
+      this.closeSocket(s.ws, 4003, 'device-revoked')
     }
   }
 
@@ -246,6 +300,7 @@ export class RemoteGatewayService {
       addresses,
       fingerprint: this.auth.getFingerprint(),
       pairing: enabled ? this.auth.getPairingInfo() : null,
+      fixedPairCodeSet: this.auth.hasFixedPairCode(),
       sessions,
       policy: this.auth.getPolicy(),
       error: this.lastError || undefined,
@@ -275,6 +330,11 @@ export class RemoteGatewayService {
   }
 
   private handleUpgrade(req: IncomingMessage, socket: any, head: Buffer): void {
+    const remoteIp = normalizeRemoteAddress(socket?.remoteAddress)
+    if (remoteIp && this.abuseGuard.isBanned(remoteIp)) {
+      try { socket.destroy() } catch { /* ignore */ }
+      return
+    }
     let pathname = ''
     try {
       pathname = new URL(req.url || '/', 'https://localhost').pathname
@@ -288,17 +348,20 @@ export class RemoteGatewayService {
         return
       }
       if (!this.isTrustedBrowserRequest(req)) {
+        this.flagAbuse(remoteIp, 'WS 信任校验失败')
         try { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy() } catch { /* ignore */ }
         return
       }
       const auth = this.authenticateBrowserRequest(req)
       if (!auth) {
+        this.flagAbuse(remoteIp, '未授权 WS 连接')
         try { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); socket.destroy() } catch { /* ignore */ }
         return
       }
       this.browserWss.handleUpgrade(req, socket, head, (ws) => this.handleBrowserConnection(ws, req, auth))
       return
     }
+    this.flagAbuse(remoteIp, '非法 WS 路径')
     try {
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
       socket.destroy()
@@ -474,8 +537,35 @@ export class RemoteGatewayService {
 
   // ====== HTTP：浏览器页面 / 登录 / 资源代理 ======
 
+  private onAbuseBanned(ip: string, reason: string): void {
+    this.auth.addAudit({
+      deviceId: '',
+      sessionId: '',
+      kind: 'blocked',
+      channel: '',
+      summary: `检测到端口扫描/非法访问（${reason}），已临时封禁 来自 ${ip}`,
+    })
+    logger.warn(`远程访问临时封禁 ${ip}: ${reason}`)
+  }
+
+  private flagAbuse(ip: string, reason: string): boolean {
+    if (!ip) return false
+    if (this.abuseGuard.recordSuspicious(ip)) {
+      this.onAbuseBanned(ip, reason)
+      return true
+    }
+    return false
+  }
+
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
+      const ip = clientAddress(req)
+      if (ip && this.abuseGuard.isBanned(ip)) {
+        try { req.socket.destroy() } catch { /* ignore */ }
+        return
+      }
+      res.setHeader('Strict-Transport-Security', 'max-age=15552000')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
       await this.routeHttp(req, res)
     } catch (err: any) {
       logger.warn('处理 HTTP 请求失败:', err?.message || err)
@@ -487,7 +577,9 @@ export class RemoteGatewayService {
   }
 
   private async routeHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const ip = clientAddress(req)
     if (!this.isTrustedBrowserRequest(req)) {
+      this.flagAbuse(ip, 'Host/Origin 校验失败')
       this.sendText(res, 403, 'Forbidden')
       return
     }
@@ -504,11 +596,15 @@ export class RemoteGatewayService {
       return
     }
 
-    // 2) 浏览器首页：未登录返回配对登录页，已登录返回应用页面
+    // 2) 浏览器入口页：仅 /WorkAvatar 可进入；未登录返回配对登录页，已登录返回应用页面
     if (method === 'GET' || method === 'HEAD') {
-      if (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/login') {
+      const isHome = url.pathname === REMOTE_WEB_HOME_PATH || url.pathname === `${REMOTE_WEB_HOME_PATH}/`
+      if (isHome) {
         const webAuth = this.authenticateBrowserRequest(req)
         if (!webAuth) {
+          if (parseCookies(String(req.headers.cookie || ''))[WEB_COOKIE_NAME]) {
+            this.clearWebCookie(res)
+          }
           this.sendHtml(res, 200, renderWebLoginPage({ hostName: this.auth.getHostName() }))
           return
         }
@@ -517,19 +613,28 @@ export class RemoteGatewayService {
       }
     }
 
-    // 3) 浏览器 API（Cookie 会话）
+    // 3) 浏览器 API（设备登录凭证 Cookie）
     if (url.pathname.startsWith('/api/')) {
       const webAuth = this.authenticateBrowserRequest(req)
       if (!webAuth) {
+        this.flagAbuse(ip, '未授权 API 访问')
         this.sendJson(res, 401, { success: false, error: REMOTE_ERR.NEED_AUTH })
+        return
+      }
+      if (url.pathname === '/api/auth/status' && method === 'GET') {
+        this.sendJson(res, 200, { success: true, deviceName: webAuth.deviceName })
         return
       }
       if (url.pathname === '/api/blob/upload' && method === 'POST') {
         await this.handleWebUpload(req, res, webAuth)
         return
       }
+      if (url.pathname === '/api/blob/download-zip' && method === 'POST') {
+        await this.handleHostZipDownload(req, res, webAuth)
+        return
+      }
       if (url.pathname.startsWith('/api/blob/')) {
-        this.handleBlobRoute(req, res, url)
+        this.handleBlobRoute(req, res, url, webAuth)
         return
       }
       if (url.pathname.startsWith('/api/plugin/') && (method === 'GET' || method === 'HEAD')) {
@@ -540,8 +645,28 @@ export class RemoteGatewayService {
       return
     }
 
-    // 4) 前端静态资源（JS/CSS/字体/图片等，不含 index.html）
-    if ((method === 'GET' || method === 'HEAD') && this.tryServeStaticAsset(req, res, url.pathname)) {
+    // 4) 前端静态资源与其它路径：根路径直接报错不返回页面；静态资源需有效凭证
+    if (method === 'GET' || method === 'HEAD') {
+      if (url.pathname === '/favicon.ico') {
+        res.writeHead(204)
+        res.end()
+        return
+      }
+      const isLegacyRoot = url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/login'
+      if (isLegacyRoot) {
+        this.flagAbuse(ip, '直接访问根路径')
+        this.sendText(res, 404, 'Not Found')
+        return
+      }
+      if (!this.authenticateBrowserRequest(req)) {
+        this.flagAbuse(ip, '未授权资源访问')
+        this.sendText(res, 401, 'Unauthorized')
+        return
+      }
+      if (this.tryServeStaticAsset(req, res, url.pathname)) {
+        return
+      }
+      this.sendText(res, 404, 'Not found')
       return
     }
     this.sendText(res, 404, 'Not found')
@@ -607,12 +732,34 @@ export class RemoteGatewayService {
     const deviceId = raw.slice(0, dot)
     const token = raw.slice(dot + 1)
     if (!deviceId || !token) return null
-    const verified = this.auth.verifyDevice(deviceId, token, clientAddress(req))
+    const verified = this.auth.verifyDevice(
+      deviceId,
+      token,
+      clientAddress(req),
+      String(req.headers['user-agent'] || ''),
+    )
     if (!verified.ok) return null
     return { deviceId, deviceName: verified.deviceName }
   }
 
+  private clearWebCookie(res: ServerResponse): void {
+    res.setHeader('Set-Cookie', `${WEB_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=0`)
+  }
+
   private async handleWebLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const ip = clientAddress(req)
+    if (this.auth.isLoginRateLimited(ip)) {
+      this.flagAbuse(ip, '登录尝试过于频繁')
+      this.auth.addAudit({
+        deviceId: '',
+        sessionId: 'web',
+        kind: 'login_failed',
+        channel: '',
+        summary: `配对登录被限流 来自 ${ip}`,
+      })
+      this.sendJson(res, 200, { success: false, error: REMOTE_ERR.TOO_MANY_ATTEMPTS })
+      return
+    }
     let code = ''
     try {
       const raw = await this.readBody(req, 4096)
@@ -621,16 +768,25 @@ export class RemoteGatewayService {
     } catch {
       code = ''
     }
-    const check = this.auth.verifyPairCode(code)
+    const check = this.auth.verifyPairCode(code, ip)
     if (!check.ok) {
+      this.auth.recordLoginFailure(ip)
+      this.flagAbuse(ip, '配对登录失败')
+      this.auth.addAudit({
+        deviceId: '',
+        sessionId: 'web',
+        kind: 'login_failed',
+        channel: '',
+        summary: `配对登录失败 (${check.error}) 来自 ${ip}`,
+      })
       this.sendJson(res, 200, { success: false, error: check.error })
       return
     }
-    const ip = clientAddress(req)
-    const issued = this.auth.issueDevice('网页浏览器', ip)
+    this.auth.clearLoginFailures(ip)
+    const issued = this.auth.issueDevice('网页浏览器', ip, String(req.headers['user-agent'] || ''))
     res.setHeader(
       'Set-Cookie',
-      `${WEB_COOKIE_NAME}=${issued.id}.${issued.token}; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=${WEB_SESSION_TTL_S}`,
+      `${WEB_COOKIE_NAME}=${issued.id}.${issued.token}; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=${REMOTE_DEVICE_COOKIE_MAX_AGE_S}`,
     )
     this.auth.addAudit({
       deviceId: issued.id,
@@ -648,7 +804,7 @@ export class RemoteGatewayService {
       this.auth.revokeDevice(webAuth.deviceId)
       this.disconnectDevice(webAuth.deviceId)
     }
-    res.setHeader('Set-Cookie', `${WEB_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=0`)
+    this.clearWebCookie(res)
     this.sendJson(res, 200, { success: true })
   }
 
@@ -715,7 +871,17 @@ export class RemoteGatewayService {
     return true
   }
 
-  private handleBlobRoute(req: IncomingMessage, res: ServerResponse, url: URL): void {
+  private handleBlobRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    auth: { deviceId: string },
+  ): void {
+    const method = String(req.method || 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'HEAD') {
+      this.sendText(res, 405, 'Method Not Allowed')
+      return
+    }
     if (url.pathname.startsWith('/api/blob/attachment/')) {
       const name = decodeURIComponent(url.pathname.slice('/api/blob/attachment/'.length))
       if (!ATTACHMENT_NAME_RE.test(name)) {
@@ -728,25 +894,97 @@ export class RemoteGatewayService {
     }
     if (url.pathname === '/api/blob/file') {
       const rawPath = url.searchParams.get('path') || ''
-      if (!rawPath || rawPath.includes('\0')) {
+      if (!rawPath || rawPath.includes('\0') || !path.isAbsolute(rawPath)) {
         this.sendText(res, 400, 'Bad request')
         return
       }
       let realPath = ''
+      let stat: fs.Stats
       try {
         realPath = fs.realpathSync.native(rawPath)
-        if (!fs.statSync(realPath).isFile()) {
-          this.sendText(res, 404, 'Not found')
-          return
-        }
+        stat = fs.statSync(realPath)
       } catch {
         this.sendText(res, 404, 'Not found')
         return
       }
-      this.serveFile(req, res, realPath)
+      if (!stat.isFile()) {
+        this.sendText(res, 404, 'Not found')
+        return
+      }
+      if (isRestrictedHostPath(realPath, PathService.getInstance().getDataDir())) {
+        this.sendText(res, 403, 'Forbidden')
+        return
+      }
+      const download = url.searchParams.get('download') === '1'
+      if (download) {
+        this.auth.addAudit({
+          deviceId: auth.deviceId,
+          sessionId: 'web',
+          kind: 'download',
+          channel: 'blob:file',
+          summary: `${path.basename(realPath)} (${stat.size} bytes)`,
+        })
+      }
+      this.serveFile(req, res, realPath, download ? { attachmentName: path.basename(realPath) } : undefined)
       return
     }
     this.sendText(res, 404, 'Not found')
+  }
+
+  /** 浏览器批量下载宿主机文件/文件夹（zip 打包，大小与数量受限） */
+  private async handleHostZipDownload(
+    req: IncomingMessage,
+    res: ServerResponse,
+    auth: { deviceId: string },
+  ): Promise<void> {
+    if (this.activeZipJobs >= MAX_CONCURRENT_ZIP_JOBS) {
+      this.sendJson(res, 429, { success: false, error: 'BUSY' })
+      return
+    }
+    let paths: string[] = []
+    try {
+      const raw = await this.readBody(req, MAX_ZIP_REQUEST_BYTES)
+      const parsed = JSON.parse(raw.toString('utf8'))
+      paths = Array.isArray(parsed?.paths)
+        ? parsed.paths.filter((item: unknown): item is string => typeof item === 'string' && item.length > 0)
+        : []
+    } catch {
+      paths = []
+    }
+    if (paths.length === 0) {
+      this.sendJson(res, 400, { success: false, error: 'INVALID_PATHS' })
+      return
+    }
+    this.activeZipJobs += 1
+    try {
+      const result = createHostFilesZip(paths, PathService.getInstance().getDataDir())
+      if (!result.ok) {
+        this.sendJson(res, result.status, { success: false, error: result.error })
+        return
+      }
+      this.auth.addAudit({
+        deviceId: auth.deviceId,
+        sessionId: 'web',
+        kind: 'download',
+        channel: 'blob:zip',
+        summary: `${result.fileName} (${result.fileCount} files, ${result.buffer.length} bytes)`,
+      })
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Length': String(result.buffer.length),
+        'Content-Disposition': buildContentDisposition(result.fileName),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Referrer-Policy': 'no-referrer',
+      })
+      res.end(result.buffer)
+    } catch (err: any) {
+      logger.warn('宿主机文件压缩下载失败:', err?.message || err)
+      this.sendJson(res, 500, { success: false, error: 'ZIP_FAILED' })
+    } finally {
+      this.activeZipJobs -= 1
+    }
   }
 
   /** 浏览器插件资源：/api/plugin/<id>/<rel> → plugin://<id>/<rel> */
@@ -853,26 +1091,46 @@ export class RemoteGatewayService {
     }
   }
 
-  private serveFile(req: IncomingMessage, res: ServerResponse, filePath: string): void {
+  private serveFile(
+    req: IncomingMessage,
+    res: ServerResponse,
+    filePath: string,
+    options?: { attachmentName?: string },
+  ): void {
     try {
       const stat = fs.statSync(filePath)
       if (!stat.isFile()) {
         this.sendText(res, 404, 'Not found')
         return
       }
-      const contentType = mimeOf(filePath)
+      const isHead = String(req.method || 'GET').toUpperCase() === 'HEAD'
+      const contentType = options?.attachmentName ? 'application/octet-stream' : mimeOf(filePath)
+      const baseHeaders: Record<string, string> = {
+        'Content-Type': contentType,
+        'X-Content-Type-Options': 'nosniff',
+        // 宿主机文件与应用同源：禁止脚本执行，避免 HTML/SVG 文件造成存储型 XSS
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Referrer-Policy': 'no-referrer',
+        'Cache-Control': 'no-store',
+      }
+      if (options?.attachmentName) {
+        baseHeaders['Content-Disposition'] = buildContentDisposition(options.attachmentName)
+      }
       const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''))
       if (rangeMatch && stat.size > 0) {
         const start = rangeMatch[1] ? parseInt(rangeMatch[1], 10) : 0
         const end = rangeMatch[2] ? Math.min(parseInt(rangeMatch[2], 10), stat.size - 1) : stat.size - 1
         if (Number.isFinite(start) && start >= 0 && start <= end) {
           res.writeHead(206, {
-            'Content-Type': contentType,
+            ...baseHeaders,
             'Content-Length': String(end - start + 1),
             'Content-Range': `bytes ${start}-${end}/${stat.size}`,
             'Accept-Ranges': 'bytes',
-            'Cache-Control': 'no-store',
           })
+          if (isHead) {
+            res.end()
+            return
+          }
           fs.createReadStream(filePath, { start, end }).pipe(res)
           return
         }
@@ -881,11 +1139,14 @@ export class RemoteGatewayService {
         return
       }
       res.writeHead(200, {
-        'Content-Type': contentType,
+        ...baseHeaders,
         'Content-Length': String(stat.size),
         'Accept-Ranges': 'bytes',
-        'Cache-Control': 'no-store',
       })
+      if (isHead) {
+        res.end()
+        return
+      }
       fs.createReadStream(filePath).pipe(res)
     } catch {
       this.sendText(res, 404, 'Not found')
@@ -914,6 +1175,7 @@ export class RemoteGatewayService {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Length': String(buf.length),
       'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'X-Frame-Options': 'DENY',

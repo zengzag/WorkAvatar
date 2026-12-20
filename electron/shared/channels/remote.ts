@@ -3,8 +3,12 @@ export const REMOTE_CHANNELS = {
   REMOTE_GET_STATUS: 'remote:get-status',
   REMOTE_SET_ENABLED: 'remote:set-enabled',
   REMOTE_GENERATE_PAIRING: 'remote:generate-pairing',
+  REMOTE_SET_FIXED_PAIR_CODE: 'remote:set-fixed-pair-code',
+  REMOTE_CLEAR_FIXED_PAIR_CODE: 'remote:clear-fixed-pair-code',
   REMOTE_LIST_DEVICES: 'remote:list-devices',
   REMOTE_REVOKE_DEVICE: 'remote:revoke-device',
+  REMOTE_DELETE_DEVICE: 'remote:delete-device',
+  REMOTE_REVOKE_ALL_DEVICES: 'remote:revoke-all-devices',
   REMOTE_DISCONNECT_ALL: 'remote:disconnect-all',
   REMOTE_LIST_AUDIT: 'remote:list-audit',
   REMOTE_GET_POLICY: 'remote:get-policy',
@@ -41,6 +45,8 @@ export interface RemoteStatus {
   addresses: string[]
   fingerprint: string
   pairing: RemotePairingInfo | null
+  /** 是否已设置固定配对码（启用后以固定配对码登录，不再生成一次性配对码） */
+  fixedPairCodeSet: boolean
   sessions: RemoteSessionSummary[]
   policy: RemotePolicy
   error?: string
@@ -58,6 +64,10 @@ export interface RemoteDeviceInfo {
   lastSeenAt: number | null
   lastIp: string
   revokedAt: number | null
+  /** 设备登录凭证过期时间（unix 秒） */
+  expiresAt: number | null
+  /** 配对时的浏览器 User-Agent，用于识别设备 */
+  userAgent: string
 }
 
 export interface RemoteAuditEntry {
