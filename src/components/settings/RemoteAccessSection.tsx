@@ -1,23 +1,31 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import {
   App,
   Button,
   Input,
   InputNumber,
   Popconfirm,
-  Space,
   Switch,
   Tag,
   Tooltip,
-  Typography,
-  theme,
 } from 'antd'
 import {
+  ApiOutlined,
+  ClockCircleOutlined,
   DisconnectOutlined,
   DownOutlined,
+  FileTextOutlined,
+  GlobalOutlined,
+  InfoCircleOutlined,
+  KeyOutlined,
+  LaptopOutlined,
+  LinkOutlined,
+  LockOutlined,
   ReloadOutlined,
   RightOutlined,
+  SafetyCertificateOutlined,
   WarningOutlined,
+  WifiOutlined,
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import type {
@@ -27,8 +35,6 @@ import type {
 } from '../../../electron/shared/ipc-channels'
 import { REMOTE_DEFAULT_PORT, REMOTE_WEB_HOME_PATH } from '../../../electron/shared/remote/protocol'
 import { validateFixedPairCode } from '../../../electron/shared/remote/fixed-pair-code'
-
-const { Title, Text } = Typography
 
 const POLL_INTERVAL_MS = 3000
 
@@ -51,7 +57,6 @@ function formatCountdown(expiresAt: number, now: number): string {
 const RemoteAccessSection: React.FC = () => {
   const { t } = useTranslation()
   const { message } = App.useApp()
-  const { token } = theme.useToken()
   const isBrowserRuntime = window.electronAPI.remote?.isBrowser === true
 
   const [status, setStatus] = useState<RemoteStatus | null>(null)
@@ -217,19 +222,13 @@ const RemoteAccessSection: React.FC = () => {
     }
   }, [message, refresh, t])
 
-  const cardStyle = useMemo<React.CSSProperties>(() => ({
-    border: `1px solid ${token.colorBorderSecondary}`,
-    borderRadius: token.borderRadiusLG,
-    padding: token.padding,
-    background: token.colorFillQuaternary,
-  }), [token])
-
   // 浏览器端不提供本机的远程访问配置与连接管理
   if (isBrowserRuntime) return null
 
   const pairingValid = status?.pairing && status.pairing.expiresAt > now
-  const busySession = status?.sessions?.length || 0
-  const onlineDeviceIds = new Set((status?.sessions || []).map((s) => s.deviceId))
+  const sessions = status?.sessions || []
+  const busySession = sessions.length
+  const onlineDeviceIds = new Set(sessions.map((s) => s.deviceId))
   const isDeviceExpired = (d: RemoteDeviceInfo) => !d.revokedAt && !!d.expiresAt && d.expiresAt * 1000 <= now
   const activeDeviceCount = devices.filter((d) => !d.revokedAt && !isDeviceExpired(d)).length
   const sortedDevices = [...devices].sort((a, b) => {
@@ -240,340 +239,382 @@ const RemoteAccessSection: React.FC = () => {
     return rank(a) - rank(b)
   })
 
+  const hintTip = (title: string, testId: string) => (
+    <Tooltip title={title} placement="top" styles={{ container: { maxWidth: 360 } }}>
+      <InfoCircleOutlined data-testid={testId} className="wa-remote-hint-icon" />
+    </Tooltip>
+  )
+
   return (
-    <div>
-      <Title level={5} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        {t('settings.remoteAccess.title')}
-        <Tooltip
-          placement="right"
-          styles={{ container: { maxWidth: 360 } }}
-          title={
-            <div>
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>{t('settings.remoteAccess.securityNotice')}</div>
-              <div>{t('settings.remoteAccess.securityNoticeDesc')}</div>
-            </div>
-          }
-        >
-          <WarningOutlined
-            data-testid="remote-access-security-tip"
-            style={{ color: token.colorWarning, fontSize: 14, cursor: 'help' }}
-          />
-        </Tooltip>
-      </Title>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {/* ===== 本机：允许远程访问 ===== */}
-        <div style={cardStyle}>
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <Text strong>{t('settings.remoteAccess.allowRemoteTitle')}</Text>
-                <br />
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  {t('settings.remoteAccess.allowRemoteDesc')}
-                </Text>
-              </div>
-              <Switch
-                checked={!!status?.enabled}
-                loading={toggling}
-                onChange={handleToggle}
-                data-testid="remote-access-enable"
-              />
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Text type="secondary" style={{ fontSize: 12 }}>{t('settings.remoteAccess.port')}</Text>
-              <InputNumber
-                min={1024}
-                max={65535}
-                value={port}
-                onChange={(v) => setPort(typeof v === 'number' ? v : REMOTE_DEFAULT_PORT)}
-                style={{ width: 110 }}
-                data-testid="remote-access-port"
-              />
-              <Button size="small" onClick={handleApplyPort} data-testid="remote-access-apply-port">
-                {t('settings.remoteAccess.applyPort')}
-              </Button>
-              {status?.running ? (
-                <Tag color="success">{t('settings.remoteAccess.running')}</Tag>
-              ) : (
-                <Tag>{t('settings.remoteAccess.stopped')}</Tag>
-              )}
-              {status?.error && <Text type="danger" style={{ fontSize: 12 }}>{status.error}</Text>}
-            </div>
-
-            {status?.running && (
-              <>
-                <div>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{t('settings.remoteAccess.webUrls')}</Text>
-                  <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {((status.addresses || []).length > 0 ? status.addresses : ['127.0.0.1']).map((ip) => (
-                      <Tag key={`web-${ip}`} color="processing" style={{ fontFamily: 'var(--font-mono, monospace)' }} data-testid="remote-access-web-url">
-                        https://{ip}:{status.port}{REMOTE_WEB_HOME_PATH}
-                      </Tag>
-                    ))}
-                  </div>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{t('settings.remoteAccess.webHint')}</Text>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+    <div className="wa-remote">
+      <header className="wa-remote-hero">
+        <div className="wa-remote-hero-main">
+          <span className="wa-remote-hero-icon"><WifiOutlined /></span>
+          <div className="wa-remote-hero-text">
+            <div className="wa-remote-hero-title">
+              {t('settings.remoteAccess.title')}
+              <Tooltip
+                placement="right"
+                styles={{ container: { maxWidth: 360 } }}
+                title={
                   <div>
-                    <Text type="secondary" style={{ fontSize: 12 }}>{t('settings.remoteAccess.pairCode')}</Text>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-                      {status.fixedPairCodeSet ? (
-                        <>
-                          <Tag color="success" data-testid="remote-access-fixed-code-enabled">
-                            {t('settings.remoteAccess.fixedCodeSet')}
-                          </Tag>
-                          <Text type="secondary" style={{ fontSize: 12 }}>
-                            {t('settings.remoteAccess.fixedCodeEnabledHint')}
-                          </Text>
-                        </>
-                      ) : pairingValid ? (
-                        <>
-                          <Text strong style={{ fontSize: 22, letterSpacing: 4, fontFamily: 'var(--font-mono, monospace)' }} data-testid="remote-access-pair-code">
-                            {status!.pairing!.code}
-                          </Text>
-                          <Text type="secondary" style={{ fontSize: 12 }}>
-                            {t('settings.remoteAccess.pairCodeTtl', { ttl: formatCountdown(status!.pairing!.expiresAt, now) })}
-                          </Text>
-                          <Button size="small" icon={<ReloadOutlined />} onClick={handleGeneratePairing} data-testid="remote-access-generate-pairing">
-                            {t('settings.remoteAccess.generatePairCode')}
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          <Text type="secondary">{t('settings.remoteAccess.pairCodeExpired')}</Text>
-                          <Button size="small" icon={<ReloadOutlined />} onClick={handleGeneratePairing} data-testid="remote-access-generate-pairing">
-                            {t('settings.remoteAccess.generatePairCode')}
-                          </Button>
-                        </>
-                      )}
-                    </div>
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>{t('settings.remoteAccess.securityNotice')}</div>
+                    <div>{t('settings.remoteAccess.securityNoticeDesc')}</div>
                   </div>
-                </div>
-
-                <div>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{t('settings.remoteAccess.fixedCodeLabel')}</Text>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-                    <Input.Password
-                      value={fixedCodeInput}
-                      onChange={(e) => setFixedCodeInput(e.target.value)}
-                      placeholder={t('settings.remoteAccess.fixedCodePlaceholder')}
-                      maxLength={15}
-                      style={{ width: 280 }}
-                      data-testid="remote-access-fixed-code"
-                    />
-                    <Button
-                      size="small"
-                      onClick={handleSaveFixedCode}
-                      loading={fixedCodeSaving}
-                      data-testid="remote-access-save-fixed-code"
-                    >
-                      {status.fixedPairCodeSet
-                        ? t('settings.remoteAccess.fixedCodeUpdate')
-                        : t('settings.remoteAccess.fixedCodeSave')}
-                    </Button>
-                    {status.fixedPairCodeSet && (
-                      <Popconfirm
-                        title={t('settings.remoteAccess.fixedCodeClearConfirm')}
-                        onConfirm={handleClearFixedCode}
-                      >
-                        <Button size="small" danger data-testid="remote-access-clear-fixed-code">
-                          {t('settings.remoteAccess.fixedCodeClear')}
-                        </Button>
-                      </Popconfirm>
-                    )}
-                  </div>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{t('settings.remoteAccess.fixedCodeHint')}</Text>
-                </div>
-              </>
-            )}
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <Text strong>{t('settings.remoteAccess.strictMode')}</Text>
-                <br />
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  {t('settings.remoteAccess.strictModeDesc')}
-                </Text>
-              </div>
-              <Switch
-                checked={status?.policy?.strict !== false}
-                onChange={handlePolicyToggle}
-                data-testid="remote-access-strict-mode"
-              />
+                }
+              >
+                <WarningOutlined data-testid="remote-access-security-tip" className="wa-remote-warn" />
+              </Tooltip>
             </div>
-          </Space>
+            <div className="wa-remote-hero-sub">{t('settings.remoteAccess.headerSubtitle')}</div>
+          </div>
+        </div>
+        <span className={`wa-remote-status${status?.running ? ' is-running' : ''}`}>
+          <span className="wa-remote-status-dot" />
+          {status?.running ? t('settings.remoteAccess.running') : t('settings.remoteAccess.stopped')}
+        </span>
+      </header>
+
+      {/* 本机服务 */}
+      <section className="wa-remote-card">
+        <div className="wa-remote-switch-row">
+          <div className="wa-remote-switch-text">
+            <span className="wa-remote-switch-title">
+              {t('settings.remoteAccess.allowRemoteTitle')}
+              {hintTip(t('settings.remoteAccess.allowRemoteDesc'), 'remote-access-allow-tip')}
+            </span>
+          </div>
+          <Switch
+            checked={!!status?.enabled}
+            loading={toggling}
+            onChange={handleToggle}
+            data-testid="remote-access-enable"
+          />
         </div>
 
-        {/* ===== 已连接会话 ===== */}
-        <div style={cardStyle}>
-          <Space direction="vertical" size={8} style={{ width: '100%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text strong>{t('settings.remoteAccess.activeSessions', { count: busySession })}</Text>
-              <Button
-                size="small"
-                danger
-                icon={<DisconnectOutlined />}
-                disabled={busySession === 0}
-                onClick={handleDisconnectAll}
-                data-testid="remote-access-disconnect-all"
-              >
-                {t('settings.remoteAccess.disconnectAll')}
+        <div className="wa-remote-strip">
+          <span className="wa-remote-field-label">{t('settings.remoteAccess.port')}</span>
+          <InputNumber
+            min={1024}
+            max={65535}
+            value={port}
+            onChange={(v) => setPort(typeof v === 'number' ? v : REMOTE_DEFAULT_PORT)}
+            style={{ width: 110 }}
+            data-testid="remote-access-port"
+          />
+          <Button onClick={handleApplyPort} data-testid="remote-access-apply-port">
+            {t('settings.remoteAccess.applyPort')}
+          </Button>
+          {status?.error && <span className="wa-remote-error">{status.error}</span>}
+        </div>
+
+        <div className="wa-remote-strict">
+          <span className="wa-remote-strict-icon"><SafetyCertificateOutlined /></span>
+          <div className="wa-remote-strict-text">
+            <span className="wa-remote-switch-title">
+              {t('settings.remoteAccess.strictMode')}
+              {hintTip(t('settings.remoteAccess.strictModeDesc'), 'remote-access-strict-tip')}
+            </span>
+          </div>
+          <Switch
+            checked={status?.policy?.strict !== false}
+            onChange={handlePolicyToggle}
+            data-testid="remote-access-strict-mode"
+          />
+        </div>
+      </section>
+
+      {/* 连接与配对：服务运行时展示 */}
+      {status?.running && (
+        <section className="wa-remote-card">
+          <div className="wa-remote-card-head">
+            <div className="wa-remote-card-title">
+              <span className="wa-remote-card-icon"><LinkOutlined /></span>
+              <span>{t('settings.remoteAccess.connectionTitle')}</span>
+            </div>
+          </div>
+
+          <div className="wa-remote-panels">
+            <div className="wa-remote-panel">
+              <div className="wa-remote-panel-head">
+                <span className="wa-remote-panel-label">
+                  <GlobalOutlined />
+                  {t('settings.remoteAccess.webUrls')}
+                </span>
+                {hintTip(t('settings.remoteAccess.webHint'), 'remote-access-web-hint-tip')}
+              </div>
+              <div className="wa-remote-urls">
+                {((status.addresses || []).length > 0 ? status.addresses : ['127.0.0.1']).map((ip) => (
+                  <div key={`web-${ip}`} className="wa-remote-url" data-testid="remote-access-web-url">
+                    <LinkOutlined />
+                    <span>https://{ip}:{status.port}{REMOTE_WEB_HOME_PATH}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="wa-remote-pair">
+              <div className="wa-remote-pair-main">
+                <span className="wa-remote-panel-label">
+                  <KeyOutlined />
+                  {t('settings.remoteAccess.pairCode')}
+                </span>
+                <div className="wa-remote-pair-row">
+                  {pairingValid ? (
+                    <>
+                      <span className="wa-remote-pair-code" data-testid="remote-access-pair-code">
+                        {status!.pairing!.code}
+                      </span>
+                      <span className="wa-remote-pair-ttl">
+                        <ClockCircleOutlined />
+                        {t('settings.remoteAccess.pairCodeTtl', { ttl: formatCountdown(status!.pairing!.expiresAt, now) })}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="wa-remote-pair-expired">{t('settings.remoteAccess.pairCodeExpired')}</span>
+                  )}
+                </div>
+              </div>
+              <Button icon={<ReloadOutlined />} onClick={handleGeneratePairing} data-testid="remote-access-generate-pairing">
+                {t('settings.remoteAccess.generatePairCode')}
               </Button>
             </div>
-            {(status?.sessions || []).length === 0 ? (
-              <Text type="secondary" style={{ fontSize: 12 }}>{t('settings.remoteAccess.noSessions')}</Text>
-            ) : (
-              (status!.sessions || []).map((s) => (
-                <div key={s.sessionId} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Tag color="processing">{s.deviceName}</Tag>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{s.address}</Text>
-                  {s.appVersion && <Text type="secondary" style={{ fontSize: 12 }}>v{s.appVersion}</Text>}
-                  <Text type="secondary" style={{ fontSize: 12 }}>{formatDateTime(s.connectedAt)}</Text>
-                </div>
-              ))
-            )}
-          </Space>
-        </div>
 
-        {/* ===== 已登录设备（登录凭证，可折叠） ===== */}
-        <div style={cardStyle}>
-          <Space direction="vertical" size={8} style={{ width: '100%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <Text strong>{t('settings.remoteAccess.pairedDevices', { count: devices.length })}</Text>
-              <Space size={8}>
-                <Button
-                  size="small"
-                  type="text"
-                  icon={devicesExpanded ? <DownOutlined /> : <RightOutlined />}
-                  onClick={() => setDevicesExpanded((v) => !v)}
-                  data-testid="remote-access-toggle-devices"
-                >
-                  {devicesExpanded ? t('settings.remoteAccess.devicesCollapse') : t('settings.remoteAccess.devicesExpand')}
-                </Button>
-                <Popconfirm
-                  title={t('settings.remoteAccess.revokeAllConfirm')}
-                  onConfirm={handleRevokeAllDevices}
-                >
-                  <Button
-                    size="small"
-                    danger
-                    disabled={activeDeviceCount === 0}
-                    data-testid="remote-access-revoke-all"
-                  >
-                    {t('settings.remoteAccess.revokeAll')}
-                  </Button>
-                </Popconfirm>
-              </Space>
-            </div>
-            {devicesExpanded && (
-              <>
-                <Text type="secondary" style={{ fontSize: 12 }}>{t('settings.remoteAccess.devicesHint')}</Text>
-                {devices.length === 0 ? (
-                  <Text type="secondary" style={{ fontSize: 12 }}>{t('settings.remoteAccess.noDevices')}</Text>
-                ) : (
-                  <div data-testid="remote-access-device-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {sortedDevices.map((d) => {
-                      const expired = isDeviceExpired(d)
-                      const online = !d.revokedAt && !expired && onlineDeviceIds.has(d.id)
-                      return (
-                        <div key={d.id} style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <Tooltip title={d.userAgent || undefined}>
-                              <Tag>{d.name}</Tag>
-                            </Tooltip>
-                            {d.revokedAt ? (
-                              <Tag color="default">{t('settings.remoteAccess.revoked')}</Tag>
-                            ) : expired ? (
-                              <Tag color="default">{t('settings.remoteAccess.expired')}</Tag>
-                            ) : (
-                              <Tag color="success">{t('settings.remoteAccess.active')}</Tag>
-                            )}
-                            {online && <Tag color="processing">{t('settings.remoteAccess.online')}</Tag>}
-                            <Text type="secondary" style={{ fontSize: 12 }}>{d.lastIp || '-'}</Text>
-                            <Text type="secondary" style={{ fontSize: 12 }}>
-                              {t('settings.remoteAccess.lastSeen')}: {formatDateTime(d.lastSeenAt)}
-                            </Text>
-                            {d.expiresAt && (
-                              <Text type="secondary" style={{ fontSize: 12 }}>
-                                {t('settings.remoteAccess.credentialExpires')}: {formatDateTime(d.expiresAt)}
-                              </Text>
-                            )}
-                          </div>
-                          <Space size={6}>
-                            {!d.revokedAt && !expired && (
-                              <Popconfirm
-                                title={t('settings.remoteAccess.revokeConfirm')}
-                                onConfirm={() => handleRevokeDevice(d.id)}
-                              >
-                                <Button size="small" danger data-testid={`remote-access-revoke-${d.id}`}>
-                                  {t('settings.remoteAccess.revoke')}
-                                </Button>
-                              </Popconfirm>
-                            )}
-                            <Popconfirm
-                              title={d.revokedAt || expired
-                                ? t('settings.remoteAccess.deleteConfirm')
-                                : t('settings.remoteAccess.deleteActiveConfirm')}
-                              onConfirm={() => handleDeleteDevice(d.id)}
-                            >
-                              <Button size="small" danger data-testid={`remote-access-delete-${d.id}`}>
-                                {t('settings.remoteAccess.delete')}
-                              </Button>
-                            </Popconfirm>
-                          </Space>
-                        </div>
-                      )
-                    })}
-                  </div>
+            <div className="wa-remote-panel">
+              <div className="wa-remote-panel-head">
+                <span className="wa-remote-panel-label">
+                  <LockOutlined />
+                  {t('settings.remoteAccess.fixedCodeLabel')}
+                </span>
+                {hintTip(t('settings.remoteAccess.fixedCodeHint'), 'remote-access-fixed-code-tip')}
+                {status.fixedPairCodeSet && (
+                  <Tooltip title={t('settings.remoteAccess.fixedCodeEnabledHint')} placement="top">
+                    <Tag color="success" style={{ marginInlineEnd: 0 }} data-testid="remote-access-fixed-code-enabled">
+                      {t('settings.remoteAccess.fixedCodeSet')}
+                    </Tag>
+                  </Tooltip>
                 )}
-              </>
-            )}
-          </Space>
-        </div>
-
-        {/* ===== 审计日志（默认折叠） ===== */}
-        {audit.length > 0 && (
-          <div style={cardStyle}>
-            <Space direction="vertical" size={8} style={{ width: '100%' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <Text strong>{t('settings.remoteAccess.auditTitle', { count: audit.length })}</Text>
-                <Button
-                  size="small"
-                  type="text"
-                  icon={auditExpanded ? <DownOutlined /> : <RightOutlined />}
-                  onClick={() => setAuditExpanded((v) => !v)}
-                  data-testid="remote-access-toggle-audit"
-                >
-                  {auditExpanded ? t('settings.remoteAccess.auditCollapse') : t('settings.remoteAccess.auditExpand')}
-                </Button>
               </div>
-              {auditExpanded && (
-                <div style={{ maxHeight: 220, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {audit.map((a) => (
-                    <div key={a.id} style={{ fontSize: 12, display: 'flex', gap: 8, alignItems: 'baseline' }}>
-                      <Text type="secondary" style={{ fontSize: 12, flexShrink: 0 }}>{formatDateTime(a.createdAt)}</Text>
-                      <Tag
-                        color={a.kind === 'denied' || a.kind === 'login_failed' || a.kind === 'blocked' ? 'error' : a.kind === 'connect' ? 'success' : a.kind === 'disconnect' ? 'default' : 'processing'}
-                        style={{ marginInlineEnd: 0 }}
-                      >
-                        {a.kind}
-                      </Tag>
-                      <Text style={{ fontSize: 12 }}>{a.channel || a.summary}</Text>
-                      {a.channel && a.summary && (
-                        <Text type="secondary" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 }}>
-                          {a.summary}
-                        </Text>
-                      )}
-                    </div>
-                  ))}
+              <div className="wa-remote-fixed-row">
+                <Input.Password
+                  value={fixedCodeInput}
+                  onChange={(e) => setFixedCodeInput(e.target.value)}
+                  placeholder={t('settings.remoteAccess.fixedCodePlaceholder')}
+                  maxLength={15}
+                  style={{ width: 280 }}
+                  data-testid="remote-access-fixed-code"
+                />
+                <Button
+                  onClick={handleSaveFixedCode}
+                  loading={fixedCodeSaving}
+                  data-testid="remote-access-save-fixed-code"
+                >
+                  {status.fixedPairCodeSet
+                    ? t('settings.remoteAccess.fixedCodeUpdate')
+                    : t('settings.remoteAccess.fixedCodeSave')}
+                </Button>
+                {status.fixedPairCodeSet && (
+                  <Popconfirm
+                    title={t('settings.remoteAccess.fixedCodeClearConfirm')}
+                    onConfirm={handleClearFixedCode}
+                  >
+                    <Button danger data-testid="remote-access-clear-fixed-code">
+                      {t('settings.remoteAccess.fixedCodeClear')}
+                    </Button>
+                  </Popconfirm>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 当前远程连接 */}
+      <section className="wa-remote-card">
+        <div className="wa-remote-card-head">
+          <div className="wa-remote-card-title">
+            <span className="wa-remote-card-icon"><ApiOutlined /></span>
+            <span>{t('settings.remoteAccess.activeSessions', { count: busySession })}</span>
+          </div>
+          <Button
+            danger
+            icon={<DisconnectOutlined />}
+            disabled={busySession === 0}
+            onClick={handleDisconnectAll}
+            data-testid="remote-access-disconnect-all"
+          >
+            {t('settings.remoteAccess.disconnectAll')}
+          </Button>
+        </div>
+        {sessions.length === 0 ? (
+          <div className="wa-remote-empty">
+            <DisconnectOutlined />
+            <span>{t('settings.remoteAccess.noSessions')}</span>
+          </div>
+        ) : (
+          <div className="wa-remote-list">
+            {sessions.map((s) => (
+              <div key={s.sessionId} className="wa-remote-row">
+                <span className="wa-remote-row-icon"><ApiOutlined /></span>
+                <div className="wa-remote-row-main">
+                  <div className="wa-remote-row-title">
+                    <span className="wa-remote-live-dot" />
+                    <span className="wa-remote-device-name">{s.deviceName}</span>
+                  </div>
+                  <div className="wa-remote-row-meta">
+                    <span>{s.address}</span>
+                    {s.appVersion && <span>{/^\d/.test(s.appVersion) ? `v${s.appVersion}` : s.appVersion}</span>}
+                    <span>{formatDateTime(s.connectedAt)}</span>
+                  </div>
                 </div>
-              )}
-            </Space>
+              </div>
+            ))}
           </div>
         )}
-      </div>
+      </section>
+
+      {/* 已登录设备 */}
+      <section className="wa-remote-card">
+        <div className="wa-remote-card-head">
+          <div className="wa-remote-card-title">
+            <span className="wa-remote-card-icon"><LaptopOutlined /></span>
+            <span>{t('settings.remoteAccess.pairedDevices', { count: devices.length })}</span>
+            {hintTip(t('settings.remoteAccess.devicesHint'), 'remote-access-devices-tip')}
+          </div>
+          <div className="wa-remote-head-actions">
+            <Button
+              type="text"
+              icon={devicesExpanded ? <DownOutlined /> : <RightOutlined />}
+              onClick={() => setDevicesExpanded((v) => !v)}
+              data-testid="remote-access-toggle-devices"
+            >
+              {devicesExpanded ? t('settings.remoteAccess.devicesCollapse') : t('settings.remoteAccess.devicesExpand')}
+            </Button>
+            <Popconfirm
+              title={t('settings.remoteAccess.revokeAllConfirm')}
+              onConfirm={handleRevokeAllDevices}
+            >
+              <Button
+                danger
+                disabled={activeDeviceCount === 0}
+                data-testid="remote-access-revoke-all"
+              >
+                {t('settings.remoteAccess.revokeAll')}
+              </Button>
+            </Popconfirm>
+          </div>
+        </div>
+        {devicesExpanded && (
+          devices.length === 0 ? (
+            <div className="wa-remote-empty">
+              <LaptopOutlined />
+              <span>{t('settings.remoteAccess.noDevices')}</span>
+            </div>
+          ) : (
+            <div className="wa-remote-list" data-testid="remote-access-device-list">
+              {sortedDevices.map((d) => {
+                const expired = isDeviceExpired(d)
+                const online = !d.revokedAt && !expired && onlineDeviceIds.has(d.id)
+                const inactive = !!d.revokedAt || expired
+                return (
+                  <div key={d.id} className={`wa-remote-row${inactive ? ' is-muted' : ''}`}>
+                    <span className="wa-remote-row-icon"><LaptopOutlined /></span>
+                    <div className="wa-remote-row-main">
+                      <div className="wa-remote-row-title">
+                        <Tooltip title={d.userAgent || undefined}>
+                          <span className="wa-remote-device-name">{d.name}</span>
+                        </Tooltip>
+                        {d.revokedAt ? (
+                          <Tag style={{ marginInlineEnd: 0 }}>{t('settings.remoteAccess.revoked')}</Tag>
+                        ) : expired ? (
+                          <Tag style={{ marginInlineEnd: 0 }}>{t('settings.remoteAccess.expired')}</Tag>
+                        ) : (
+                          <Tag color="success" style={{ marginInlineEnd: 0 }}>{t('settings.remoteAccess.active')}</Tag>
+                        )}
+                        {online && (
+                          <Tag color="processing" style={{ marginInlineEnd: 0 }}>{t('settings.remoteAccess.online')}</Tag>
+                        )}
+                      </div>
+                      <div className="wa-remote-row-meta">
+                        <span>{d.lastIp || '-'}</span>
+                        <span>{t('settings.remoteAccess.lastSeen')}: {formatDateTime(d.lastSeenAt)}</span>
+                        {d.expiresAt && (
+                          <span>{t('settings.remoteAccess.credentialExpires')}: {formatDateTime(d.expiresAt)}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="wa-remote-row-actions">
+                      {!d.revokedAt && !expired && (
+                        <Popconfirm
+                          title={t('settings.remoteAccess.revokeConfirm')}
+                          onConfirm={() => handleRevokeDevice(d.id)}
+                        >
+                          <Button size="small" danger data-testid={`remote-access-revoke-${d.id}`}>
+                            {t('settings.remoteAccess.revoke')}
+                          </Button>
+                        </Popconfirm>
+                      )}
+                      <Popconfirm
+                        title={d.revokedAt || expired
+                          ? t('settings.remoteAccess.deleteConfirm')
+                          : t('settings.remoteAccess.deleteActiveConfirm')}
+                        onConfirm={() => handleDeleteDevice(d.id)}
+                      >
+                        <Button size="small" danger data-testid={`remote-access-delete-${d.id}`}>
+                          {t('settings.remoteAccess.delete')}
+                        </Button>
+                      </Popconfirm>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        )}
+      </section>
+
+      {/* 远程操作审计 */}
+      {audit.length > 0 && (
+        <section className="wa-remote-card">
+          <div className="wa-remote-card-head">
+            <div className="wa-remote-card-title">
+              <span className="wa-remote-card-icon"><FileTextOutlined /></span>
+              <span>{t('settings.remoteAccess.auditTitle', { count: audit.length })}</span>
+            </div>
+            <Button
+              type="text"
+              icon={auditExpanded ? <DownOutlined /> : <RightOutlined />}
+              onClick={() => setAuditExpanded((v) => !v)}
+              data-testid="remote-access-toggle-audit"
+            >
+              {auditExpanded ? t('settings.remoteAccess.auditCollapse') : t('settings.remoteAccess.auditExpand')}
+            </Button>
+          </div>
+          {auditExpanded && (
+            <div className="wa-remote-audit">
+              {audit.map((a) => (
+                <div key={a.id} className="wa-remote-audit-row">
+                  <span className="wa-remote-audit-time">{formatDateTime(a.createdAt)}</span>
+                  <Tag
+                    color={a.kind === 'denied' || a.kind === 'login_failed' || a.kind === 'blocked' ? 'error' : a.kind === 'connect' ? 'success' : a.kind === 'disconnect' ? 'default' : 'processing'}
+                    style={{ marginInlineEnd: 0 }}
+                  >
+                    {a.kind}
+                  </Tag>
+                  {a.channel ? (
+                    <>
+                      <span className="wa-remote-audit-channel">{a.channel}</span>
+                      {a.summary && <span className="wa-remote-audit-summary">{a.summary}</span>}
+                    </>
+                  ) : (
+                    <span className="wa-remote-audit-summary">{a.summary}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }

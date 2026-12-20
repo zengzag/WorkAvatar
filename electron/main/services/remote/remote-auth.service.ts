@@ -257,7 +257,7 @@ export class RemoteAuthService {
     }
   }
 
-  /** 设置固定配对码（只存 scrypt 哈希）；设置后不再生成一次性配对码 */
+  /** 设置固定配对码（只存 scrypt 哈希）；可选能力，与一次性配对码并存 */
   setFixedPairCode(code: string): { success: true } | { success: false; error: string } {
     const value = String(code || '')
     if (!validateFixedPairCode(value).ok) {
@@ -266,17 +266,15 @@ export class RemoteAuthService {
     const salt = crypto.randomBytes(16)
     const hash = crypto.scryptSync(value, salt, 32)
     this.setSetting(SETTING_FIXED_PAIR_CODE, `${salt.toString('hex')}:${hash.toString('hex')}`)
-    this.pairing = null
     this.pairFailures = 0
     this.pairLockedUntil = 0
     this.pairIpStates.clear()
     return { success: true }
   }
 
-  /** 清除固定配对码并恢复一次性配对码模式 */
+  /** 清除固定配对码（不影响一次性配对码） */
   clearFixedPairCode(): void {
     this.db.prepare('DELETE FROM settings WHERE key = ?').run(SETTING_FIXED_PAIR_CODE)
-    this.pairing = null
     this.pairFailures = 0
     this.pairLockedUntil = 0
     this.pairIpStates.clear()
@@ -292,9 +290,8 @@ export class RemoteAuthService {
     return { ...this.pairing }
   }
 
-  /** 生成（或返回当前有效的）一次性配对码；启用固定配对码时不再生成 */
+  /** 生成（或返回当前有效的）一次性配对码 */
   ensurePairingCode(): RemotePairingInfo {
-    if (this.hasFixedPairCode()) return { code: '', expiresAt: 0 }
     const now = Date.now()
     if (this.pairing && this.pairing.expiresAt > now) {
       return { ...this.pairing }
@@ -304,12 +301,10 @@ export class RemoteAuthService {
 
   /** 用户在设置页主动点击「生成配对码」：强制换新码并解除配对锁定 */
   generatePairingCode(): RemotePairingInfo {
-    if (this.hasFixedPairCode()) return { code: '', expiresAt: 0 }
     return this.createPairingCode()
   }
 
   getPairingInfo(): RemotePairingInfo | null {
-    if (this.hasFixedPairCode()) return null
     if (!this.pairing) return null
     if (this.pairing.expiresAt <= Date.now()) {
       this.pairing = null
@@ -346,20 +341,14 @@ export class RemoteAuthService {
       return { ok: false, error: REMOTE_ERR.PAIR_LOCKED }
     }
     const fixed = this.hasFixedPairCode()
-    if (!fixed) {
-      if (!this.pairing) {
-        return { ok: false, error: REMOTE_ERR.PAIR_CODE_EXPIRED }
-      }
-      if (this.pairing.expiresAt <= now) {
-        this.pairing = null
-        return { ok: false, error: REMOTE_ERR.PAIR_CODE_EXPIRED }
-      }
+    if (this.pairing && this.pairing.expiresAt <= now) this.pairing = null
+    if (!fixed && !this.pairing) {
+      return { ok: false, error: REMOTE_ERR.PAIR_CODE_EXPIRED }
     }
     const input = String(code || '').trim()
-    const matched = fixed
-      ? this.verifyFixedPairCode(input)
-      : safeEqualHex(sha256Hex(input), sha256Hex(this.pairing!.code))
-    if (!matched) {
+    const fixedMatch = fixed && this.verifyFixedPairCode(input)
+    const pairingMatch = !!this.pairing && safeEqualHex(sha256Hex(input), sha256Hex(this.pairing.code))
+    if (!fixedMatch && !pairingMatch) {
       ipState.failures += 1
       ipState.updatedAt = now
       this.pairFailures += 1
@@ -376,8 +365,8 @@ export class RemoteAuthService {
       }
       return { ok: false, error: REMOTE_ERR.PAIR_CODE_INVALID }
     }
-    // 一次性配对码：配对成功即作废；固定配对码：可重复使用
-    if (!fixed) this.pairing = null
+    // 一次性配对码：配对成功即作废；固定配对码：可重复使用且不影响一次性配对码
+    if (pairingMatch) this.pairing = null
     this.pairFailures = 0
     this.pairIpStates.delete(ip || 'unknown')
     return { ok: true }

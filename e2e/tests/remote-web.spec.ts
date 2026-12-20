@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import https from 'node:https'
 import path from 'node:path'
+import AdmZip from 'adm-zip'
 import { Document, Packer, Paragraph, TextRun } from 'docx'
 import PptxGenJS from 'pptxgenjs'
 import * as XLSX from 'xlsx'
@@ -10,6 +11,7 @@ import { AppShellPage } from '../pages/app-shell.page'
 import { EmployeesPage } from '../pages/employees.page'
 import { SettingsPage } from '../pages/settings.page'
 import { TasksPage } from '../pages/tasks.page'
+import { PORT_SCAN_SUSPICIOUS_THRESHOLD } from '../../electron/shared/remote/abuse-guard'
 
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='
 
@@ -42,7 +44,7 @@ async function enableWebRemote(window: Page): Promise<{ pairCode: string; port: 
 
 /** 浏览器打开配对登录页并登录进入应用 */
 async function openWebSession(page: Page, port: number, pairCode: string): Promise<void> {
-  await page.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+  await page.goto(`https://127.0.0.1:${port}/WorkAvatar`, { waitUntil: 'domcontentloaded' })
   await page.getByTestId('web-login-code').fill(pairCode)
   await page.getByTestId('web-login-submit').click()
   await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
@@ -110,11 +112,15 @@ test.describe('远程访问 · 浏览器直连', () => {
     // A 端设置页展示浏览器访问地址
     await expect(window.getByTestId('remote-access-web-url').first()).toContainText('https://')
 
-    // 安全围栏：未登录访问 API 返回 401；伪造 Host / 跨站 Origin 返回 403
+    // 安全围栏：未登录访问 API/下载/静态资源返回 401；伪造 Host / 跨站 Origin 返回 403；根路径不返回页面
     expect(await rawHttpsStatus(port, '/api/blob/file?path=/etc/passwd', { Host: `127.0.0.1:${port}` })).toBe(401)
-    expect(await rawHttpsStatus(port, '/', { Host: 'evil.example' })).toBe(403)
-    expect(await rawHttpsStatus(port, '/', { Host: `127.0.0.1:${port}`, Origin: 'https://evil.example' })).toBe(403)
-    expect(await rawHttpsStatus(port, '/', { Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'cross-site' })).toBe(403)
+    expect(await rawHttpsStatus(port, '/api/blob/download-zip', { Host: `127.0.0.1:${port}` })).toBe(401)
+    expect(await rawHttpsStatus(port, '/assets/index.js', { Host: `127.0.0.1:${port}` })).toBe(401)
+    expect(await rawHttpsStatus(port, '/WorkAvatar', { Host: 'evil.example' })).toBe(403)
+    expect(await rawHttpsStatus(port, '/WorkAvatar', { Host: `127.0.0.1:${port}`, Origin: 'https://evil.example' })).toBe(403)
+    expect(await rawHttpsStatus(port, '/WorkAvatar', { Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'cross-site' })).toBe(403)
+    expect(await rawHttpsStatus(port, '/', { Host: `127.0.0.1:${port}` })).toBe(404)
+    expect(await rawHttpsStatus(port, '/WorkAvatar', { Host: `127.0.0.1:${port}` })).toBe(200)
 
     const browser = await launchBrowser()
     try {
@@ -123,7 +129,7 @@ test.describe('远程访问 · 浏览器直连', () => {
       const pageErrors: string[] = []
       page.on('pageerror', (err) => { pageErrors.push(err.message) })
 
-      await page.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+      await page.goto(`https://127.0.0.1:${port}/WorkAvatar`, { waitUntil: 'domcontentloaded' })
 
       // 未登录返回配对登录页
       const codeInput = page.getByTestId('web-login-code')
@@ -148,7 +154,7 @@ test.describe('远程访问 · 浏览器直连', () => {
       // 配对码一次性：另一个未登录浏览器用旧配对码登录失败
       const context2 = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
       const page2 = await context2.newPage()
-      await page2.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+      await page2.goto(`https://127.0.0.1:${port}/WorkAvatar`, { waitUntil: 'domcontentloaded' })
       await page2.getByTestId('web-login-code').fill(pairCode)
       await page2.getByTestId('web-login-submit').click()
       await expect(page2.getByTestId('web-login-error')).not.toHaveText('', { timeout: 10_000 })
@@ -320,7 +326,7 @@ test.describe('远程访问 · 浏览器直连', () => {
     try {
       const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
       const page = await context.newPage()
-      await page.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+      await page.goto(`https://127.0.0.1:${port}/WorkAvatar`, { waitUntil: 'domcontentloaded' })
       const codeInput = page.getByTestId('web-login-code')
       const errorEl = page.getByTestId('web-login-error')
       await expect(codeInput).toBeVisible({ timeout: 15_000 })
@@ -342,6 +348,137 @@ test.describe('远程访问 · 浏览器直连', () => {
     }
   })
 
+  test('固定配对码：强度校验、免主机配对码登录并与一次性配对码并存', async ({ app }) => {
+    await app.seed({ employee: { name: 'E2E-Web-FixedCode' }, locale: 'zh-CN' })
+    const { window } = app
+    const { pairCode, port } = await enableWebRemote(window)
+
+    // 弱固定配对码被拒绝
+    await window.getByTestId('remote-access-fixed-code').fill('weakpass1')
+    await window.getByTestId('remote-access-save-fixed-code').click()
+    await expect(window.getByText('固定配对码需为 9-15 位，且同时包含大写字母、小写字母、数字和特殊符号（不能含空格）').first()).toBeVisible({ timeout: 10_000 })
+    await expect(window.getByTestId('remote-access-fixed-code-enabled')).toHaveCount(0)
+
+    // 合法固定配对码：保存后与一次性配对码同时可用
+    const fixedCode = 'Admin@2026!'
+    await window.getByTestId('remote-access-fixed-code').fill(fixedCode)
+    await window.getByTestId('remote-access-save-fixed-code').click()
+    await expect(window.getByTestId('remote-access-fixed-code-enabled')).toBeVisible({ timeout: 10_000 })
+    await expect(window.getByTestId('remote-access-pair-code')).toBeVisible({ timeout: 10_000 })
+
+    const browser = await launchBrowser()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page = await context.newPage()
+      await page.goto(`https://127.0.0.1:${port}/WorkAvatar`, { waitUntil: 'domcontentloaded' })
+      await page.getByTestId('web-login-code').fill(fixedCode)
+      await page.getByTestId('web-login-submit').click()
+      await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+
+      // 退出登录后固定配对码仍可再次使用（非一次性）
+      await page.getByTestId('remote-web-logout').click()
+      await expect(page.getByTestId('web-login-code')).toBeVisible({ timeout: 20_000 })
+      await page.getByTestId('web-login-code').fill(fixedCode)
+      await page.getByTestId('web-login-submit').click()
+      await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+
+      // 同时仍可使用一次性配对码登录（两种方式并存）
+      const context2 = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page2 = await context2.newPage()
+      await page2.goto(`https://127.0.0.1:${port}/WorkAvatar`, { waitUntil: 'domcontentloaded' })
+      await page2.getByTestId('web-login-code').fill(pairCode)
+      await page2.getByTestId('web-login-submit').click()
+      await expect(page2.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+      await context2.close()
+
+      // 清除固定配对码后一次性配对码仍然可用
+      await window.getByTestId('remote-access-clear-fixed-code').click()
+      await window.getByRole('button', { name: /确\s*定/ }).last().click()
+      await expect(window.getByTestId('remote-access-fixed-code-enabled')).toHaveCount(0, { timeout: 10_000 })
+      await expect(window.getByTestId('remote-access-pair-code')).toBeVisible({ timeout: 10_000 })
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test('首页路径门禁与吊销全部设备凭证', async ({ app }) => {
+    await app.seed({ employee: { name: 'E2E-Web-Credential' }, locale: 'zh-CN' })
+    const { window } = app
+    const { pairCode, port } = await enableWebRemote(window)
+
+    // A 端展示的访问地址必须带 /WorkAvatar
+    await expect(window.getByTestId('remote-access-web-url').first()).toContainText('/WorkAvatar')
+    // 地址说明默认不展示，hover 信息图标才显示
+    await expect(window.getByText('请使用带 /WorkAvatar 的完整地址访问').first()).toHaveCount(0)
+    await window.getByTestId('remote-access-web-hint-tip').hover()
+    await expect(window.getByText('请使用带 /WorkAvatar 的完整地址访问').first()).toBeVisible({ timeout: 10_000 })
+    await window.getByTestId('remote-access-web-url').first().hover()
+
+    // 直接访问 IP:端口 / 旧路径不返回页面；仅 /WorkAvatar 返回登录页
+    expect(await rawHttpsStatus(port, '/', { Host: `127.0.0.1:${port}` })).toBe(404)
+    expect(await rawHttpsStatus(port, '/index.html', { Host: `127.0.0.1:${port}` })).toBe(404)
+    expect(await rawHttpsStatus(port, '/login', { Host: `127.0.0.1:${port}` })).toBe(404)
+    expect(await rawHttpsStatus(port, '/WorkAvatar', { Host: `127.0.0.1:${port}` })).toBe(200)
+    // 未登录不能访问 API 与静态资源
+    expect(await rawHttpsStatus(port, '/api/auth/status', { Host: `127.0.0.1:${port}` })).toBe(401)
+    expect(await rawHttpsStatus(port, '/assets/not-exist.js', { Host: `127.0.0.1:${port}` })).toBe(401)
+
+    const browser = await launchBrowser()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page = await context.newPage()
+      await openWebSession(page, port, pairCode)
+
+      // A 端设备列表展示已登录设备与凭证有效期
+      await expect(window.getByText('网页浏览器').first()).toBeVisible({ timeout: 20_000 })
+      await expect(window.getByText('凭证有效期至').first()).toBeVisible({ timeout: 20_000 })
+      await expect(window.getByText('在线').first()).toBeVisible({ timeout: 20_000 })
+
+      // 已登录设备支持折叠/展开
+      await expect(window.getByTestId('remote-access-device-list')).toBeVisible({ timeout: 10_000 })
+      await window.getByTestId('remote-access-toggle-devices').click()
+      await expect(window.getByTestId('remote-access-device-list')).toHaveCount(0, { timeout: 10_000 })
+      await window.getByTestId('remote-access-toggle-devices').click()
+      await expect(window.getByTestId('remote-access-device-list')).toBeVisible({ timeout: 10_000 })
+
+      // 审计日志默认折叠，点击后可展开
+      await expect(window.getByTestId('remote-access-toggle-audit')).toBeVisible({ timeout: 10_000 })
+      await window.getByTestId('remote-access-toggle-audit').click()
+      await expect(window.getByText('网页配对登录').first()).toBeVisible({ timeout: 10_000 })
+
+      // 吊销全部设备凭证：浏览器立即断开并回到配对登录页
+      await window.getByTestId('remote-access-revoke-all').click()
+      await window.getByRole('button', { name: /确\s*定/ }).last().click()
+      await expect(page.getByTestId('web-login-code')).toBeVisible({ timeout: 20_000 })
+      await expect(page.locator('[data-nav-key="employees"]')).toHaveCount(0)
+
+      // 删除已吊销的设备记录：列表清空
+      await expect(window.locator('[data-testid^="remote-access-delete-"]').first()).toBeVisible({ timeout: 10_000 })
+      await window.locator('[data-testid^="remote-access-delete-"]').first().click()
+      await window.getByRole('button', { name: /确\s*定/ }).last().click()
+      await expect(window.getByText('暂无已登录设备')).toBeVisible({ timeout: 10_000 })
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test('连续非法探测触发端口扫描临时封禁', async ({ app }) => {
+    await app.seed({ employee: { name: 'E2E-Web-ScanBan' }, locale: 'zh-CN' })
+    const { window } = app
+    const { port } = await enableWebRemote(window)
+
+    for (let i = 0; i < PORT_SCAN_SUSPICIOUS_THRESHOLD; i += 1) {
+      expect(await rawHttpsStatus(port, '/', { Host: `127.0.0.1:${port}` })).toBe(404)
+    }
+    let blocked = false
+    try {
+      await rawHttpsStatus(port, '/WorkAvatar', { Host: `127.0.0.1:${port}` })
+    } catch {
+      blocked = true
+    }
+    expect(blocked).toBe(true)
+  })
+
   test('宿主机文件：浏览、预览、添加到对话并选择宿主机工作区目录', async ({ app }, testInfo) => {
     await app.seed({ employee: { name: 'E2E-Host-Employee', rules: '负责宿主机文件测试。' }, locale: 'zh-CN' })
     const { window, mock } = app
@@ -349,7 +486,9 @@ test.describe('远程访问 · 浏览器直连', () => {
     fs.mkdirSync(rawHostDir, { recursive: true })
     const hostDir = fs.realpathSync.native(rawHostDir)
     const hostFile = path.join(hostDir, 'host-note.txt')
+    const secretFile = path.join(hostDir, '.env')
     fs.writeFileSync(hostFile, 'HOST-NOTE-CONTENT', 'utf8')
+    fs.writeFileSync(secretFile, 'HOST-SECRET=1', 'utf8')
 
     await new AppShellPage(window).openSettings()
     const settings = new SettingsPage(window)
@@ -363,11 +502,11 @@ test.describe('远程访问 · 浏览器直连', () => {
 
     const browser = await launchBrowser()
     try {
-      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN', acceptDownloads: true })
       const page = await context.newPage()
       const pageErrors: string[] = []
       page.on('pageerror', (err) => { pageErrors.push(err.message) })
-      await page.goto(`https://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' })
+      await page.goto(`https://127.0.0.1:${port}/WorkAvatar`, { waitUntil: 'domcontentloaded' })
       await page.getByTestId('web-login-code').fill(pairCode)
       await page.getByTestId('web-login-submit').click()
       await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
@@ -385,14 +524,81 @@ test.describe('远程访问 · 浏览器直连', () => {
       await page.getByTestId('host-fs-path').press('Enter')
       const fileRow = picker.locator('[data-testid="host-fs-file"][data-name="host-note.txt"]')
       await expect(fileRow).toBeVisible({ timeout: 15_000 })
+      // 敏感文件不出现在列表中，直接请求也被拒绝；文件响应带沙箱 CSP
+      await expect(picker.locator('[data-testid="host-fs-file"][data-name=".env"]')).toHaveCount(0)
+      const securityProbe = await page.evaluate(async ({ secret, hostFile: file, dbKey }) => {
+        const status = async (p: string) => (await fetch(`/api/blob/file?path=${encodeURIComponent(p)}`)).status
+        const headers = await fetch(`/api/blob/file?path=${encodeURIComponent(file)}`)
+        return {
+          secretStatus: await status(secret),
+          dbKeyStatus: await status(dbKey),
+          csp: headers.headers.get('content-security-policy') || '',
+          nosniff: headers.headers.get('x-content-type-options') || '',
+        }
+      }, {
+        secret: secretFile,
+        hostFile,
+        dbKey: path.join(app.dataDir, 'remote', 'tls', 'server.key'),
+      })
+      expect(securityProbe.secretStatus).toBe(403)
+      expect(securityProbe.dbKeyStatus).toBe(403)
+      expect(securityProbe.csp).toContain('sandbox')
+      expect(securityProbe.nosniff).toBe('nosniff')
 
       // 预览宿主机文件（路径位于 dataDir 之外）
       await fileRow.getByTestId('host-fs-preview').click()
       const previewWrap = page.getByTestId('host-file-preview')
       await expect(previewWrap).toBeVisible({ timeout: 20_000 })
       await expect(page.getByText('HOST-NOTE-CONTENT').first()).toBeVisible({ timeout: 20_000 })
+      await expect(page.getByTestId('host-fs-preview-download')).toBeVisible()
       await page.locator('.ant-modal').filter({ has: previewWrap }).locator('.ant-modal-close').click()
       await expect(previewWrap).toHaveCount(0, { timeout: 10_000 })
+
+      // 单文件下载
+      const [fileDownload] = await Promise.all([
+        page.waitForEvent('download'),
+        fileRow.getByTestId('host-fs-download').click(),
+      ])
+      expect(fileDownload.suggestedFilename()).toBe('host-note.txt')
+      expect(fs.readFileSync(await fileDownload.path(), 'utf8')).toBe('HOST-NOTE-CONTENT')
+
+      // 下载当前文件夹（zip，跳过敏感文件）
+      const [dirDownload] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByTestId('host-fs-download-dir').click(),
+      ])
+      expect(dirDownload.suggestedFilename()).toBe('host-files.zip')
+      const zipEntries = new AdmZip(fs.readFileSync(await dirDownload.path())).getEntries().map((entry) => entry.entryName)
+      expect(zipEntries).toContain('host-files/host-note.txt')
+      expect(zipEntries.some((name) => name.includes('.env'))).toBe(false)
+
+      // 固定文件夹：星标当前目录 → 切走 → 从侧栏固定项返回
+      await page.getByTestId('host-fs-pin').click()
+      const bookmarkItem = picker.locator('[data-testid="host-fs-bookmark-item"]')
+      await expect(bookmarkItem).toHaveCount(1)
+      await expect(bookmarkItem).toContainText('host-files')
+      await page.getByTestId('host-fs-path').fill(path.dirname(hostDir))
+      await page.getByTestId('host-fs-path').press('Enter')
+      await expect(picker.locator('[data-testid="host-fs-dir"][data-name="host-files"]')).toBeVisible({ timeout: 15_000 })
+      await bookmarkItem.click()
+      await expect(fileRow).toBeVisible({ timeout: 15_000 })
+
+      // 新建标签并赋予文件 → 标签视图可查看 → 偏好持久化到 localStorage
+      await page.getByTestId('host-fs-tag-add').click()
+      await page.getByTestId('host-fs-tag-name-input').fill('重要')
+      await page.getByTestId('host-fs-tag-name-input').press('Enter')
+      const tagItem = picker.locator('[data-testid="host-fs-tag-item"][data-name="重要"]')
+      await expect(tagItem).toBeVisible({ timeout: 10_000 })
+      await fileRow.getByTestId('host-fs-row-tag').click()
+      await page.locator('[data-testid="host-fs-tag-option"][data-name="重要"]').click()
+      await tagItem.click()
+      await expect(page.getByTestId('host-fs-tag-view-header')).toContainText('重要')
+      await expect(picker.locator('[data-testid="host-fs-tagged-item"][data-name="host-note.txt"]')).toBeVisible({ timeout: 10_000 })
+      const storedPrefs = await page.evaluate(() => localStorage.getItem('wa.hostFs.prefs.v1') || '')
+      expect(storedPrefs).toContain('host-files')
+      expect(storedPrefs).toContain('重要')
+      await bookmarkItem.click()
+      await expect(fileRow).toBeVisible({ timeout: 15_000 })
 
       // 选中并添加到对话：令牌直接引用宿主机原路径，不复制到 web-uploads
       await fileRow.click()

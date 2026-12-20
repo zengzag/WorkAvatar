@@ -60,4 +60,41 @@ describe('host-fs.service / 宿主机文件浏览', () => {
     expect(res.success).toBe(true)
     expect(res.path).toBe(fs.realpathSync.native(os.homedir()))
   })
+
+  it('敏感文件/目录不出现在列表中，进入敏感目录返回 RESTRICTED', async () => {
+    const guardDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-hostfs-guard-'))
+    try {
+      fs.mkdirSync(path.join(guardDir, '.ssh'))
+      fs.writeFileSync(path.join(guardDir, '.ssh', 'id_rsa'), 'secret')
+      fs.writeFileSync(path.join(guardDir, '.env'), 'SECRET=1')
+      fs.writeFileSync(path.join(guardDir, 'normal.txt'), 'ok')
+      const res = await listHostDir(guardDir, { dataDir: tempDir })
+      expect(res.success).toBe(true)
+      expect(res.entries.map((entry) => entry.name)).toEqual(['normal.txt'])
+      const sshRes = await listHostDir(path.join(guardDir, '.ssh'), { dataDir: tempDir })
+      expect(sshRes.success).toBe(false)
+      expect(sshRes.error).toBe('RESTRICTED')
+    } finally {
+      fs.rmSync(guardDir, { recursive: true, force: true })
+    }
+  })
+
+  it('数据目录下的应用私有目录与数据库被隐藏', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-hostfs-data-'))
+    try {
+      fs.mkdirSync(path.join(dataDir, 'remote', 'tls'), { recursive: true })
+      fs.writeFileSync(path.join(dataDir, 'remote', 'tls', 'server.key'), 'k')
+      fs.writeFileSync(path.join(dataDir, 'workavatar.db'), 'db')
+      fs.mkdirSync(path.join(dataDir, 'employees', 'e1'), { recursive: true })
+      fs.writeFileSync(path.join(dataDir, 'employees', 'e1', 'out.txt'), 'ok')
+      const res = await listHostDir(dataDir, { dataDir })
+      expect(res.success).toBe(true)
+      expect(res.entries.map((entry) => entry.name)).toEqual(['employees'])
+      const remoteRes = await listHostDir(path.join(dataDir, 'remote'), { dataDir })
+      expect(remoteRes.success).toBe(false)
+      expect(remoteRes.error).toBe('RESTRICTED')
+    } finally {
+      fs.rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
 })
