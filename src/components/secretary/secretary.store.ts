@@ -180,6 +180,8 @@ export interface SecretaryBusSummary {
   unreadTaskCount: number
   /** 未查看的通知数（挂件气泡用，与任务结果分开表述） */
   unreadNoticeCount: number
+  /** 最新一条未查看通知的标题：贴边条周期性展开时展示具体提醒内容 */
+  unreadNoticeTitle?: string
   unreadCount: number
 }
 
@@ -195,7 +197,8 @@ export function selectBusSummary(
     : tasks
   const running = selectRunningTasks(visibleTasks)
   const unread = selectUnreadTasks(visibleTasks)
-  const unreadNoticeCount = selectUnreadNotices(notices).length
+  const unreadNotices = selectUnreadNotices(notices)
+  const unreadNoticeCount = unreadNotices.length
   const waiting = running.find((t) => t.status === 'waiting')
   const latest = running[0]
   let status: SecretaryTaskStatus | 'idle' = 'idle'
@@ -210,6 +213,7 @@ export function selectBusSummary(
     runningCount: running.length,
     unreadTaskCount: unread.length,
     unreadNoticeCount,
+    unreadNoticeTitle: unreadNotices[0]?.title,
     unreadCount: unread.length + unreadNoticeCount,
   }
 }

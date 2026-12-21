@@ -62,11 +62,13 @@ export interface SecretaryNotifyPayload {
   clickTarget?: string
   clickId?: string
   source?: string
+  /** 静默标记：抑制提示音，其余提醒行为不变 */
+  silent?: boolean
   i18nKey?: string
   i18nTitleKey?: string
   i18nParams?: Record<string, string | number>
   createdAt: number
-  /** 主窗口不在前台时由面板直接弹出通知卡片（「知道了」/10s 后收起） */
+  /** 由面板直接弹出通知卡片（不抢键盘焦点，「知道了」/倒计时结束收起） */
   autoPopup?: boolean
 }
 

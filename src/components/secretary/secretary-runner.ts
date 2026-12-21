@@ -140,6 +140,7 @@ export function broadcastSecretaryState(): void {
       unreadCount: summary.unreadCount,
       unreadTaskCount: summary.unreadTaskCount,
       unreadNoticeCount: summary.unreadNoticeCount,
+      unreadNoticeTitle: summary.unreadNoticeTitle,
       petColor: focus?.employee.avatarColor || undefined,
       petImage: focus?.employee.avatarImage || null,
       petIcon: focus?.employee.avatarIcon || undefined,

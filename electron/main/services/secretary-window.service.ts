@@ -109,6 +109,8 @@ class SecretaryWindowService {
   private panelReadyToShow = false
   /** 已请求显示面板但首帧还没就绪：ready-to-show 后再显示 */
   private panelRevealPending = false
+  /** 面板首帧显示后是否聚焦：通知卡片自动弹出时只显示不抢键盘焦点 */
+  private panelRevealFocus = true
   /** 面板未就绪期间积压的通知，面板上报 ready 后一次性补发 */
   private pendingNotices: SecretaryNotifyPayload[] = []
   /** 面板未就绪期间积压的交互请求（主窗口失焦时转由面板弹确认框） */
@@ -178,13 +180,9 @@ class SecretaryWindowService {
    */
   deliverNotification(payload: Omit<SecretaryNotifyPayload, 'createdAt'>): boolean {
     if (!this.settings.enabled) return false
-    // 主窗口不在前台且面板未打开时，提醒直接弹一张带「知道了」的通知卡片；
-    // 贴边模式下改由挂件窗的灵动岛短暂弹出，不再自动弹整个面板；
-    // ask_user 由交互请求本身弹确认框，不再叠一层通知卡片。
-    const autoPopup = !this.dockEdge
-      && this.isMainWindowInactive()
-      && !this.isPanelOpen()
-      && payload.clickTarget !== 'ask_user'
+    // 面板未打开时直接弹一张带「知道了」的通知卡片：贴边模式同样自动弹出，避免只剩细条导致日程被错过；
+    // 由面板以不抢键盘焦点的方式显示，不打断用户当前输入；ask_user 由交互请求本身弹确认框，不再叠通知卡片。
+    const autoPopup = !this.isPanelOpen() && payload.clickTarget !== 'ask_user'
     const data: SecretaryNotifyPayload = { ...payload, createdAt: Date.now(), ...(autoPopup ? { autoPopup } : {}) }
     const pet = this.ensurePetWindow()
     // 面板窗可能从未打开过：隐藏创建，通知才能进列表
@@ -195,16 +193,8 @@ class SecretaryWindowService {
     } else {
       this.pendingNotices = [...this.pendingNotices, data].slice(-30)
     }
-    if (autoPopup) this.showPanel()
+    if (autoPopup) this.showPanel(false)
     return true
-  }
-
-  /** 主窗口是否不在前台（隐藏 / 最小化 / 未聚焦） */
-  private isMainWindowInactive(): boolean {
-    const win = this.mainWindow
-    if (!win || win.isDestroyed()) return true
-    if (!win.isVisible() || win.isMinimized()) return true
-    return !win.isFocused()
   }
 
   private sendTo(win: BrowserWindow | null, payload: SecretaryNotifyPayload): void {
@@ -310,25 +300,30 @@ class SecretaryWindowService {
     else this.showPanel()
   }
 
-  showPanel(): void {
+  showPanel(focus = true): void {
     const win = this.ensurePanelWindow()
     if (!win) return
     // 首帧未就绪时等 ready-to-show，避免先露出空白窗口；尺寸固定，不再等内容高度
     if (this.panelReadyToShow) {
-      this.revealPanel()
+      this.revealPanel(focus)
       return
     }
+    this.panelRevealFocus = focus
     this.panelRevealPending = true
   }
 
   /** 面板首帧已就绪：按当前固定尺寸定位并显示 */
-  private revealPanel(): void {
+  private revealPanel(focus = this.panelRevealFocus): void {
     this.panelRevealPending = false
     const win = this.panelWin
     if (!win || win.isDestroyed()) return
     this.placePanel()
-    win.show()
-    win.focus()
+    if (focus) {
+      win.show()
+      win.focus()
+    } else {
+      win.showInactive()
+    }
     this.notifyPanelVisibility()
   }
 
@@ -618,6 +613,8 @@ class SecretaryWindowService {
       maximizable: false,
       minimizable: false,
       skipTaskbar: true,
+      // Windows 下 skipTaskbar 只隐藏任务栏按钮，仍会出现在 Alt+Tab；工具窗口可从窗口切换器隐藏
+      ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
       alwaysOnTop: true,
       hasShadow: false,
       show: false,
@@ -625,6 +622,8 @@ class SecretaryWindowService {
         preload: this.getPreloadPath(),
         nodeIntegration: false,
         contextIsolation: true,
+        // 通知提示音由挂件窗合成播放，需允许无用户手势自动播放
+        autoplayPolicy: 'no-user-gesture-required',
       },
     })
     win.setAlwaysOnTop(true, 'floating')
@@ -668,6 +667,8 @@ class SecretaryWindowService {
       maximizable: false,
       minimizable: false,
       skipTaskbar: true,
+      // Windows 下 skipTaskbar 只隐藏任务栏按钮，仍会出现在 Alt+Tab；工具窗口可从窗口切换器隐藏
+      ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
       alwaysOnTop: true,
       show: false,
       webPreferences: {
@@ -690,12 +691,14 @@ class SecretaryWindowService {
       this.panelReady = false
       this.panelReadyToShow = false
       this.panelRevealPending = false
+      this.panelRevealFocus = true
       this.pendingInteractions = []
       this.notifyPanelVisibility()
     })
     win.webContents.on('did-start-loading', () => { this.panelReady = false })
     this.panelReady = false
     this.panelReadyToShow = false
+    this.panelRevealFocus = true
     this.panelWin = win
     this.loadRoute(win, '/secretary/panel')
     logger.info('Panel window created')

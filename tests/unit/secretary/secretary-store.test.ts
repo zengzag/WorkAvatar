@@ -137,6 +137,16 @@ describe('secretary.store 通知操作', () => {
     expect(summary.unreadNoticeCount).toBe(1)
   })
 
+  it('未读通知标题取最新一条未读，供贴边灵动岛展示', () => {
+    const summary = selectBusSummary([], [
+      { id: 'n1', title: '10:00 项目评审', body: '即将开始', createdAt: 3, viewed: false },
+      { id: 'n2', title: '已读提醒', body: '', createdAt: 2, viewed: true },
+      { id: 'n3', title: '09:30 日报截止', body: '即将到期', createdAt: 1, viewed: false },
+    ])
+    expect(summary.unreadNoticeTitle).toBe('10:00 项目评审')
+    expect(selectBusSummary([], []).unreadNoticeTitle).toBeUndefined()
+  })
+
   it('任务结果与通知分别计数，角标为两者之和', () => {
     const summary = selectBusSummary(
       [{ id: 't1', title: 'T', employee: { id: 'e1', name: '员工' }, status: 'done', step: '', startedAt: 1, viewed: false, conversationId: 'c1' } as any],

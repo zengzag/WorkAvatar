@@ -88,7 +88,7 @@ type PanelTab = 'tasks' | 'notices'
 type PanelView = PanelTab | 'chat' | 'employee' | 'settings'
 
 /** 通知弹出卡片停留时长：超时后收起面板，通知保留在通知列表 */
-const NOTICE_POPUP_TIMEOUT_MS = 10000
+const NOTICE_POPUP_TIMEOUT_MS = 20000
 /** 用户交互确认框在小秘书里的自动收起时长：只收起面板，请求仍保留，可下次重新打开继续处理 */
 const INTERACTION_AUTO_HIDE_MS = 20000
 
@@ -202,7 +202,7 @@ const SecretaryPanel: React.FC = () => {
     if (hide) window.electronAPI.secretary.hidePanel()
   }, [])
 
-  /** 主窗口不在前台时直接弹出通知卡片，10s 无操作自动收起（通知留在列表里） */
+  /** 提醒到达时直接弹出通知卡片，20s 无操作自动收起（通知留在列表里） */
   const showNoticePopup = useCallback((notice: SecretaryNotice) => {
     setPopup(notice)
     if (popupTimerRef.current) window.clearTimeout(popupTimerRef.current)
@@ -438,7 +438,7 @@ const SecretaryPanel: React.FC = () => {
         viewed: false,
       }
       addNotice(notice)
-      // 主窗口不在前台：面板直接弹出这张通知卡片，用户可一键「知道了」或在 10s 后自动收起
+      // 面板直接弹出这张通知卡片，用户可一键「知道了」或在倒计时结束后自动收起
       // 确认框打开时不抢焦点，通知只进列表
       if (payload.autoPopup && !pendingRef.current) showNoticePopup(notice)
     })

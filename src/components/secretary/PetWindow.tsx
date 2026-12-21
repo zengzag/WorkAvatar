@@ -35,6 +35,36 @@ const INITIAL_DOCK: SecretaryDockEdge | null = (() => {
 
 /** 无交互多久后进入睡眠（毫秒）：睡眠时只保留极缓呼吸，不再做小动作吸引注意 */
 const SLEEP_AFTER_MS = 3 * 60 * 1000
+/** 贴边且存在未读通知时：灵动岛每次展开的停留时长与再次展开的间隔 */
+const DOCK_REMINDER_PEEK_MS = 8000
+const DOCK_REMINDER_INTERVAL_MS = 20000
+
+/** 合成两声柔和提示音（不依赖音频资源）；无音频环境静默跳过 */
+let noticeAudioCtx: AudioContext | null = null
+function playNoticeChime(): void {
+  try {
+    const Ctx = window.AudioContext || (window as any).webkitAudioContext
+    if (!Ctx) return
+    if (!noticeAudioCtx) noticeAudioCtx = new Ctx()
+    if (noticeAudioCtx.state === 'suspended') void noticeAudioCtx.resume()
+    const ctx = noticeAudioCtx
+    const start = ctx.currentTime + 0.02
+    for (const [i, freq] of [880, 1174.66].entries()) {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.value = freq
+      const at = start + i * 0.16
+      gain.gain.setValueAtTime(0.0001, at)
+      gain.gain.exponentialRampToValueAtTime(0.1, at + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.3)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(at)
+      osc.stop(at + 0.32)
+    }
+  } catch { /* 音频不可用时忽略 */ }
+}
 
 /** 挂件窗：只负责表情、气泡、角标与拖动/点击，任务数据由面板窗经 BroadcastChannel 同步 */
 const PetWindow: React.FC = () => {
@@ -238,7 +268,8 @@ const PetWindow: React.FC = () => {
       window.clearTimeout(noticeTimerRef.current)
       noticeTimerRef.current = window.setTimeout(() => setNotice(null), 8000)
       // 贴边时用「灵动岛」短暂展开承接提醒，收起态也能看到发生了什么
-      peekDock(6000)
+      peekDock(DOCK_REMINDER_PEEK_MS)
+      if (!payload.silent) playNoticeChime()
       touch()
     })
     // 交互请求已在其他窗口处理：若气泡正展示同一条提醒则立即收起
@@ -264,6 +295,15 @@ const PetWindow: React.FC = () => {
     if (!dockEdge) return
     window.electronAPI.secretary.setDockExpanded(dockExpanded)
   }, [dockEdge, dockExpanded])
+
+  const hasUnreadNotices = state.unreadNoticeCount > 0
+  // 贴边且存在未读通知：周期性重新展开灵动岛，直到用户点「知道了」或查看通知
+  useEffect(() => {
+    if (!dockEdge || !hasUnreadNotices || panelOpen) return
+    peekDock(DOCK_REMINDER_PEEK_MS)
+    const timer = window.setInterval(() => peekDock(DOCK_REMINDER_PEEK_MS), DOCK_REMINDER_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [dockEdge, hasUnreadNotices, panelOpen, peekDock])
 
   // 脱离贴边后复位临时展开状态，避免下次贴边时还没悬停就展开
   useEffect(() => {
@@ -485,13 +525,15 @@ const PetWindow: React.FC = () => {
           ? t('secretary.bubbleUnreadNotices', { n: state.unreadNoticeCount })
           : '')
   /** 贴边条展开后的标题：通知优先展示标题，其次任务步骤与空闲文案 */
-  const dockTitle = notice?.title || bubbleText || (
-    displayStatus === 'running' ? t('secretary.working')
+  const dockTitle = notice?.title
+    || ((displayStatus === 'waiting' || displayStatus === 'running') ? bubbleText : '')
+    || state.unreadNoticeTitle
+    || bubbleText
+    || (displayStatus === 'running' ? t('secretary.working')
       : displayStatus === 'waiting' ? t('secretary.waiting')
         : displayStatus === 'done' ? t('secretary.done')
           : displayStatus === 'failed' ? t('secretary.failed')
-            : t('secretary.dockIdle')
-  )
+            : t('secretary.dockIdle'))
 
   // 气泡文案/挂件尺寸变化后重新贴边；首帧同理（布局效果早于绘制，不会闪）
   useLayoutEffect(() => {
@@ -552,6 +594,7 @@ const PetWindow: React.FC = () => {
           title={dockTitle}
           opacity={opacity}
           unreadCount={state.unreadCount}
+          alert={hasUnreadNotices}
           rootRef={dockRef}
           onPointerDown={handleDockPointerDown}
           onPointerMove={handleDockPointerMove}
