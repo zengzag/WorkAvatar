@@ -1641,24 +1641,6 @@ html.dark .wa-chat-area::before {
   pointer-events: none;
 }
 
-/* 消息滚入输入区时只在贴近输入框的一小段内淡出，避免大面积遮挡正文 */
-.wa-composer-dock::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 112%;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    transparent,
-    color-mix(in srgb, var(--wa-panel) 78%, transparent) 42%,
-    color-mix(in srgb, var(--wa-panel) 98%, transparent) 88%
-  );
-}
-
 .wa-composer-dock > * {
   pointer-events: auto;
 }
