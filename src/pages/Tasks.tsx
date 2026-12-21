@@ -582,6 +582,20 @@ const Tasks: React.FC = () => {
   // 切换任务时清理预览标签，避免面板展示上一个任务的文件
   useEffect(() => { resetPanel() }, [activeConversationId, taskMode, resetPanel])
 
+  // 智能体操作当前任务的浏览器时，自动在右侧工作区面板打开浏览器预览（用户手动收起后不重复唤起）
+  const activeConversationIdRef = useRef(activeConversationId)
+  useEffect(() => { activeConversationIdRef.current = activeConversationId }, [activeConversationId])
+  useEffect(() => {
+    const api = window.electronAPI?.browser
+    if (!api) return
+    const off = api.onActivity((event) => {
+      const current = activeConversationIdRef.current
+      if (!current || event?.sessionId !== current) return
+      useTaskPanelStore.getState().showBrowserPreview()
+    })
+    return () => { off?.() }
+  }, [])
+
   // 外部入口跳转新建任务：?new=1[&employee=<id>] → 打开新任务模式并预选员工（未指定时沿用当前/首个可用员工）
   const appliedQueryRef = useRef<string | null>(null)
   useEffect(() => {
@@ -1513,6 +1527,7 @@ const Tasks: React.FC = () => {
           <TaskWorkspacePanel
             rootPath={panelRootPath}
             terminalId={terminalId}
+            conversationId={taskMode === 'chat' ? activeConversationId : null}
             artifacts={taskArtifacts}
             onClose={closePanel}
           />

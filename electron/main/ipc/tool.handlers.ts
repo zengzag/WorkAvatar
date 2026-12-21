@@ -76,11 +76,12 @@ const TOOL_CATEGORY_DEFS: ToolCategoryDef[] = [
     id: 'web',
     name: 'web',
     title: '网络工具',
-    description: '互联网搜索和网页内容抓取获取',
+    description: '互联网搜索、网页内容抓取与浏览器操作',
     icon: 'global',
     toolIds: [
       'web_search',
       'web_fetch',
+      'browser',
     ],
   },
   { id: 'scripting', name: 'scripting', title: '脚本执行', description: 'Shell命令执行与环境探测，处理数据、调用语言生态、操作系统命令', icon: 'code', toolIds: ['shell_exec', 'shell_output', 'shell_kill', 'env_probe'], },

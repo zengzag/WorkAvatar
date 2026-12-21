@@ -173,6 +173,14 @@ export type {
 } from './channels/terminal'
 export type { SubAgentProfile } from './types'
 export type {
+  BrowserPreviewTabInfo,
+  BrowserPreviewFrame,
+  BrowserPreviewStartParams,
+  BrowserPreviewStartResult,
+  BrowserPreviewStopParams,
+  BrowserActivityEvent,
+} from './channels/browser'
+export type {
   RemotePolicy,
   RemotePairingInfo,
   RemoteSessionSummary,

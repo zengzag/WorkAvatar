@@ -12,6 +12,8 @@ export interface ToolHandlerContext {
   imageSupport?: boolean
   /** 中止信号：用户停止生成时置为 aborted，工具与中间件据此刻意尽快退出等待 */
   signal?: AbortSignal
+  /** 当前会话 ID（conversationId），用于会话级资源隔离（如浏览器会话） */
+  sessionId?: string
 }
 
 export interface ToolDefinition {

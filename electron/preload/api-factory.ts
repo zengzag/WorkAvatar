@@ -10,6 +10,11 @@ import type {
   TerminalExecParams,
   TerminalExecResult,
   TerminalEvent,
+  BrowserPreviewFrame,
+  BrowserPreviewStartParams,
+  BrowserPreviewStartResult,
+  BrowserPreviewStopParams,
+  BrowserActivityEvent,
   EmployeeListParams,
   EmployeeCreateParams,
   EmployeeUpdateParams,
@@ -156,6 +161,24 @@ const electronAPI = {
       const handler = (_event: any, payload: TerminalEvent) => callback(payload)
       transport.on(IPC_CHANNELS.TERMINAL_EVENT, handler)
       return () => { transport.removeListener(IPC_CHANNELS.TERMINAL_EVENT, handler) }
+    },
+  },
+
+  // 智能体浏览器：侧边栏实时预览订阅 + 浏览器活动通知
+  browser: {
+    previewStart: (params: BrowserPreviewStartParams) =>
+      transport.invoke(IPC_CHANNELS.BROWSER_PREVIEW_START, params) as Promise<BrowserPreviewStartResult>,
+    previewStop: (params: BrowserPreviewStopParams) =>
+      transport.invoke(IPC_CHANNELS.BROWSER_PREVIEW_STOP, params),
+    onPreviewEvent: (callback: (frame: BrowserPreviewFrame) => void) => {
+      const handler = (_event: any, payload: BrowserPreviewFrame) => callback(payload)
+      transport.on(IPC_CHANNELS.BROWSER_PREVIEW_EVENT, handler)
+      return () => { transport.removeListener(IPC_CHANNELS.BROWSER_PREVIEW_EVENT, handler) }
+    },
+    onActivity: (callback: (event: BrowserActivityEvent) => void) => {
+      const handler = (_event: any, payload: BrowserActivityEvent) => callback(payload)
+      transport.on(IPC_CHANNELS.BROWSER_ACTIVITY, handler)
+      return () => { transport.removeListener(IPC_CHANNELS.BROWSER_ACTIVITY, handler) }
     },
   },
 

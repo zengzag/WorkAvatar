@@ -8,6 +8,7 @@ import {
   FolderOutlined,
   FullscreenExitOutlined,
   FullscreenOutlined,
+  GlobalOutlined,
   PlusOutlined,
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
@@ -19,6 +20,7 @@ import { useHostFileDownload } from '../../hooks/useHostFileDownload'
 import WorkspaceFileTree from './WorkspaceFileTree'
 import WorkspaceEntryMenu from './WorkspaceEntryMenu'
 import TaskTerminal from './TaskTerminal'
+import TaskBrowserPreview from './TaskBrowserPreview'
 import FilePreview, { getFileColor, getFileIcon } from '../workbench/FilePreview'
 import { pathToAppFileUrl } from '../../utils/file-url'
 
@@ -34,6 +36,8 @@ interface TaskWorkspacePanelProps {
   rootPath: string | null
   /** 终端会话标识（随任务切换变化） */
   terminalId: string
+  /** 当前任务会话 ID（浏览器预览按会话订阅） */
+  conversationId?: string | null
   /** 任务产物列表（按最新调用倒序、同路径已去重） */
   artifacts?: GeneratedFileInfo[]
   onClose: () => void
@@ -71,6 +75,7 @@ const StartCard: React.FC<{
 function tabIcon(tab: TaskPanelTab): React.ReactNode {
   if (tab.kind === 'files') return <FolderOutlined />
   if (tab.kind === 'terminal') return <CodeOutlined />
+  if (tab.kind === 'browser') return <GlobalOutlined />
   const file = tab.file
   if (!file) return null
   const IconComp = getFileIcon(file.ext)
@@ -107,7 +112,7 @@ const TabChip: React.FC<{
  * 任务右侧工作区面板：多标签（文件树 / 终端 / 多个文件预览）+ 开始页。
  * 标签常驻挂载（仅隐藏），切走再切回不丢终端输出与展开状态。
  */
-const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, terminalId, artifacts = [], onClose }) => {
+const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, terminalId, conversationId, artifacts = [], onClose }) => {
   const { token } = theme.useToken()
   const { t } = useTranslation()
   const isBrowser = isBrowserRuntime()
@@ -202,6 +207,7 @@ const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, termi
   const tabTitle = useCallback((tab: TaskPanelTab) => {
     if (tab.kind === 'files') return t('workbench.startFilesTitle')
     if (tab.kind === 'terminal') return t('workbench.startTerminalTitle')
+    if (tab.kind === 'browser') return t('workbench.startBrowserTitle')
     return tab.file?.name || ''
   }, [t])
 
@@ -242,6 +248,15 @@ const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, termi
             disabled={!rootPath}
             testId="workspace-start-terminal"
             onClick={() => openView('terminal')}
+          />
+          <StartCard
+            icon={<GlobalOutlined />}
+            iconBg={token.colorInfoBg}
+            iconColor={token.colorInfo}
+            title={t('workbench.startBrowserTitle')}
+            description={t('workbench.startBrowserDesc')}
+            testId="workspace-start-browser"
+            onClick={() => openView('browser')}
           />
           {!rootPath && (
             <Text type="secondary" style={{ fontSize: 12, textAlign: 'center', marginTop: 4 }}>
@@ -515,6 +530,9 @@ const TaskWorkspacePanel: React.FC<TaskWorkspacePanelProps> = ({ rootPath, termi
               {tab.kind === 'preview' && tab.file && (
                 <FilePreview file={tab.file} showDownload={isBrowser} />
               )}
+              {tab.kind === 'browser' && (
+                <TaskBrowserPreview conversationId={conversationId ?? null} active={active} />
+              )}
             </div>
           )
         })}
@@ -537,6 +555,7 @@ const sameArtifacts = (a?: GeneratedFileInfo[], b?: GeneratedFileInfo[]): boolea
 export default memo(TaskWorkspacePanel, (prev, next) =>
   prev.rootPath === next.rootPath &&
   prev.terminalId === next.terminalId &&
+  prev.conversationId === next.conversationId &&
   prev.onClose === next.onClose &&
   sameArtifacts(prev.artifacts, next.artifacts)
 )

@@ -15,6 +15,7 @@ import { SUBAGENT_CHANNELS } from './subagent'
 import { TERMINAL_CHANNELS } from './terminal'
 import { SECRETARY_CHANNELS } from './secretary'
 import { REMOTE_CHANNELS } from './remote'
+import { BROWSER_CHANNELS } from './browser'
 
 export const IPC_CHANNELS = {
   ...WORKSPACE_CHANNELS,
@@ -34,6 +35,7 @@ export const IPC_CHANNELS = {
   ...TERMINAL_CHANNELS,
   ...SECRETARY_CHANNELS,
   ...REMOTE_CHANNELS,
+  ...BROWSER_CHANNELS,
 } as const
 
 export * from './workspace'
@@ -53,3 +55,4 @@ export * from './subagent'
 export * from './terminal'
 export * from './secretary'
 export * from './remote'
+export * from './browser'

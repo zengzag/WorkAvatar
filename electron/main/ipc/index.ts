@@ -13,9 +13,11 @@ import { registerAttachmentHandlers } from './attachment.handlers'
 import { registerShellBgHandlers } from './shell-bg.handlers'
 import { registerSubagentHandlers } from './subagent.handlers'
 import { registerTerminalHandlers } from './terminal.handlers'
+import { registerBrowserHandlers } from './browser.handlers'
 import { registerRemoteHandlers } from './remote.handlers'
 import RemoteGatewayService from '../services/remote/remote-gateway.service'
 import TerminalService from '../services/terminal.service'
+import BrowserService from '../services/browser.service'
 import AttachmentService from '../services/attachment.service'
 import KMSService from '../services/kms/kms.service'
 import WorkspaceManagerService from '../services/workspace-manager.service'
@@ -60,6 +62,7 @@ export function registerIpcHandlers() {
   registerShellBgHandlers()
   registerSubagentHandlers()
   registerTerminalHandlers()
+  registerBrowserHandlers()
   registerRemoteHandlers()
   startupMark('IPC handlers 注册完成')
 
@@ -96,6 +99,7 @@ export function registerIpcHandlers() {
     McpRegistryService.getInstance().shutdownAll().catch(() => { /* ignore */ })
     PowerSaveService.getInstance().shutdown()
     TerminalService.getInstance().disposeAll()
+    BrowserService.getInstance().dispose()
     RemoteGatewayService.getInstance().stop().catch(() => { /* ignore */ })
   })
 }

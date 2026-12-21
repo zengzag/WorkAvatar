@@ -7,6 +7,7 @@ import { envProbeTool } from './env-probe.tool'
 import { shellOutputTool, shellKillTool } from './background-shell.tools'
 import { webSearchTool } from './web-search.tool'
 import { webFetchTool } from './web-fetch.tool'
+import { browserTool } from './browser.tool'
 import { askUserTool } from './ask-user.tool'
 import { ocrImageTool } from './ocr.tool'
 import { readImageTool } from './read-image.tool'
@@ -37,6 +38,7 @@ export const allBuiltinTools: ToolDefinition[] = [
   ...programmingTools,
   webSearchTool,
   webFetchTool,
+  browserTool,
   askUserTool,
   ocrImageTool,
   readImageTool,

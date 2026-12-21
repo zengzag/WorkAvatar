@@ -785,6 +785,12 @@ class WorkspaceManagerService {
         const { default: EmployeeAgentService } = require('./employee-agent.service')
         EmployeeAgentService.getInstance().clearAgentCacheForConversations(toDelete)
       } catch { /* ignore */ }
+      // 关闭这些会话残留的后台浏览器窗口
+      try {
+        const { default: BrowserService } = require('./browser.service')
+        const browserService = BrowserService.getInstance()
+        for (const cid of toDelete) browserService.closeSession(cid)
+      } catch { /* ignore */ }
     }
 
     // 任务目录处理：空目录直接删除；非空目录保留并上报，由前端决定是否删除
