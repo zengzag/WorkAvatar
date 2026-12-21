@@ -478,7 +478,7 @@ const TaskItem = memo(({
             </div>
           )}
         </div>
-        {(hovered || isTouch) && !isEditing && !selectionMode && (
+        {(hovered || (isTouch && active)) && !isEditing && !selectionMode && (
           <div className="wa-task-item-actions" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
             {!deleteConfirm && (
               <Button

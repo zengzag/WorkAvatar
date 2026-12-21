@@ -4,7 +4,7 @@
    ============================================================ */
 
 /* ---------- 触屏体验增强（含 iPad 横屏等宽屏触屏设备） ---------- */
-@media (hover: none), (pointer: coarse) {
+@media (hover: none) and (pointer: coarse) {
   html {
     -webkit-tap-highlight-color: transparent;
   }

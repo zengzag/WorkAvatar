@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 
 /** 手机等窄屏布局断点，与 responsive.css 中的媒体查询保持一致 */
 export const MOBILE_MEDIA_QUERY = '(max-width: 768px)'
-/** 触屏设备（无悬停或主指针为粗指针） */
-export const TOUCH_MEDIA_QUERY = '(hover: none), (pointer: coarse)'
+/** 触屏设备（无悬停且主指针为粗指针，避免带鼠标的触屏笔记本被误判） */
+export const TOUCH_MEDIA_QUERY = '(hover: none) and (pointer: coarse)'
 
 function matchesQuery(query: string): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
