@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { createElectronAPI, type ElectronAPI } from './api-factory'
 
 const electronAPI = createElectronAPI(ipcRenderer as any, {
+  platform: process.platform,
   getWindowContext: async () => null,
   onConnectionState: () => () => {},
 })
