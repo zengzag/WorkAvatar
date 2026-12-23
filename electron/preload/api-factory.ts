@@ -606,7 +606,7 @@ const electronAPI = {
     openFileDir: (filePath: string) => transport.invoke(IPC_CHANNELS.KMS_OPEN_FILE_DIR, filePath),
     buildIndex: (providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false) => { transport.send(IPC_CHANNELS.KMS_BUILD_INDEX, providerId, withEmbedding, resetHotData); return Promise.resolve({ success: true }) },
     incrementalIndex: (providerId?: string, withEmbedding: boolean = true) => { transport.send(IPC_CHANNELS.KMS_INCREMENTAL_INDEX, providerId, withEmbedding); return Promise.resolve({ success: true }) },
-    rebuildDirIndex: (dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false) => { transport.send(IPC_CHANNELS.KMS_REBUILD_DIR_INDEX, dirId, providerId, withEmbedding, resetHotData); return Promise.resolve({ success: true }) },
+    rebuildDirIndex: (dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false, embeddingOnly: boolean = false) => { transport.send(IPC_CHANNELS.KMS_REBUILD_DIR_INDEX, dirId, providerId, withEmbedding, resetHotData, embeddingOnly); return Promise.resolve({ success: true }) },
     cancelIndex: () => { transport.send(IPC_CHANNELS.KMS_CANCEL_INDEX); return Promise.resolve({ success: true }) },
     getStats: () => transport.invoke(IPC_CHANNELS.KMS_GET_STATS),
     onIndexProgress: (callback: (progress: {

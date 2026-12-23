@@ -1521,7 +1521,7 @@ class KMSService {
     )
   }
 
-  async rebuildDirIndex(dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false): Promise<void> {
+  async rebuildDirIndex(dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false, embeddingOnly: boolean = false): Promise<void> {
     if (!providerId) {
       const llmConfig = this.getKmsLLMConfig()
       providerId = llmConfig?.providerId
@@ -1529,12 +1529,12 @@ class KMSService {
     const workerClient = KMSIndexWorkerClientService.getInstance()
     await workerClient.runTask(
       'rebuildDir',
-      [dirId, providerId, withEmbedding, resetHotData],
+      [dirId, providerId, withEmbedding, resetHotData, embeddingOnly],
       async () => {
         const indexManager = KMSIndexManagerService.getInstance()
         await indexManager.rebuildDirIndex(dirId, providerId, (progress) => {
           this.notifyProgress(progress)
-        }, withEmbedding, resetHotData)
+        }, withEmbedding, resetHotData, embeddingOnly)
       },
     )
   }

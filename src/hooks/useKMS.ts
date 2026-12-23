@@ -436,11 +436,11 @@ export function useKMS() {
     }
   }, [])
 
-  const rebuildDirIndex = useCallback(async (dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false) => {
+  const rebuildDirIndex = useCallback(async (dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false, embeddingOnly: boolean = false) => {
     setIsIndexing(true)
     setIndexProgress({ phase: 'crawling', current: 0, total: 0, message: '' })
     try {
-      await window.electronAPI.kms.rebuildDirIndex(dirId, providerId, withEmbedding, resetHotData)
+      await window.electronAPI.kms.rebuildDirIndex(dirId, providerId, withEmbedding, resetHotData, embeddingOnly)
     } catch (err) {
       setIsIndexing(false)
       setIndexProgress(null)
