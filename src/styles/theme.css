@@ -1623,6 +1623,8 @@ html.dark .wa-chat-area::before {
   position: absolute;
   inset: 0;
   overflow: auto;
+  /* 历史补载由 MessageList 手动回补 scrollTop，关闭浏览器自动锚定避免双重校正 */
+  overflow-anchor: none;
   display: flex;
   flex-direction: column;
   gap: 13px;

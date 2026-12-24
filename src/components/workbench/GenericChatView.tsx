@@ -96,7 +96,7 @@ const GenericChatView: React.FC<GenericChatViewProps> = ({
         </div>
       )}
 
-      <div ref={chatContainerRef} onScroll={handleScroll} style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
+      <div ref={chatContainerRef} onScroll={handleScroll} style={{ flex: 1, overflowY: 'auto', minHeight: 0, overflowAnchor: 'none' }}>
         {!loading && normalizedMessages.length === 0 ? (
           <div style={{ textAlign: 'center', paddingTop: '20vh' }}>
             <RobotOutlined style={{ fontSize: 48, color: token.colorTextQuaternary, marginBottom: 16 }} />

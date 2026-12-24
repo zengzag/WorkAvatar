@@ -29,7 +29,21 @@ const makeUserMessages = (count: number): MessageWithThought[] =>
 
 const noop = () => { /* noop */ }
 
-const Harness: React.FC<{ messages: MessageWithThought[] }> = ({ messages }) => {
+interface HarnessProps {
+  messages: MessageWithThought[]
+  hasOlderMessages?: boolean
+  loadingOlderMessages?: boolean
+  onLoadOlderMessages?: () => void
+  totalMessageCount?: number
+}
+
+const Harness: React.FC<HarnessProps> = ({
+  messages,
+  hasOlderMessages = false,
+  loadingOlderMessages = false,
+  onLoadOlderMessages,
+  totalMessageCount,
+}) => {
   const chatContainerRef = useRef<HTMLDivElement | null>(null)
   return (
     <div ref={chatContainerRef} data-testid="chat-scroll">
@@ -48,7 +62,10 @@ const Harness: React.FC<{ messages: MessageWithThought[] }> = ({ messages }) => 
         onOpenComparison={noop}
         getToolDisplayName={(name) => name}
         providers={[]}
-        hasOlderMessages={false}
+        hasOlderMessages={hasOlderMessages}
+        loadingOlderMessages={loadingOlderMessages}
+        onLoadOlderMessages={onLoadOlderMessages}
+        totalMessageCount={totalMessageCount}
       />
     </div>
   )
@@ -60,16 +77,18 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function renderList(messages: MessageWithThought[]) {
+async function renderList(messages: MessageWithThought[], initialOpts: Omit<HarnessProps, 'messages'> = {}) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
-  const rerender = async (next: MessageWithThought[]) => {
+  let opts = { ...initialOpts }
+  const rerender = async (next: MessageWithThought[], nextOpts?: Omit<HarnessProps, 'messages'>) => {
+    if (nextOpts) opts = { ...opts, ...nextOpts }
     await act(async () => {
       root.render(
         <ConfigProvider>
           <AntApp>
-            <Harness messages={next} />
+            <Harness messages={next} {...opts} />
           </AntApp>
         </ConfigProvider>
       )
@@ -120,5 +139,39 @@ describe('MessageList 历史展开后追加新消息', () => {
     await rerender(makeUserMessages(12))
     expect(bubbleCount(container)).toBe(8)
     expect(hasLoadOlder(container)).toBe(true)
+  })
+})
+
+describe('MessageList 分页补载更早历史', () => {
+  it('先展开本地已加载消息，全部展示后才请求更早一页，且补载后不裁出新空洞', async () => {
+    const onLoadOlderMessages = vi.fn()
+    const page = makeUserMessages(10)
+    const { container, rerender } = await renderList(page, {
+      hasOlderMessages: true,
+      onLoadOlderMessages,
+      totalMessageCount: 13,
+    })
+    const getLoadOlderButton = () => Array.from(container.querySelectorAll('button'))
+      .find((el) => (el.textContent || '').includes(LOAD_OLDER_TEXT))!
+    expect(bubbleCount(container)).toBe(8)
+
+    // 第一次：展开本地被窗口折叠的 2 条，不触发后端补载
+    await act(async () => { getLoadOlderButton().click() })
+    expect(bubbleCount(container)).toBe(10)
+    expect(onLoadOlderMessages).not.toHaveBeenCalled()
+
+    // 本地已全部展示后，才向后端补载更早一页
+    await act(async () => { getLoadOlderButton().click() })
+    expect(onLoadOlderMessages).toHaveBeenCalledTimes(1)
+
+    // 模拟补载返回 3 条更早消息并前置插入：应完整展示全部 13 条
+    const older: MessageWithThought[] = [2, 1, 0].map(i => ({
+      id: `msg_old_${i}`,
+      role: 'user' as const,
+      content: `更早消息 ${i}`,
+      timestamp: 1699990000000 + i,
+    }))
+    await rerender([...older, ...page], { totalMessageCount: 13 })
+    expect(bubbleCount(container)).toBe(13)
   })
 })
