@@ -464,6 +464,9 @@ const electronAPI = {
     /** 面板拖拽边缘调整宽高；anchorX/anchorY 为保持不动的那条边 */
     setPanelSize: (size: { width?: number; height?: number; anchorX?: 'left' | 'right'; anchorY?: 'top' | 'bottom' }) =>
       transport.send(IPC_CHANNELS.SECRETARY_SET_PANEL_SIZE, size),
+    /** 通知卡片弹出时按内容高度临时收缩窗口；null 恢复用户设定的面板高度 */
+    setPanelPopupHeight: (height: number | null) =>
+      transport.send(IPC_CHANNELS.SECRETARY_SET_PANEL_POPUP_HEIGHT, height),
     /** 挂件窗口透明区域的鼠标穿透开关 */
     setIgnoreMouse: (ignore: boolean) => transport.send(IPC_CHANNELS.SECRETARY_SET_IGNORE_MOUSE, ignore),
     quit: () => transport.invoke(IPC_CHANNELS.SECRETARY_QUIT),
