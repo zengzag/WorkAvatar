@@ -150,10 +150,10 @@ export function registerKMSHandlers(): void {
       })
   })
 
-  ipcMain.on(IPC_CHANNELS.KMS_REBUILD_DIR_INDEX, (_event, dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false) => {
-    logger.info(`Rebuild dir index requested: ${dirId} (withEmbedding=${withEmbedding}, resetHot=${resetHotData})`)
+  ipcMain.on(IPC_CHANNELS.KMS_REBUILD_DIR_INDEX, (_event, dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false, embeddingOnly: boolean = false) => {
+    logger.info(`Rebuild dir index requested: ${dirId} (withEmbedding=${withEmbedding}, resetHot=${resetHotData}, embeddingOnly=${embeddingOnly})`)
     Promise.resolve()
-      .then(() => kmsService.rebuildDirIndex(dirId, providerId, withEmbedding, resetHotData))
+      .then(() => kmsService.rebuildDirIndex(dirId, providerId, withEmbedding, resetHotData, embeddingOnly))
       .catch((err: any) => {
         const msg = String(err?.message || err)
         logger.error('rebuildDirIndex failed:', msg)

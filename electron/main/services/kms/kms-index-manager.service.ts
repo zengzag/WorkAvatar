@@ -83,14 +83,14 @@ class KMSIndexManagerService {
     return this.runIndexPipeline('incremental', onProgress, { providerId, withEmbedding })
   }
 
-  async rebuildDirIndex(dirId: string, providerId?: string, onProgress?: ProgressCallback, withEmbedding: boolean = true, resetHotData: boolean = false): Promise<void> {
-    return this.runIndexPipeline('rebuild-dir', onProgress, { providerId, withEmbedding, dirId, resetHotData })
+  async rebuildDirIndex(dirId: string, providerId?: string, onProgress?: ProgressCallback, withEmbedding: boolean = true, resetHotData: boolean = false, embeddingOnly: boolean = false): Promise<void> {
+    return this.runIndexPipeline('rebuild-dir', onProgress, { providerId, withEmbedding, dirId, resetHotData, embeddingOnly })
   }
 
   private async runIndexPipeline(
     mode: 'full' | 'incremental' | 'rebuild-dir',
     onProgress?: ProgressCallback,
-    options: { providerId?: string; withEmbedding?: boolean; dirId?: string; resetHotData?: boolean } = {},
+    options: { providerId?: string; withEmbedding?: boolean; dirId?: string; resetHotData?: boolean; embeddingOnly?: boolean } = {},
   ): Promise<void> {
     // 并发防护：增量/全量/合集深处理并发触发时，直接覆盖 abortController 会让
     // 前一管线失去取消能力，且两条管线并发写同一批状态机互相踩踏
@@ -99,9 +99,39 @@ class KMSIndexManagerService {
       onProgress?.({ phase: 'error', current: 0, total: 0, message: '已有索引任务在进行中，请等待完成或取消后再试' })
       throw new Error('INDEX_PIPELINE_RUNNING')
     }
-    const { withEmbedding = true, dirId, resetHotData = false } = options
+    const { withEmbedding = true, dirId, resetHotData = false, embeddingOnly = false } = options
     const abortController = token.controller
     const signal = token.signal
+
+    // 仅重建智能索引：跳过扫描/解析/全文索引，只对已有索引条目强制重新生成向量嵌入
+    if (embeddingOnly) {
+      try {
+        logger.info('Embedding-only rebuild started')
+        const KMSService = (await import('./kms.service')).default
+        const hasEmbeddingConfig = Boolean(
+          KMSService.getInstance().getKmsEmbeddingConfigPublic() || LLMClientService.getInstance().getDefaultEmbeddingConfig()
+        )
+        if (!hasEmbeddingConfig) {
+          onProgress?.({ phase: 'error', current: 0, total: 0, message: '未配置 Embedding 模型，请在「设置 - 模型设置」中配置智能索引模型后重试' })
+          return
+        }
+        onProgress?.({ phase: 'embedding', current: 0, total: 0, message: '正在重建智能索引...' })
+        await KMSEmbeddingService.getInstance().generateEmbeddings(undefined, onProgress, signal, true)
+        if (signal.aborted) {
+          logger.info('Embedding-only rebuild cancelled')
+          onProgress?.({ phase: 'done', current: 0, total: 0, message: '已取消', cancelled: true })
+        } else {
+          logger.info('Embedding-only rebuild completed')
+          onProgress?.({ phase: 'done', current: 0, total: 0, message: '智能索引重建完成' })
+        }
+      } catch (err: any) {
+        logger.error('Embedding-only rebuild failed:', err)
+        onProgress?.({ phase: 'error', current: 0, total: 0, message: err?.message || String(err) })
+      } finally {
+        this.releaseAbortController(abortController)
+      }
+      return
+    }
 
     const isFull = mode === 'full'
     const isIncremental = mode === 'incremental'

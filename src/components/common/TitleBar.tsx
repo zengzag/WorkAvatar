@@ -13,6 +13,8 @@ import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router-dom'
 import { useAppearanceStore, getEffectiveTheme } from '../../stores/appearance.store'
 import { useNavConfigStore } from '../../stores/nav.store'
+import { isMacDesktop } from '../../utils/platform'
+import MacTrafficLights from './MacTrafficLights'
 import type { RemoteWindowContext } from '../../../electron/shared/ipc-channels'
 
 /** 可分离为独立窗口的内置 tab key（与后端 DETACHABLE_TABS 对齐，排除 settings；插件 tab 走 nav.store 的 detachable） */
@@ -35,6 +37,8 @@ const TitleBar: React.FC = () => {
   const isDark = getEffectiveTheme(themeMode) === 'dark'
 
   const isBrowserWindow = window.electronAPI.remote?.isBrowser === true
+  // macOS 本地窗口：使用系统惯例的左侧红/黄/绿交通灯，替代右侧 Windows 风格控件
+  const isMac = isMacDesktop()
   const [remoteCtx, setRemoteCtx] = useState<RemoteWindowContext | null>(null)
   useEffect(() => {
     if (!isBrowserWindow) return
@@ -132,17 +136,25 @@ const TitleBar: React.FC = () => {
       style={dragStyle}
       onDoubleClick={handleToggleMaximize}
     >
-      {/* 左侧：品牌标识 */}
+      {/* 左侧：macOS 交通灯 + 品牌标识 */}
       <div
         className="wa-titlebar-left"
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 8,
-          paddingLeft: 12,
+          paddingLeft: isMac ? 0 : 12,
           minWidth: 0,
         }}
       >
+        {!isBrowserWindow && isMac && (
+          <MacTrafficLights
+            onClose={() => window.electronAPI.window.close()}
+            onMinimize={() => window.electronAPI.window.minimize()}
+            onZoom={handleToggleMaximize}
+            isMaximized={isMaximized}
+          />
+        )}
         <span className="wa-brand-mark">W</span>
         <span className="wa-brand-name">WorkAvatar</span>
         {isBrowserWindow && (
@@ -204,7 +216,7 @@ const TitleBar: React.FC = () => {
             style={btnStyle}
           />
         </Tooltip>
-        {!isBrowserWindow && (
+        {!isBrowserWindow && !isMac && (
           <>
             <Button
               type="text"

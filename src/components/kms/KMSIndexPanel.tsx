@@ -33,7 +33,7 @@ interface KMSIndexPanelProps {
   isIndexing: boolean
   indexProgress: IndexProgress | null
   onUpdateIndex: (withEmbedding?: boolean) => void
-  onRebuildIndex: (withEmbedding?: boolean, dirId?: string, resetHotData?: boolean) => void
+  onRebuildIndex: (withEmbedding?: boolean, dirId?: string, resetHotData?: boolean, embeddingOnly?: boolean) => void
   onCancelIndex: () => void
   autoIndexConfig: KMSAutoIndexConfig
   autoIndexStatus: KMSAutoIndexStatus | null
@@ -54,6 +54,7 @@ const PHASE_LABEL_KEYS: Record<string, string> = {
 interface RebuildFormValue {
   dirId: string
   resetHotData: boolean
+  embeddingOnly: boolean
 }
 
 interface RebuildConfirmContentProps {
@@ -64,8 +65,13 @@ const RebuildConfirmContent = forwardRef<RebuildFormValue, RebuildConfirmContent
   const { t } = useTranslation()
   const [dirId, setDirId] = useState<string>('')
   const [resetHot, setResetHot] = useState(false)
+  const [embeddingOnly, setEmbeddingOnly] = useState(false)
 
-  useImperativeHandle(ref, () => ({ dirId, resetHotData: resetHot }), [dirId, resetHot])
+  useImperativeHandle(ref, () => ({
+    dirId: embeddingOnly ? '' : dirId,
+    resetHotData: embeddingOnly ? false : resetHot,
+    embeddingOnly,
+  }), [dirId, resetHot, embeddingOnly])
 
   const dirOptions = dirs && dirs.length > 0
     ? [
@@ -76,8 +82,16 @@ const RebuildConfirmContent = forwardRef<RebuildFormValue, RebuildConfirmContent
 
   return (
     <div>
-      <p>{t('kms.rebuildIndexConfirm')}</p>
-      {dirOptions.length > 0 && (
+      <p>{embeddingOnly ? t('kms.rebuildIndexEmbeddingOnlyConfirm') : t('kms.rebuildIndexConfirm')}</p>
+      <div style={{ marginTop: 12 }}>
+        <Checkbox checked={embeddingOnly} onChange={e => setEmbeddingOnly(e.target.checked)}>
+          {t('kms.rebuildIndexEmbeddingOnly')}
+        </Checkbox>
+        <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 2 }}>
+          {t('kms.rebuildIndexEmbeddingOnlyHint')}
+        </Text>
+      </div>
+      {!embeddingOnly && dirOptions.length > 0 && (
         <div style={{ marginTop: 12 }}>
           <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>{t('kms.rebuildIndexSelectDir')}</Text>
           <Select
@@ -88,11 +102,13 @@ const RebuildConfirmContent = forwardRef<RebuildFormValue, RebuildConfirmContent
           />
         </div>
       )}
-      <div style={{ marginTop: 12 }}>
-        <Checkbox checked={resetHot} onChange={e => setResetHot(e.target.checked)}>
-          {t('kms.rebuildIndexResetHot')}
-        </Checkbox>
-      </div>
+      {!embeddingOnly && (
+        <div style={{ marginTop: 12 }}>
+          <Checkbox checked={resetHot} onChange={e => setResetHot(e.target.checked)}>
+            {t('kms.rebuildIndexResetHot')}
+          </Checkbox>
+        </div>
+      )}
     </div>
   )
 })
@@ -253,8 +269,8 @@ const KMSIndexPanel: React.FC<KMSIndexPanelProps> = ({
       okText: t('common.confirm'),
       cancelText: t('common.cancel'),
       onOk: () => {
-        const { dirId, resetHotData } = formRef.current ?? { dirId: '', resetHotData: false }
-        onRebuildIndex(withEmbedding, dirId || undefined, resetHotData)
+        const { dirId, resetHotData, embeddingOnly } = formRef.current ?? { dirId: '', resetHotData: false, embeddingOnly: false }
+        onRebuildIndex(embeddingOnly ? true : withEmbedding, dirId || undefined, resetHotData, embeddingOnly)
       },
     })
   }, [dirs, withEmbedding, onRebuildIndex, modal, t])

@@ -15,6 +15,8 @@ import { useAppearanceStore, getEffectiveTheme } from '../../stores/appearance.s
 import { useNavConfigStore } from '../../stores/nav.store'
 import { hasDirtyCloseGuard } from '../../plugins/loader'
 import { PageVisibleBoundary } from './page-visibility'
+import { isMacDesktop } from '../../utils/platform'
+import MacTrafficLights from './MacTrafficLights'
 
 /**
  * Tab 独立窗口壳：
@@ -32,6 +34,8 @@ const TabWindowLayout: React.FC = () => {
   const themeMode = useAppearanceStore((s) => s.themeMode)
   const setThemeMode = useAppearanceStore((s) => s.setThemeMode)
   const isDark = getEffectiveTheme(themeMode) === 'dark'
+  // macOS 本地窗口：使用系统惯例的左侧红/黄/绿交通灯，替代右侧 Windows 风格控件
+  const isMac = isMacDesktop()
 
   const [isMaximized, setIsMaximized] = useState(false)
   // 当前窗口所属 tabKey（从主进程查询；主窗口渲染进程不会渲染此组件）
@@ -127,19 +131,27 @@ const TabWindowLayout: React.FC = () => {
         style={dragStyle}
         onDoubleClick={handleToggleMaximize}
       >
-        {/* 左侧：回到主窗口按钮 + 当前 tab 名称 */}
+        {/* 左侧：macOS 交通灯 + 回到主窗口按钮 + 当前 tab 名称 */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            paddingLeft: 8,
+            paddingLeft: isMac ? 0 : 8,
             fontSize: 12,
             color: token.colorTextSecondary,
             fontWeight: 500,
             ...({ WebkitAppRegion: 'no-drag' } as React.CSSProperties),
           }}
         >
+          {isMac && (
+            <MacTrafficLights
+              onClose={handleClose}
+              onMinimize={() => window.electronAPI.window.minimize()}
+              onZoom={handleToggleMaximize}
+              isMaximized={isMaximized}
+            />
+          )}
           <Tooltip title={t('tabWindow.returnToMain')} placement="bottom">
             <Button
               type="text"
@@ -170,28 +182,32 @@ const TabWindowLayout: React.FC = () => {
               style={btnStyle}
             />
           </Tooltip>
-          <Button
-            type="text"
-            size="small"
-            icon={<MinusOutlined />}
-            onClick={() => window.electronAPI.window.minimize()}
-            style={btnStyle}
-          />
-          <Button
-            type="text"
-            size="small"
-            icon={isMaximized ? <BlockOutlined /> : <BorderOutlined />}
-            onClick={handleToggleMaximize}
-            style={btnStyle}
-          />
-          <Button
-            type="text"
-            size="small"
-            icon={<CloseOutlined />}
-            onClick={handleClose}
-            style={{ ...btnStyle, borderRadius: 0 }}
-            className="tabwindow-close-btn"
-          />
+          {!isMac && (
+            <>
+              <Button
+                type="text"
+                size="small"
+                icon={<MinusOutlined />}
+                onClick={() => window.electronAPI.window.minimize()}
+                style={btnStyle}
+              />
+              <Button
+                type="text"
+                size="small"
+                icon={isMaximized ? <BlockOutlined /> : <BorderOutlined />}
+                onClick={handleToggleMaximize}
+                style={btnStyle}
+              />
+              <Button
+                type="text"
+                size="small"
+                icon={<CloseOutlined />}
+                onClick={handleClose}
+                style={{ ...btnStyle, borderRadius: 0 }}
+                className="tabwindow-close-btn"
+              />
+            </>
+          )}
         </div>
 
         <style>{`

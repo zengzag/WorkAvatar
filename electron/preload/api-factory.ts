@@ -130,6 +130,8 @@ export interface IpcLike {
 export interface RemoteRuntimeMeta {
   /** 浏览器直连模式（无 Electron 壳）：隐藏窗口控件等桌面专属 UI */
   isBrowser?: boolean
+  /** 宿主平台：Electron 本地窗口传 process.platform，浏览器直连为 'web'（渲染端据此做平台差异化 UI） */
+  platform?: string
   getWindowContext: () => Promise<RemoteWindowContext | null>
   onConnectionState: (callback: (ctx: RemoteWindowContext) => void) => () => void
   /** 浏览器模式下把本地文件上传到 A 并返回 A 端绝对路径 */
@@ -138,6 +140,8 @@ export interface RemoteRuntimeMeta {
 
 export function createElectronAPI(transport: IpcLike, remoteMeta: RemoteRuntimeMeta) {
 const electronAPI = {
+  /** 宿主平台标识（darwin / win32 / linux / web） */
+  platform: remoteMeta.platform ?? 'web',
   workspace: {
     openInExplorer: (params: WorkspaceOpenInExplorerParams) => transport.invoke(IPC_CHANNELS.WORKSPACE_OPEN_IN_EXPLORER, params),
     deleteTaskDir: (path: string) => transport.invoke(IPC_CHANNELS.WORKSPACE_DELETE_TASK_DIR, path),
@@ -632,7 +636,7 @@ const electronAPI = {
     openFileDir: (filePath: string) => transport.invoke(IPC_CHANNELS.KMS_OPEN_FILE_DIR, filePath),
     buildIndex: (providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false) => { transport.send(IPC_CHANNELS.KMS_BUILD_INDEX, providerId, withEmbedding, resetHotData); return Promise.resolve({ success: true }) },
     incrementalIndex: (providerId?: string, withEmbedding: boolean = true) => { transport.send(IPC_CHANNELS.KMS_INCREMENTAL_INDEX, providerId, withEmbedding); return Promise.resolve({ success: true }) },
-    rebuildDirIndex: (dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false) => { transport.send(IPC_CHANNELS.KMS_REBUILD_DIR_INDEX, dirId, providerId, withEmbedding, resetHotData); return Promise.resolve({ success: true }) },
+    rebuildDirIndex: (dirId: string, providerId?: string, withEmbedding: boolean = true, resetHotData: boolean = false, embeddingOnly: boolean = false) => { transport.send(IPC_CHANNELS.KMS_REBUILD_DIR_INDEX, dirId, providerId, withEmbedding, resetHotData, embeddingOnly); return Promise.resolve({ success: true }) },
     cancelIndex: () => { transport.send(IPC_CHANNELS.KMS_CANCEL_INDEX); return Promise.resolve({ success: true }) },
     getStats: () => transport.invoke(IPC_CHANNELS.KMS_GET_STATS),
     onIndexProgress: (callback: (progress: {

@@ -191,7 +191,7 @@ parentPort?.on('message', (msg: WorkerMessage) => {
               break
             case 'rebuildDir':
               await KMSIndexManagerService.getInstance().rebuildDirIndex(
-                args[0], args[1], progressForwarder, args[2] ?? true, args[3] ?? false,
+                args[0], args[1], progressForwarder, args[2] ?? true, args[3] ?? false, args[4] ?? false,
               )
               result = undefined
               break

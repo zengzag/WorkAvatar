@@ -313,6 +313,7 @@ export async function installWebBridge(): Promise<void> {
   await bridge.connect()
   const meta: RemoteRuntimeMeta = {
     isBrowser: true,
+    platform: 'web',
     getWindowContext: async () => bridge.getContext(),
     onConnectionState: (cb) => bridge.onState(cb),
     uploadFile: uploadBrowserFile,

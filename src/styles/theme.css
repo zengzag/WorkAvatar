@@ -2009,6 +2009,79 @@ html.dark .wa-inline-approval {
   color: #fff !important;
 }
 
+/* macOS 窗口控制：左侧红/黄/绿交通灯（20px 热区 + 12px 圆点，圆点间距 8px 对齐系统） */
+.wa-traffic-lights {
+  display: flex;
+  align-items: center;
+  padding-left: 10px;
+  flex-shrink: 0;
+}
+
+.wa-traffic-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+}
+
+.wa-traffic-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0.5px solid rgba(0, 0, 0, 0.12);
+  transition: background 0.12s var(--wa-ease), filter 0.12s var(--wa-ease);
+}
+
+.wa-traffic-close .wa-traffic-dot { background: #ff5f57; }
+.wa-traffic-minimize .wa-traffic-dot { background: #febc2e; }
+.wa-traffic-zoom .wa-traffic-dot { background: #28c840; }
+
+.wa-traffic-btn:hover .wa-traffic-dot { filter: brightness(0.92); }
+.wa-traffic-btn:active .wa-traffic-dot { filter: brightness(0.8); }
+.wa-traffic-btn:focus-visible .wa-traffic-dot {
+  box-shadow: 0 0 0 2px var(--wa-bg), 0 0 0 3.5px var(--wa-accent);
+}
+
+.wa-traffic-glyph {
+  width: 8px;
+  height: 8px;
+  color: rgba(0, 0, 0, 0.58);
+  opacity: 0;
+  transition: opacity 0.08s linear;
+}
+
+.wa-traffic-glyph-stroke {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+
+.wa-traffic-glyph-fill { fill: currentColor; }
+
+/* 悬停整组时三个图标一起出现（与系统行为一致） */
+.wa-traffic-lights:hover .wa-traffic-glyph { opacity: 1; }
+
+/* 窗口失焦：圆点变灰，悬停时恢复彩色 */
+.wa-traffic-lights.is-inactive:not(:hover) .wa-traffic-dot {
+  background: #d5d5d5;
+  border-color: rgba(0, 0, 0, 0.08);
+}
+
+html.dark .wa-traffic-lights.is-inactive:not(:hover) .wa-traffic-dot {
+  background: #4a4f57;
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
 /* ---------- 任务侧栏 ---------- */
 
 .wa-task-item {
