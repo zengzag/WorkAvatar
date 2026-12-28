@@ -40,6 +40,7 @@ import {
 import { useStreamListeners, getPersistentEmployeeId, setPersistentEmployeeId } from './useStreamListeners'
 import { recoverSubSegmentsFromLog } from './run-recovery'
 import { forEachChunked } from '../utils/schedule'
+import { REMOTE_RECONNECTED_EVENT } from '../../electron/shared/remote/protocol'
 
 interface UseEmployeeChatParams {
   id: string | undefined
@@ -301,6 +302,9 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
   // 新建对话后延迟发送的微任务标记，组件卸载时清理避免 setState-after-unmount（B#7）
   // 用微任务而非 setTimeout：保证 sendMessage 内消息持久化先于任务列表刷新（IPC 顺序）
   const pendingSendMicrotaskRef = useRef(false)
+  /** 远程连接恢复后的原地状态同步入口（浏览器直连模式，无需整页刷新） */
+  const resyncAfterReconnectRef = useRef<() => Promise<void>>(async () => {})
+  const resyncInFlightRef = useRef(false)
 
   useEffect(() => {
     activeConversationIdRef.current = activeConversationId
@@ -613,6 +617,68 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
       } finally {
         reconcilingSessionsRef.current.delete(s.sessionId)
       }
+    }
+  }
+
+  /**
+   * 断线重连后原地恢复，替代整页刷新：
+   * 1) 对本地仍在跟踪的流式会话逐个接入并回放历史事件，补齐断线期间错过的增量与结束事件；
+   * 2) 恢复本地未跟踪但后端仍在运行的会话（其他窗口发起）；
+   * 3) 后端已结束且历史已淘汰的残留会话，以 DB 落库结果为准收尾。
+   */
+  resyncAfterReconnectRef.current = async () => {
+    if (resyncInFlightRef.current) return
+    resyncInFlightRef.current = true
+    try {
+      const trackedSessions = Array.from(streamStatesRef.current.keys())
+      for (const sessionId of trackedSessions) {
+        await attachAndReplaySession(sessionId)
+      }
+      await reconcileRunningStreams()
+      // 断线期间其他端可能新建/更新了任务，同步刷新当前员工会话列表
+      if (id) {
+        try { await refreshConversationList() } catch { /* ignore */ }
+      }
+      const stale = Array.from(streamStatesRef.current.entries())
+      if (stale.length > 0) {
+        let activeIds = new Set<string>()
+        try {
+          const active = await window.electronAPI.llm.listActiveSessions()
+          activeIds = new Set(
+            (Array.isArray(active) ? active : [])
+              .map((s: any) => String(s?.sessionId || ''))
+              .filter(Boolean),
+          )
+        } catch {
+          return
+        }
+        for (const [sessionId, state] of stale) {
+          if (activeIds.has(sessionId)) continue
+          streamStatesRef.current.delete(sessionId)
+          const convStillStreaming = Array.from(streamStatesRef.current.values())
+            .some(s => s.conversationId === state.conversationId && s.isStreaming)
+          if (convStillStreaming) continue
+          try {
+            const fullConv = await window.electronAPI.conversation.get(state.conversationId)
+            const raw = JSON.parse(fullConv?.messages_json || '[]')
+            const msgs = (Array.isArray(raw) ? raw : []).map((m: MessageWithThought) => ensureSegments(m))
+            if (msgs.length > 0) {
+              const paging = { hasOlder: false, oldestSeq: 0, total: msgs.length }
+              pagingRef.current = paging
+              _persistentPaging.set(state.conversationId, paging)
+              rememberFullMessages(state.conversationId, msgs)
+              setConvMessages(state.conversationId, clearStaleStreamingState(msgs))
+            }
+          } catch { /* 拉取失败保留现有缓存 */ }
+        }
+        const activeConvId = activeConversationIdRef.current
+        const streaming = !!activeConvId && Array.from(streamStatesRef.current.values())
+          .some(s => s.conversationId === activeConvId && s.isStreaming)
+        setIsStreaming(streaming)
+        isStreamingRef.current = streaming
+      }
+    } finally {
+      resyncInFlightRef.current = false
     }
   }
 
@@ -962,6 +1028,13 @@ const useEmployeeChat = ({ id, message, skipAutoInit, renderPaused = false }: Us
   const setupGlobalListenersRef = useRef(setupGlobalListeners)
   setupGlobalListenersRef.current = setupGlobalListeners
   replaySessionEventsRef.current = replaySessionEvents
+
+  useEffect(() => {
+    // 浏览器直连模式下断线重连不刷新页面：原地回放会话事件并恢复流式状态
+    const onReconnected = () => { void resyncAfterReconnectRef.current() }
+    window.addEventListener(REMOTE_RECONNECTED_EVENT, onReconnected)
+    return () => { window.removeEventListener(REMOTE_RECONNECTED_EVENT, onReconnected) }
+  }, [])
 
   useEffect(() => {
     // 无条件注册全局流监听：渲染进程重建后模块级流状态为空，

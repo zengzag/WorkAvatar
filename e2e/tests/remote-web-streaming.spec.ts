@@ -138,4 +138,38 @@ test.describe('远程访问 · 网页发起任务的输出过程同步', () => {
       await browser.close()
     }
   })
+
+  test('网页流式输出中途断网恢复：不刷新页面并补齐断线期间内容', async ({ app }) => {
+    await app.seed({ employee: { name: 'E2E-Stream-Reconnect', rules: '负责远程断线重连测试。' }, locale: 'zh-CN' })
+    const { window } = app
+    const remote = await enableRemote(window)
+    const browser = await launchBrowser()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page = await context.newPage()
+      await loginWeb(page, remote.port, remote.code)
+      await new AppShellPage(page).openTasks()
+      const webTasks = new TasksPage(page)
+      await webTasks.expectReady()
+
+      await webTasks.send('[[slow-stream]] 断线恢复测试')
+      // 等流式输出已经开始
+      await expect(webTasks.assistantMessages.last()).toContainText('E2E 回复', { timeout: 20_000 })
+      await page.evaluate(() => { (window as any).__waReconnectMarker = 'alive' })
+
+      // 模拟移动网络切换/断网：服务端继续产出，期间客户端收不到事件
+      await context.setOffline(true)
+      await page.waitForTimeout(1200)
+      await context.setOffline(false)
+
+      // 自动重连后原地补齐错过的流式内容并正常收尾，且页面未刷新
+      await expect(page.getByTestId('remote-window-badge')).toContainText('已连接', { timeout: 30_000 })
+      expect(await page.evaluate(() => (window as any).__waReconnectMarker)).toBe('alive')
+      await webTasks.waitForIdle()
+      await expect(webTasks.assistantMessages.last()).toContainText('断线恢复测试', { timeout: 20_000 })
+      await expect(webTasks.assistantMessages).toHaveCount(1)
+    } finally {
+      await browser.close()
+    }
+  })
 })

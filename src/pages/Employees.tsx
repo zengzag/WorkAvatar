@@ -13,6 +13,7 @@ import DeleteConversationOptions from '../components/employee-settings/DeleteCon
 import SubAgentProfilesDrawer from '../components/workbench/SubAgentProfilesDrawer'
 import EmployeeAvatar from '../components/common/EmployeeAvatar'
 import { useNavConfigStore } from '../stores/nav.store'
+import { REMOTE_RECONNECTED_EVENT } from '../../electron/shared/remote/protocol'
 import type { DeleteConversationState } from '../components/employee-settings/DeleteConversationOptions'
 import type { Employee } from '../types'
 
@@ -107,6 +108,13 @@ const Employees: React.FC = () => {
       loadEmployees()
     })
     return () => { unsub?.() }
+  }, [loadEmployees])
+
+  // 远程浏览器断线重连后刷新员工列表与统计
+  useEffect(() => {
+    const onReconnected = () => { void loadEmployees() }
+    window.addEventListener(REMOTE_RECONNECTED_EVENT, onReconnected)
+    return () => window.removeEventListener(REMOTE_RECONNECTED_EVENT, onReconnected)
   }, [loadEmployees])
 
   const formatLastActive = useCallback((timestamp: number | null | undefined): string => {

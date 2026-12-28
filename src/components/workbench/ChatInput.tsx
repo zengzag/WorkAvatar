@@ -11,6 +11,9 @@ import { type QueuedChatMessage, clearChatQueue, getChatQueue, saveChatQueue, ta
 import EmployeeAvatar from '../common/EmployeeAvatar'
 import CopyImageButton from '../common/CopyImageButton'
 import HostFilePicker from './HostFilePicker'
+import { prepareBrowserImageFile } from '../../utils/image-prepare'
+import { getAttachmentDisplayUrls } from '../../utils/attachment-display'
+import { REMOTE_UPLOAD_PROGRESS_EVENT } from '../../../electron/shared/remote/protocol'
 import type { Employee, ThinkingLevel } from '../../types'
 
 const { Text } = Typography
@@ -67,9 +70,25 @@ const formatQueuedPreview = (content: string): string =>
     .replace(/<path>([^<]*)<\/path>/g, (_match, path: string) => path.split(/[\\/]/).pop() || path)
     .trim()
 
-/** 生成图片附件项：data URL 先落盘为主进程附件，消息里以 wa-attachment:// 引用流转（避免 base64 进 DB/localStorage）。
- *  落盘失败（如主进程异常）时保留原 data URL，功能降级不中断。 */
-const buildAttachedImage = async (dataUrl: string, name: string): Promise<AttachedImage> => {
+/**
+ * 生成图片附件项：先按需压缩（浏览器远程模式），再落盘为主进程附件，
+ * 消息里以 wa-attachment:// 引用流转（避免 base64 进 DB/localStorage）。
+ * 落盘失败（如主进程异常）时保留原 data URL，功能降级不中断。
+ */
+const buildAttachedImage = async (file: Blob, name: string): Promise<AttachedImage> => {
+  let rawDataUrl = ''
+  try {
+    rawDataUrl = await blobToDataUrl(file)
+  } catch { /* 读取失败时后续走降级 */ }
+  let dataUrl = rawDataUrl
+  let finalName = name
+  if (rawDataUrl) {
+    try {
+      const prepared = await prepareBrowserImageFile(file, name, rawDataUrl)
+      dataUrl = prepared.dataUrl
+      finalName = prepared.name
+    } catch { /* 压缩失败保留原图 */ }
+  }
   let stored = dataUrl
   try {
     const result = await window.electronAPI?.attachment?.saveDataUrls([dataUrl])
@@ -78,7 +97,7 @@ const buildAttachedImage = async (dataUrl: string, name: string): Promise<Attach
   return {
     id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     dataUrl: stored,
-    name,
+    name: finalName,
   }
 }
 
@@ -496,6 +515,36 @@ const ChatInput: React.FC<{
   const [hostPickerOpen, setHostPickerOpen] = useState(false)
   const dragDepthRef = useRef(0)
   const [isDragOver, setIsDragOver] = useState(false)
+  // 浏览器远程模式上传进度（文件/图片共用），由浏览器桥派发事件驱动
+  const [uploadTasks, setUploadTasks] = useState<Record<number, { loaded: number; total: number; name?: string }>>({})
+  useEffect(() => {
+    const onProgress = (event: Event) => {
+      const detail = (event as CustomEvent).detail
+      if (!detail || typeof detail.id !== 'number') return
+      setUploadTasks((prev) => {
+        if (detail.done) {
+          if (!(detail.id in prev)) return prev
+          const next = { ...prev }
+          delete next[detail.id]
+          return next
+        }
+        const loaded = Number(detail.loaded) || 0
+        const total = Number(detail.total) || 0
+        const name = typeof detail.name === 'string' ? detail.name : undefined
+        const current = prev[detail.id]
+        if (current && current.loaded === loaded && current.total === total && current.name === name) return prev
+        return { ...prev, [detail.id]: { loaded, total, name } }
+      })
+    }
+    window.addEventListener(REMOTE_UPLOAD_PROGRESS_EVENT, onProgress)
+    return () => window.removeEventListener(REMOTE_UPLOAD_PROGRESS_EVENT, onProgress)
+  }, [])
+  const uploadTaskList = useMemo(() => Object.values(uploadTasks), [uploadTasks])
+  const uploadProgress = useMemo(() => {
+    const total = uploadTaskList.reduce((sum, item) => sum + (item.total || 0), 0)
+    const loaded = uploadTaskList.reduce((sum, item) => sum + Math.min(item.loaded || 0, item.total || item.loaded || 0), 0)
+    return { percent: total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null }
+  }, [uploadTaskList])
   /** 任务级完全允许（高权限）：确认弹窗"本轮任务不再提醒"与执行模式选择器共用同一登记，整个任务期间生效 */
   const taskFullAllow = useTaskPermissionStore((s) => (conversationId ? !!s.enabledKeys[conversationId] : false))
   const enableTaskFullAllow = useTaskPermissionStore((s) => s.enable)
@@ -715,6 +764,10 @@ const ChatInput: React.FC<{
   }, [getPlainText, slashCommands])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    // 输入法组合期间（如中文输入法输入英文后按回车确认）只提交上屏文本，不触发发送。
+    // macOS 下组合态的 Enter 仍会派发 key='Enter' 的 keydown（isComposing=true / keyCode=229），
+    // 这里需放行给 IME，否则会直接发送消息。
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       // 压缩期间禁止发送（流式回复期间允许排队，由 handleSend 入队）
@@ -951,26 +1004,17 @@ const ChatInput: React.FC<{
     const otherFiles = dropped.filter(f => !f.type.startsWith('image/'))
 
     if (imgFiles.length > 0) {
-      const loadedImages: AttachedImage[] = []
-      let loadedCount = 0
-      for (const file of imgFiles) {
-        const reader = new FileReader()
-        reader.onload = async (ev) => {
-          const dataUrl = ev.target?.result as string
-          loadedImages.push(await buildAttachedImage(dataUrl, file.name || 'pasted-image.png'))
-          loadedCount++
-          if (loadedCount === imgFiles.length) {
-            onImagesChange([...attachedImagesRef.current, ...loadedImages])
-          }
+      void (async () => {
+        const loadedImages: AttachedImage[] = []
+        for (const file of imgFiles) {
+          try {
+            loadedImages.push(await buildAttachedImage(file, file.name || 'pasted-image.png'))
+          } catch { /* 单张失败不阻断其他图片 */ }
         }
-        reader.onerror = () => {
-          loadedCount++
-          if (loadedCount === imgFiles.length && loadedImages.length > 0) {
-            onImagesChange([...attachedImagesRef.current, ...loadedImages])
-          }
+        if (loadedImages.length > 0) {
+          onImagesChange([...attachedImagesRef.current, ...loadedImages])
         }
-        reader.readAsDataURL(file)
-      }
+      })()
     }
 
     if (otherFiles.length > 0) {
@@ -1045,20 +1089,17 @@ const ChatInput: React.FC<{
 
     if (imageFiles.length > 0) {
       e.preventDefault()
-      const loadedImages: AttachedImage[] = []
-      let loadedCount = 0
-      for (const file of imageFiles) {
-        const reader = new FileReader()
-        reader.onload = async (ev) => {
-          const dataUrl = ev.target?.result as string
-          loadedImages.push(await buildAttachedImage(dataUrl, file.name || 'pasted-image.png'))
-          loadedCount++
-          if (loadedCount === imageFiles.length) {
-            onImagesChange([...attachedImagesRef.current, ...loadedImages])
-          }
+      void (async () => {
+        const loadedImages: AttachedImage[] = []
+        for (const file of imageFiles) {
+          try {
+            loadedImages.push(await buildAttachedImage(file, file.name || 'pasted-image.png'))
+          } catch { /* 单张失败不阻断其他图片 */ }
         }
-        reader.readAsDataURL(file)
-      }
+        if (loadedImages.length > 0) {
+          onImagesChange([...attachedImagesRef.current, ...loadedImages])
+        }
+      })()
       return
     }
 
@@ -1206,7 +1247,7 @@ const ChatInput: React.FC<{
         const imageType = item.types.find(type => type.startsWith('image/'))
         if (imageType) {
           const blob = await item.getType(imageType)
-          images.push(await buildAttachedImage(await blobToDataUrl(blob), 'pasted-image.png'))
+          images.push(await buildAttachedImage(blob, 'pasted-image.png'))
         } else if (item.types.includes('text/plain')) {
           texts.push(await (await item.getType('text/plain')).text())
         }
@@ -1273,27 +1314,19 @@ const ChatInput: React.FC<{
     const imageFiles = all.filter(f => f.type.startsWith('image/'))
     const otherFiles = all.filter(f => !f.type.startsWith('image/'))
 
-    // 1) 图片：逐个 FileReader → onImagesChange
+    // 1) 图片：读取/压缩后上传为附件 → onImagesChange
     if (imageFiles.length > 0) {
-      const loadedImages: AttachedImage[] = []
-      let loadedCount = 0
-      const total = imageFiles.length
-      const maybeFlush = () => {
-        loadedCount++
-        if (loadedCount === total && loadedImages.length > 0) {
+      void (async () => {
+        const loadedImages: AttachedImage[] = []
+        for (const file of imageFiles) {
+          try {
+            loadedImages.push(await buildAttachedImage(file, file.name))
+          } catch { /* 单张失败不阻断其他图片 */ }
+        }
+        if (loadedImages.length > 0) {
           onImagesChange([...attachedImagesRef.current, ...loadedImages])
         }
-      }
-      for (const file of imageFiles) {
-        const reader = new FileReader()
-        reader.onload = async (ev) => {
-          const dataUrl = ev.target?.result as string
-          loadedImages.push(await buildAttachedImage(dataUrl, file.name))
-          maybeFlush()
-        }
-        reader.onerror = maybeFlush
-        reader.readAsDataURL(file)
-      }
+      })()
     }
 
     // 2) 非图片文件：构造令牌插入光标位置
@@ -1992,21 +2025,46 @@ const ChatInput: React.FC<{
           )}
         </div>
       )}
+      {uploadTaskList.length > 0 && (
+        <div
+          data-testid="chat-upload-progress"
+          style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 2px 6px', fontSize: 12, color: token.colorTextSecondary }}
+        >
+          <LoadingOutlined spin style={{ fontSize: 12 }} />
+          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {uploadTaskList.length === 1 && uploadTaskList[0].name
+              ? t('workbench.uploadingFileNamed', { name: uploadTaskList[0].name, percent: uploadProgress.percent ?? 0 })
+              : t('workbench.uploadingFiles', { count: uploadTaskList.length, percent: uploadProgress.percent ?? 0 })}
+          </span>
+          <div style={{ flex: 1, height: 4, minWidth: 60, borderRadius: 2, background: token.colorFillSecondary, overflow: 'hidden' }}>
+            <div style={{
+              width: `${uploadProgress.percent ?? 0}%`,
+              height: '100%',
+              borderRadius: 2,
+              background: token.colorPrimary,
+              transition: 'width 0.15s ease',
+            }} />
+          </div>
+        </div>
+      )}
       {attachedImages.length > 0 && (
         <div style={{ display: 'flex', gap: 6, padding: '4px 0 6px', flexWrap: 'wrap' }}>
-          {attachedImages.map(img => (
-            <div key={img.id} className="wa-image-thumb" style={{ border: '1px solid var(--wa-glass-border)' }}>
-              <img src={img.dataUrl} alt={img.name} style={{ width: 72, height: 72, objectFit: 'cover', display: 'block' }} />
-              <CopyImageButton
-                src={img.dataUrl}
-                dataTestId="chat-attached-image-copy"
-                style={{ position: 'absolute', right: 2, bottom: 2, zIndex: 2 }}
-              />
-              <Button type="text" size="small" icon={<CloseOutlined style={{ fontSize: 10 }} />}
-                onClick={() => removeImage(img.id)}
-                style={{ position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,0.5)', color: '#fff', borderRadius: 3, padding: 0, width: 16, height: 16, minWidth: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }} />
-            </div>
-          ))}
+          {attachedImages.map(img => {
+            const display = getAttachmentDisplayUrls(img.dataUrl)
+            return (
+              <div key={img.id} className="wa-image-thumb" style={{ border: '1px solid var(--wa-glass-border)' }}>
+                <img src={display.thumb} alt={img.name} loading="lazy" decoding="async" style={{ width: 72, height: 72, objectFit: 'cover', display: 'block' }} />
+                <CopyImageButton
+                  src={img.dataUrl}
+                  dataTestId="chat-attached-image-copy"
+                  style={{ position: 'absolute', right: 2, bottom: 2, zIndex: 2 }}
+                />
+                <Button type="text" size="small" icon={<CloseOutlined style={{ fontSize: 10 }} />}
+                  onClick={() => removeImage(img.id)}
+                  style={{ position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,0.5)', color: '#fff', borderRadius: 3, padding: 0, width: 16, height: 16, minWidth: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }} />
+              </div>
+            )
+          })}
         </div>
       )}
       {modelTags.length > 0 && (
@@ -2088,6 +2146,8 @@ const ChatInput: React.FC<{
                       value={editingQueueText}
                       onChange={(e) => setEditingQueueText(e.target.value)}
                       onKeyDown={(e) => {
+                        // 输入法组合期间的 Enter 用于上屏候选，不保存编辑
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault()
                           saveEditQueued()
@@ -2131,8 +2191,10 @@ const ChatInput: React.FC<{
                       {item.images.slice(0, 5).map((src, imageIndex) => (
                         <img
                           key={`${src}_${imageIndex}`}
-                          src={src}
+                          src={getAttachmentDisplayUrls(src).thumb}
                           alt=""
+                          loading="lazy"
+                          decoding="async"
                           style={{
                             width: 26, height: 26, objectFit: 'cover', display: 'block',
                             borderRadius: 4, border: `1px solid ${token.colorBorderSecondary}`,

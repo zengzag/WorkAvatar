@@ -102,6 +102,27 @@ describe('RemoteAuthService 设备登录凭证', () => {
     expect(after.token_expires_at).toBeLessThanOrEqual(createdAt + REMOTE_DEVICE_MAX_TTL_S)
   })
 
+  it('长连接业务请求期间通过 touchDevice 滑动续期', () => {
+    const auth = resetAuth()
+    const issued = auth.issueDevice('网页浏览器', '10.0.0.2', 'UA')
+    expect(auth.verifyDevice(issued.id, issued.token, '10.0.0.2', 'UA').ok).toBe(true)
+    const now = Math.floor(Date.now() / 1000)
+    const cached = (auth as any).deviceCache.get(issued.id)
+    // 模拟长时间仅走 WebSocket：缓存里的有效期临近、上次刷新超过节流间隔
+    cached.expiresAt = now + 60
+    cached.touchedAt = Date.now() - 120_000
+    state.db.prepare('UPDATE remote_devices SET token_expires_at = ?, last_seen_at = ? WHERE id = ?')
+      .run(now + 60, now - 3600, issued.id)
+
+    auth.touchDevice(issued.id)
+
+    const row = state.db.prepare('SELECT token_expires_at, last_seen_at FROM remote_devices WHERE id = ?')
+      .get(issued.id) as { token_expires_at: number; last_seen_at: number }
+    expect(row.token_expires_at).toBeGreaterThan(now + 60)
+    expect(row.last_seen_at).toBeGreaterThanOrEqual(now - 5)
+    expect(cached.expiresAt).toBe(row.token_expires_at)
+  })
+
   it('吊销全部设备并列出凭证信息', () => {
     const auth = resetAuth()
     const d1 = auth.issueDevice('网页浏览器', '10.0.0.2', 'UA-1')

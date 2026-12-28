@@ -24,6 +24,7 @@ import { useIsMobile, isMobileViewport } from '../hooks/useResponsive'
 import { getActiveBranchData } from '../hooks/chat-helpers'
 import { getCachedSceneDefaultModel } from '../utils/default-model'
 import { requestPendingTaskJump, subscribePendingTaskJump } from '../utils/pending-task-jump'
+import { REMOTE_RECONNECTED_EVENT } from '../../electron/shared/remote/protocol'
 import { getDirName } from '../utils/format'
 import { PluginViewSlot } from '../plugins/view-slot'
 import type { AttachedImage, ModelSelection } from '../components/workbench'
@@ -267,6 +268,16 @@ const Tasks: React.FC = () => {
       await loadGlobalTasksRef.current()
     })
     return () => { unsub?.() }
+  }, [loadEmployees])
+
+  // 远程浏览器断线重连后刷新任务与员工列表，补齐断线期间其他端产生的新数据
+  useEffect(() => {
+    const onReconnected = () => {
+      void loadEmployees()
+      void loadGlobalTasksRef.current()
+    }
+    window.addEventListener(REMOTE_RECONNECTED_EVENT, onReconnected)
+    return () => window.removeEventListener(REMOTE_RECONNECTED_EVENT, onReconnected)
   }, [loadEmployees])
 
   // 清理无效选中态：newTaskEmployeeId / currentEmployeeId 若不在员工列表中则重置

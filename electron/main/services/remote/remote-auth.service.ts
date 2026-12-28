@@ -79,7 +79,7 @@ function sanitizeUserAgent(input: string): string {
  * - 自签证书（首次开启时生成，存 dataDir/remote/tls，指纹用于核对主机身份）
  * - 一次性配对码（5 分钟有效、按 IP 错 5 次锁 5 分钟、全局错 20 次锁 5 分钟）
  * - 设备登录凭证（与 IP 无关：A 端只存 sha256，浏览器端保存在 HttpOnly Cookie；
- *   闲置 7 天失效、最长 30 天，活跃使用自动滑动续期，可单个/全部吊销）
+ *   闲置 30 天失效、最长 365 天，活跃使用自动滑动续期（含长连接期间），可单个/全部吊销）
  * - 远程操作审计日志
  */
 export class RemoteAuthService {
@@ -469,6 +469,30 @@ export class RemoteAuthService {
       userAgent: effectiveUa,
     })
     return { ok: true, deviceName: row.name }
+  }
+
+  /**
+   * 活跃长连接续期：浏览器页面打开后所有业务调用都走 WebSocket，
+   * 若期间没有 HTTP 请求，仅在 verifyDevice 时滑动续期会导致凭证在活跃使用中过期。
+   * 由网关在 WS 请求/事件帧上调用（内部按 60 秒节流，只更新缓存命中的设备）。
+   */
+  touchDevice(deviceId: string): void {
+    if (!deviceId) return
+    const cached = this.deviceCache.get(deviceId)
+    if (!cached) return
+    const nowMs = Date.now()
+    if (nowMs - cached.touchedAt < DEVICE_TOUCH_INTERVAL_MS) return
+    const nowSec = Math.floor(nowMs / 1000)
+    const nextExpiry = Math.max(cached.expiresAt, computeDeviceCredentialExpiry(nowSec, cached.createdAt))
+    try {
+      this.db.prepare(
+        'UPDATE remote_devices SET last_seen_at = unixepoch(), token_expires_at = ? WHERE id = ? AND revoked_at IS NULL'
+      ).run(nextExpiry, deviceId)
+    } catch (err: any) {
+      logger.warn('更新设备活跃时间失败:', err?.message || err)
+    }
+    cached.expiresAt = nextExpiry
+    cached.touchedAt = nowMs
   }
 
   listDevices(): RemoteDeviceInfo[] {

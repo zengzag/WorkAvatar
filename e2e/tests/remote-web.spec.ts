@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import https from 'node:https'
 import path from 'node:path'
 import AdmZip from 'adm-zip'
+import crypto from 'node:crypto'
+import sharp from 'sharp'
 import { Document, Packer, Paragraph, TextRun } from 'docx'
 import PptxGenJS from 'pptxgenjs'
 import * as XLSX from 'xlsx'
@@ -134,6 +136,12 @@ test.describe('远程访问 · 浏览器直连', () => {
       // 未登录返回配对登录页
       const codeInput = page.getByTestId('web-login-code')
       await expect(codeInput).toBeVisible({ timeout: 15_000 })
+      // 配对码输入默认密文显示，可手动切换明文
+      await expect(codeInput).toHaveAttribute('type', 'password')
+      await page.getByTestId('web-login-toggle').click()
+      await expect(codeInput).toHaveAttribute('type', 'text')
+      await page.getByTestId('web-login-toggle').click()
+      await expect(codeInput).toHaveAttribute('type', 'password')
 
       // 错误配对码给出提示
       const wrongCode = pairCode === '000000' ? '111111' : '000000'
@@ -216,7 +224,7 @@ test.describe('远程访问 · 浏览器直连', () => {
       const userMsgImg = webTasks.userMessages.last().locator('img').first()
       await expect(userMsgImg).toBeVisible({ timeout: 15_000 })
       const imgSrc = await userMsgImg.getAttribute('src')
-      expect(imgSrc || '').toMatch(/^\/api\/blob\/attachment\/[a-f0-9]{64}\.png$/)
+      expect(imgSrc || '').toMatch(/^\/api\/blob\/attachment\/[a-f0-9]{64}\.png(\?variant=llm)?$/)
       await expect.poll(
         () => userMsgImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0),
         { timeout: 15_000 },
@@ -277,13 +285,16 @@ test.describe('远程访问 · 浏览器直连', () => {
       await new AppShellPage(window).openTasks()
       await expect(window.getByTestId('task-item')).toHaveCount(1, { timeout: 20_000 })
 
-      // A 端「全部断开」后浏览器自动重连并恢复（页面刷新重新同步）
+      // A 端「全部断开」后浏览器自动重连并原地恢复（不整页刷新、不重新下载资源）
+      await page.evaluate(() => { (window as any).__waReconnectMarker = 'alive' })
       await new AppShellPage(window).openSettings()
       await settings.openTab('remoteAccess', /远程访问/)
       await expect(window.getByText('当前远程连接（1）')).toBeVisible({ timeout: 20_000 })
       await window.getByTestId('remote-access-disconnect-all').click()
       await expect(badge).toContainText('已连接', { timeout: 30_000 })
       await expect(page.locator('[data-nav-key="employees"]')).toBeVisible({ timeout: 30_000 })
+      // 页面未刷新：内存标记仍在
+      expect(await page.evaluate(() => (window as any).__waReconnectMarker)).toBe('alive')
 
       // 退出登录：回到配对登录页；配对码已消耗，重新生成后可再次登录
       await page.getByTestId('remote-web-logout').click()
@@ -301,6 +312,61 @@ test.describe('远程访问 · 浏览器直连', () => {
       // A 端已配对设备列表中出现网页浏览器
       await expect(window.getByText('网页浏览器').first()).toBeVisible({ timeout: 20_000 })
 
+      expect(pageErrors).toEqual([])
+    } finally {
+      await browser.close()
+    }
+  })
+
+  test('手机大图附件：浏览器端压缩后经 HTTP 上传，消息缩略图使用压缩变体', async ({ app }) => {
+    await app.seed({ employee: { name: 'E2E-Web-LargeImage' }, locale: 'zh-CN' })
+    const { pairCode, port } = await enableWebRemote(app.window)
+    // 构造 >1MB 的高分辨率 JPEG（随机像素避免被高压缩比）
+    const width = 2400
+    const height = 1800
+    const raw = crypto.randomBytes(width * height * 3)
+    const largeJpeg = await sharp(raw, { raw: { width, height, channels: 3 } }).jpeg({ quality: 100 }).toBuffer()
+    expect(largeJpeg.length).toBeGreaterThan(1_000_000)
+
+    const browser = await launchBrowser()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN' })
+      const page = await context.newPage()
+      const pageErrors: string[] = []
+      page.on('pageerror', (err) => { pageErrors.push(err.message) })
+      await openWebSession(page, port, pairCode)
+      await new AppShellPage(page).openTasks()
+      const webTasks = new TasksPage(page)
+      await webTasks.expectReady()
+
+      await page.locator('.wa-composer input[type="file"]').setInputFiles([
+        { name: 'big-photo.jpg', mimeType: 'image/jpeg', buffer: largeJpeg },
+      ])
+      await expect(page.locator('.wa-image-thumb img[alt="big-photo.jpg"]')).toBeVisible({ timeout: 20_000 })
+      await webTasks.typeMessage('大图附件测试')
+      await webTasks.sendButton.click()
+      await webTasks.waitForReplyContains('E2E 回复')
+      await webTasks.waitForIdle()
+
+      // 大图已压缩为 JPEG 落盘附件，缩略图指向宿主机 LLM 压缩变体（webp），不再直接下发原图
+      const msgImg = webTasks.userMessages.last().locator('img').first()
+      await expect(msgImg).toBeVisible({ timeout: 15_000 })
+      const src = await msgImg.getAttribute('src')
+      expect(src || '').toMatch(/^\/api\/blob\/attachment\/[a-f0-9]{64}\.jpe?g\?variant=llm$/)
+      await expect.poll(
+        () => msgImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0),
+        { timeout: 15_000 },
+      ).toBe(true)
+      // 原图被缩放到不超过 2048 边长
+      const savedSizes = await page.evaluate(async (url) => {
+        const res = await fetch(url)
+        const blob = await res.blob()
+        const bitmap = await createImageBitmap(blob)
+        const out = { width: bitmap.width, height: bitmap.height }
+        bitmap.close()
+        return out
+      }, (src || '').replace(/\?variant=llm$/, ''))
+      expect(Math.max(savedSizes.width, savedSizes.height)).toBeLessThanOrEqual(2048)
       expect(pageErrors).toEqual([])
     } finally {
       await browser.close()
@@ -422,6 +488,9 @@ test.describe('远程访问 · 浏览器直连', () => {
     // 未登录不能访问 API 与静态资源
     expect(await rawHttpsStatus(port, '/api/auth/status', { Host: `127.0.0.1:${port}` })).toBe(401)
     expect(await rawHttpsStatus(port, '/assets/not-exist.js', { Host: `127.0.0.1:${port}` })).toBe(401)
+    // PWA 清单与图标可被浏览器无 Cookie 拉取（添加到主屏幕）
+    expect(await rawHttpsStatus(port, '/manifest.webmanifest', { Host: `127.0.0.1:${port}` })).toBe(200)
+    expect(await rawHttpsStatus(port, '/icon-192.png', { Host: `127.0.0.1:${port}` })).toBe(200)
 
     const browser = await launchBrowser()
     try {

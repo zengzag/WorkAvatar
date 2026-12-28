@@ -30,6 +30,7 @@ import { markdownComponents } from './markdown-components'
 import { sanitizePluginIconHtml } from '../../utils/sanitize-icon'
 import { buildUserMessageCopyText } from '../../utils/message-markers'
 import { formatMessageDateTime } from '../../utils/format'
+import { getAttachmentDisplayUrls } from '../../utils/attachment-display'
 import { resolveModelLabel, TokenUsageDisplay, SegmentList } from './message-shared'
 import GeneratedFilesBar from './GeneratedFilesBar'
 import SubTaskDrawer from './SubTaskDrawer'
@@ -541,34 +542,39 @@ const MessageBubble: React.FC<{
                     ? <Text key={index} style={{ color: token.colorText, fontSize: 15 }}>{part.value}</Text>
                     : <UserPathChip key={index} path={part.value} />
                 ))}
-                {msg.images && msg.images.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
-                    <Image.PreviewGroup items={msg.images}>
-                      {msg.images.map((img, i) => (
-                        <div
-                          key={img}
-                          className="wa-image-thumb"
-                          style={{ border: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgLayout }}
-                        >
-                          <Image
-                            src={img}
-                            alt={`upload-${i}`}
-                            style={{
-                              maxWidth: 220,
-                              maxHeight: 160,
-                              objectFit: 'contain',
-                              display: 'block',
-                            }}
-                            preview={{}}
-                          />
-                          <div className="wa-image-thumb-actions">
-                            <CopyImageButton src={img} dataTestId="message-image-copy" />
+                {msg.images && msg.images.length > 0 && (() => {
+                  const displays = msg.images.map(getAttachmentDisplayUrls)
+                  return (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                      <Image.PreviewGroup items={displays.map((item, i) => ({ src: item.full, alt: `upload-${i}` }))}>
+                        {msg.images.map((img, i) => (
+                          <div
+                            key={`${img}_${i}`}
+                            className="wa-image-thumb"
+                            style={{ border: `1px solid ${token.colorBorderSecondary}`, background: token.colorBgLayout }}
+                          >
+                            <Image
+                              src={displays[i].thumb}
+                              alt={`upload-${i}`}
+                              loading="lazy"
+                              decoding="async"
+                              style={{
+                                maxWidth: 220,
+                                maxHeight: 160,
+                                objectFit: 'contain',
+                                display: 'block',
+                              }}
+                              preview={{ src: displays[i].full }}
+                            />
+                            <div className="wa-image-thumb-actions">
+                              <CopyImageButton src={img} dataTestId="message-image-copy" />
+                            </div>
                           </div>
-                        </div>
-                      ))}
-                    </Image.PreviewGroup>
-                  </div>
-                )}
+                        ))}
+                      </Image.PreviewGroup>
+                    </div>
+                  )
+                })()}
               </div>
             )}
             {!msg.isStreaming && !isEditing && (

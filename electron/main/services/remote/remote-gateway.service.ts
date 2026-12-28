@@ -4,6 +4,7 @@ import https from 'https'
 import type { IncomingMessage, ServerResponse } from 'http'
 import os from 'os'
 import path from 'path'
+import zlib from 'zlib'
 import { app } from 'electron'
 import { WebSocketServer, WebSocket } from 'ws'
 import RemoteAuthService from './remote-auth.service'
@@ -23,20 +24,71 @@ import {
 import { createLogger } from '../logger'
 import PathService from '../path.service'
 import PluginHostService from '../plugin/plugin-host.service'
+import AttachmentService from '../attachment.service'
 import { isRestrictedHostPath } from '../host-fs-guard'
 import { createHostFilesZip } from '../host-fs-archive'
 import type { RemoteSessionSummary, RemoteStatus } from '../../../shared/channels/remote'
 
 const logger = createLogger('RemoteGateway')
 
-const MAX_SESSIONS = 16
+const MAX_SESSIONS = 64
 const ATTACHMENT_NAME_RE = /^[a-f0-9]{64}\.(png|jpg|jpeg|gif|bmp|webp|tiff|svg)$/i
 const WEB_COOKIE_NAME = 'wa_web'
 const WEB_WS_PATH = '/api/ws'
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+/** 图片附件经 HTTP 二进制上传：与主进程附件上限保持一致（12MB） */
+const MAX_ATTACHMENT_UPLOAD_BYTES = 12 * 1024 * 1024
+const ATTACHMENT_MIME_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/gif': 'gif',
+  'image/bmp': 'bmp',
+  'image/webp': 'webp',
+  'image/tiff': 'tiff',
+  'image/svg+xml': 'svg',
+}
 const MAX_ZIP_REQUEST_BYTES = 64 * 1024
 const MAX_CONCURRENT_ZIP_JOBS = 2
+/** 活跃设备 Cookie 滑动续期的节流间隔（6 小时），避免每个请求重复下发 Set-Cookie */
+const WEB_COOKIE_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000
+/** WebSocket 协议层心跳：定期 ping，无 pong 判定半开连接并回收会话 */
+const WS_HEARTBEAT_INTERVAL_MS = 15 * 1000
+/** 超过该体积的文本资源才启用 gzip */
+const GZIP_MIN_BYTES = 1024
+/** 压缩结果内存缓存上限，超限时按插入顺序淘汰旧条目 */
+const GZIP_CACHE_MAX_BYTES = 128 * 1024 * 1024
+const COMPRESSIBLE_EXTS = new Set([
+  'js', 'mjs', 'cjs', 'css', 'html', 'htm', 'json', 'map', 'svg', 'txt', 'xml', 'csv', 'md', 'wasm', 'webmanifest',
+])
 const MALFORMED_HTTP_CODES = /^HPE_(INVALID_METHOD|INVALID_VERSION|INVALID_CONSTANT|INVALID_HEADER_TOKEN|INVALID_URL|HEADER_OVERFLOW|INVALID_CHUNK_SIZE|UNEXPECTED_SPACE|INVALID_CONTENT_LENGTH|UNEXPECTED_CONTENT_LENGTH|INVALID_TRANSFER_ENCODING|INVALID_EXPECTATION|INVALID_STATUS)$/
+
+function acceptsGzip(header: string): boolean {
+  if (!header) return false
+  for (const part of header.split(',')) {
+    const [rawName, ...params] = part.trim().split(';')
+    if (rawName.trim().toLowerCase() !== 'gzip') continue
+    const q = params.map((p) => p.trim()).find((p) => p.toLowerCase().startsWith('q='))
+    return !q || Number.parseFloat(q.slice(2)) > 0
+  }
+  return false
+}
+
+function gzipBuffer(buffer: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    zlib.gzip(buffer, { level: 6 }, (err, out) => {
+      if (err) reject(err)
+      else resolve(out)
+    })
+  })
+}
+
+interface GzipCacheEntry {
+  mtimeMs: number
+  size: number
+  data: Promise<Buffer>
+  bytes: number
+}
 
 const BLOB_MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
@@ -127,6 +179,8 @@ export class RemoteGatewayService {
   private activeZipJobs = 0
   private lastError = ''
   private starting: Promise<void> | null = null
+  private gzipCache = new Map<string, GzipCacheEntry>()
+  private webCookieRefreshAt = new Map<string, number>()
 
   static getInstance(): RemoteGatewayService {
     if (!RemoteGatewayService.instance) RemoteGatewayService.instance = new RemoteGatewayService()
@@ -164,6 +218,9 @@ export class RemoteGatewayService {
           try { res.writeHead(500); res.end() } catch { /* ignore */ }
         })
       })
+      // 弱网下复用 TLS 连接，减少移动端频繁重新握手；headersTimeout 需略大于 keepAliveTimeout
+      server.keepAliveTimeout = 65_000
+      server.headersTimeout = 66_000
       const browserWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 })
       server.on('upgrade', (req, socket, head) => this.handleUpgrade(req, socket, head))
       server.on('connection', (socket: any) => {
@@ -354,7 +411,7 @@ export class RemoteGatewayService {
       }
       const auth = this.authenticateBrowserRequest(req)
       if (!auth) {
-        this.flagAbuse(remoteIp, '未授权 WS 连接')
+        // 凭证失效/过期属于正常客户端状态（移动网络切换、长时间未用），不计入端口扫描封禁
         try { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); socket.destroy() } catch { /* ignore */ }
         return
       }
@@ -417,6 +474,27 @@ export class RemoteGatewayService {
     ws.on('message', (raw) => {
       this.handleFrame(raw as any, { ws, send, session })
     })
+    this.attachSocketHeartbeat(ws)
+  }
+
+  /**
+   * 协议层心跳：浏览器收到 ping 控制帧会自动回 pong。
+   * 移动网络切换后旧连接常以半开状态滞留，及时回收避免占用会话名额。
+   */
+  private attachSocketHeartbeat(ws: WebSocket): void {
+    let alive = true
+    ws.on('pong', () => { alive = true })
+    const timer = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) return
+      if (!alive) {
+        try { ws.terminate() } catch { /* ignore */ }
+        return
+      }
+      alive = false
+      try { ws.ping() } catch { /* ignore */ }
+    }, WS_HEARTBEAT_INTERVAL_MS)
+    timer.unref?.()
+    ws.once('close', () => clearInterval(timer))
   }
 
   private async handleFrame(
@@ -449,6 +527,7 @@ export class RemoteGatewayService {
       }
 
       if (frame.t === 'req') {
+        this.auth.touchDevice(session.deviceId)
         const args = Array.isArray(frame.args) ? frame.args : []
         const verdict = this.authorizeChannel(frame.ch, args, session)
         if (!verdict.ok) {
@@ -479,6 +558,7 @@ export class RemoteGatewayService {
       }
 
       if (frame.t === 'fire') {
+        this.auth.touchDevice(session.deviceId)
         const args = Array.isArray(frame.args) ? frame.args : []
         const verdict = this.authorizeChannel(frame.ch, args, session)
         if (!verdict.ok) return
@@ -608,6 +688,7 @@ export class RemoteGatewayService {
           this.sendHtml(res, 200, renderWebLoginPage({ hostName: this.auth.getHostName() }))
           return
         }
+        this.refreshWebCookie(res, webAuth)
         this.serveWebIndex(res)
         return
       }
@@ -617,16 +698,20 @@ export class RemoteGatewayService {
     if (url.pathname.startsWith('/api/')) {
       const webAuth = this.authenticateBrowserRequest(req)
       if (!webAuth) {
-        this.flagAbuse(ip, '未授权 API 访问')
         this.sendJson(res, 401, { success: false, error: REMOTE_ERR.NEED_AUTH })
         return
       }
+      this.refreshWebCookie(res, webAuth)
       if (url.pathname === '/api/auth/status' && method === 'GET') {
         this.sendJson(res, 200, { success: true, deviceName: webAuth.deviceName })
         return
       }
       if (url.pathname === '/api/blob/upload' && method === 'POST') {
         await this.handleWebUpload(req, res, webAuth)
+        return
+      }
+      if (url.pathname === '/api/blob/attachment' && method === 'POST') {
+        await this.handleWebAttachmentUpload(req, res, webAuth)
         return
       }
       if (url.pathname === '/api/blob/download-zip' && method === 'POST') {
@@ -638,7 +723,7 @@ export class RemoteGatewayService {
         return
       }
       if (url.pathname.startsWith('/api/plugin/') && (method === 'GET' || method === 'HEAD')) {
-        this.handlePluginRoute(res, url)
+        this.handlePluginRoute(req, res, url)
         return
       }
       this.sendJson(res, 404, { success: false, error: 'NOT_FOUND' })
@@ -652,6 +737,12 @@ export class RemoteGatewayService {
         res.end()
         return
       }
+      // PWA 清单与图标属于公开静态资源（浏览器拉取 manifest 默认不带 Cookie），无需登录凭证
+      if (url.pathname === '/manifest.webmanifest' || /^\/icon-(192|512)\.png$/.test(url.pathname)) {
+        if (await this.tryServeStaticAsset(req, res, url.pathname)) return
+        this.sendText(res, 404, 'Not found')
+        return
+      }
       const isLegacyRoot = url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/login'
       if (isLegacyRoot) {
         this.flagAbuse(ip, '直接访问根路径')
@@ -659,11 +750,12 @@ export class RemoteGatewayService {
         return
       }
       if (!this.authenticateBrowserRequest(req)) {
-        this.flagAbuse(ip, '未授权资源访问')
+        // 静态资源 401 不累计可疑次数：凭证过期/切换网络时旧页面会并发请求大量资源，
+        // 计入封禁会把正常用户的 IP 锁住，导致连登录页都打不开
         this.sendText(res, 401, 'Unauthorized')
         return
       }
-      if (this.tryServeStaticAsset(req, res, url.pathname)) {
+      if (await this.tryServeStaticAsset(req, res, url.pathname)) {
         return
       }
       this.sendText(res, 404, 'Not found')
@@ -724,7 +816,9 @@ export class RemoteGatewayService {
     return true
   }
 
-  private authenticateBrowserRequest(req: IncomingMessage): { deviceId: string; deviceName: string } | null {
+  private authenticateBrowserRequest(
+    req: IncomingMessage,
+  ): { deviceId: string; deviceName: string; cookieValue: string } | null {
     const cookies = parseCookies(String(req.headers.cookie || ''))
     const raw = cookies[WEB_COOKIE_NAME] || ''
     const dot = raw.indexOf('.')
@@ -739,7 +833,28 @@ export class RemoteGatewayService {
       String(req.headers['user-agent'] || ''),
     )
     if (!verified.ok) return null
-    return { deviceId, deviceName: verified.deviceName }
+    return { deviceId, deviceName: verified.deviceName, cookieValue: raw }
+  }
+
+  private buildWebCookie(value: string): string {
+    return `${WEB_COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=${REMOTE_DEVICE_COOKIE_MAX_AGE_S}`
+  }
+
+  /** 活跃使用期间滑动刷新 Cookie 的 Max-Age，避免浏览器侧 Cookie 先于服务端凭证过期 */
+  private refreshWebCookie(
+    res: ServerResponse,
+    auth: { deviceId: string; cookieValue: string },
+  ): void {
+    const now = Date.now()
+    const last = this.webCookieRefreshAt.get(auth.deviceId) || 0
+    if (now - last < WEB_COOKIE_REFRESH_INTERVAL_MS) return
+    this.webCookieRefreshAt.set(auth.deviceId, now)
+    if (this.webCookieRefreshAt.size > 500) {
+      for (const [id, ts] of this.webCookieRefreshAt) {
+        if (now - ts > WEB_COOKIE_REFRESH_INTERVAL_MS * 2) this.webCookieRefreshAt.delete(id)
+      }
+    }
+    res.setHeader('Set-Cookie', this.buildWebCookie(auth.cookieValue))
   }
 
   private clearWebCookie(res: ServerResponse): void {
@@ -784,10 +899,8 @@ export class RemoteGatewayService {
     }
     this.auth.clearLoginFailures(ip)
     const issued = this.auth.issueDevice('网页浏览器', ip, String(req.headers['user-agent'] || ''))
-    res.setHeader(
-      'Set-Cookie',
-      `${WEB_COOKIE_NAME}=${issued.id}.${issued.token}; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=${REMOTE_DEVICE_COOKIE_MAX_AGE_S}`,
-    )
+    this.webCookieRefreshAt.set(issued.id, Date.now())
+    res.setHeader('Set-Cookie', this.buildWebCookie(`${issued.id}.${issued.token}`))
     this.auth.addAudit({
       deviceId: issued.id,
       sessionId: 'web',
@@ -818,7 +931,21 @@ export class RemoteGatewayService {
   private serveWebIndex(res: ServerResponse): void {
     const indexPath = path.join(this.getWebDistDir(), 'index.html')
     try {
-      const html = fs.readFileSync(indexPath)
+      // 仅远程浏览器页面注入 PWA 元信息（桌面 Electron 加载本地文件无需 manifest）
+      const html = Buffer.from(
+        fs
+          .readFileSync(indexPath, 'utf8')
+          .replace(
+            '</head>',
+            '<link rel="manifest" href="/manifest.webmanifest" />'
+            + '<link rel="apple-touch-icon" href="/icon-192.png" />'
+            + '<meta name="apple-mobile-web-app-capable" content="yes" />'
+            + '<meta name="apple-mobile-web-app-status-bar-style" content="default" />'
+            + '<meta name="apple-mobile-web-app-title" content="WorkAvatar" />'
+            + '</head>',
+          ),
+        'utf8',
+      )
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Length': String(html.length),
@@ -837,7 +964,7 @@ export class RemoteGatewayService {
     }
   }
 
-  private tryServeStaticAsset(req: IncomingMessage, res: ServerResponse, pathname: string): boolean {
+  private async tryServeStaticAsset(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
     let rel = ''
     try {
       rel = decodeURIComponent(pathname)
@@ -857,18 +984,99 @@ export class RemoteGatewayService {
     }
     if (!stat.isFile()) return false
     const isHashedAsset = rel.startsWith('/assets/')
-    res.writeHead(200, {
-      'Content-Type': mimeOf(target),
-      'Content-Length': String(stat.size),
-      'Cache-Control': isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
-      'X-Content-Type-Options': 'nosniff',
+    const isVendorAsset = rel.startsWith('/vditor/') || rel.startsWith('/file-viewer/')
+    const cacheControl = isHashedAsset
+      ? 'public, max-age=31536000, immutable'
+      : isVendorAsset
+        // 第三方预览/编辑器静态资源文件名不含内容哈希，用较长缓存配合 ETag 校验，
+        // 避免每次打开页面都重新下载几十 MB 资源
+        ? 'public, max-age=604800'
+        : 'no-cache'
+    await this.writeAssetResponse(req, res, target, stat, {
+      contentType: mimeOf(target),
+      cacheControl,
     })
-    if (String(req.method || 'GET').toUpperCase() === 'HEAD') {
-      res.end()
-      return true
-    }
-    fs.createReadStream(target).pipe(res)
     return true
+  }
+
+  /** 读取并按需 gzip 压缩文本类文件，结果按 (路径, mtime, 大小) 缓存，避免重复压缩阻塞主线程 */
+  private getGzippedFile(filePath: string, stat: fs.Stats): Promise<Buffer> {
+    const cached = this.gzipCache.get(filePath)
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.data
+    }
+    const entry: GzipCacheEntry = {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      bytes: 0,
+      data: fs.promises.readFile(filePath).then((raw) => gzipBuffer(raw)),
+    }
+    this.gzipCache.set(filePath, entry)
+    entry.data.then((out) => {
+      entry.bytes = out.length
+      let total = 0
+      for (const item of this.gzipCache.values()) total += item.bytes
+      for (const [key, item] of this.gzipCache) {
+        if (total <= GZIP_CACHE_MAX_BYTES) break
+        if (item === entry && this.gzipCache.size <= 1) break
+        total -= item.bytes
+        this.gzipCache.delete(key)
+      }
+    }).catch(() => {
+      if (this.gzipCache.get(filePath) === entry) this.gzipCache.delete(filePath)
+    })
+    return entry.data
+  }
+
+  private async writeAssetResponse(
+    req: IncomingMessage,
+    res: ServerResponse,
+    filePath: string,
+    stat: fs.Stats,
+    options: { contentType: string; cacheControl: string; headers?: Record<string, string> },
+  ): Promise<void> {
+    const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`
+    const headers: Record<string, string> = {
+      'Content-Type': options.contentType,
+      'Cache-Control': options.cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      ETag: etag,
+      ...(options.headers || {}),
+    }
+    const isHead = String(req.method || 'GET').toUpperCase() === 'HEAD'
+    if (!req.headers.range && String(req.headers['if-none-match'] || '') === etag) {
+      res.writeHead(304, headers)
+      res.end()
+      return
+    }
+    const ext = path.extname(filePath).slice(1).toLowerCase()
+    const compressible = COMPRESSIBLE_EXTS.has(ext) && stat.size >= GZIP_MIN_BYTES
+    if (compressible) {
+      headers.Vary = 'Accept-Encoding'
+      if (acceptsGzip(String(req.headers['accept-encoding'] || ''))) {
+        try {
+          const gz = await this.getGzippedFile(filePath, stat)
+          res.writeHead(200, {
+            ...headers,
+            'Content-Encoding': 'gzip',
+            'Content-Length': String(gz.length),
+          })
+          res.end(isHead ? undefined : gz)
+          return
+        } catch {
+          /* 压缩失败回退原始文件 */
+        }
+      }
+    }
+    res.writeHead(200, {
+      ...headers,
+      'Content-Length': String(stat.size),
+    })
+    if (isHead) {
+      res.end()
+      return
+    }
+    fs.createReadStream(filePath).pipe(res)
   }
 
   private handleBlobRoute(
@@ -889,7 +1097,18 @@ export class RemoteGatewayService {
         return
       }
       // 附件按 sha256 前 2 位分桶存放：<attachmentsDir>/<hash前2位>/<name>
-      this.serveFile(req, res, path.join(PathService.getInstance().getAttachmentsDir(), name.slice(0, 2), name))
+      // 文件名即内容哈希：允许浏览器长期私有缓存，避免每次打开任务都重新下载图片
+      const cacheControl = 'private, max-age=31536000, immutable'
+      if (url.searchParams.get('variant') === 'llm') {
+        const variantPath = AttachmentService.getInstance().getLlmVariantPathFromRef(`wa-attachment://local/${name}`)
+        if (variantPath && fs.existsSync(variantPath)) {
+          this.serveFile(req, res, variantPath, { cacheControl })
+          return
+        }
+      }
+      this.serveFile(req, res, path.join(PathService.getInstance().getAttachmentsDir(), name.slice(0, 2), name), {
+        cacheControl,
+      })
       return
     }
     if (url.pathname === '/api/blob/file') {
@@ -916,7 +1135,7 @@ export class RemoteGatewayService {
         return
       }
       const download = url.searchParams.get('download') === '1'
-      if (download) {
+      if (download && method === 'GET') {
         this.auth.addAudit({
           deviceId: auth.deviceId,
           sessionId: 'web',
@@ -925,7 +1144,14 @@ export class RemoteGatewayService {
           summary: `${path.basename(realPath)} (${stat.size} bytes)`,
         })
       }
-      this.serveFile(req, res, realPath, download ? { attachmentName: path.basename(realPath) } : undefined)
+      this.serveFile(
+        req,
+        res,
+        realPath,
+        download
+          ? { attachmentName: path.basename(realPath), cacheControl: 'no-store' }
+          : { cacheControl: 'private, no-cache' },
+      )
       return
     }
     this.sendText(res, 404, 'Not found')
@@ -988,7 +1214,7 @@ export class RemoteGatewayService {
   }
 
   /** 浏览器插件资源：/api/plugin/<id>/<rel> → plugin://<id>/<rel> */
-  private handlePluginRoute(res: ServerResponse, url: URL): void {
+  private handlePluginRoute(req: IncomingMessage, res: ServerResponse, url: URL): void {
     const rest = url.pathname.slice('/api/plugin/'.length)
     const slash = rest.indexOf('/')
     if (slash <= 0) {
@@ -1002,18 +1228,58 @@ export class RemoteGatewayService {
       return
     }
     const pluginUrl = `plugin://${id}/${rel}${url.search || ''}`
-    this.sendPluginResponse(res, pluginUrl).catch(() => {
+    // 入口模块 URL 带 ?v=<version>&r=<rev> 版本参数，可安全长期缓存；其余资源按 ETag 协商
+    const versioned = url.searchParams.has('v')
+    this.sendPluginResponse(req, res, pluginUrl, path.extname(rel).slice(1).toLowerCase(), versioned).catch(() => {
       if (!res.headersSent) this.sendText(res, 500, 'Error')
     })
   }
 
-  private async sendPluginResponse(res: ServerResponse, pluginUrl: string): Promise<void> {
+  private async sendPluginResponse(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pluginUrl: string,
+    ext: string,
+    versioned: boolean,
+  ): Promise<void> {
     const response = PluginHostService.getInstance().servePluginFile(pluginUrl)
-    const headers: Record<string, string> = {}
-    response.headers.forEach((v, k) => { headers[k] = v })
     const body = Buffer.from(await response.arrayBuffer())
-    res.writeHead(response.status, headers)
-    res.end(body)
+    const isHead = String(req.method || 'GET').toUpperCase() === 'HEAD'
+    if (response.status !== 200) {
+      const headers: Record<string, string> = {}
+      response.headers.forEach((v, k) => { headers[k] = v })
+      res.writeHead(response.status, headers)
+      res.end(isHead ? undefined : body)
+      return
+    }
+    const etag = `W/"${crypto.createHash('sha1').update(body).digest('base64url')}"`
+    const headers: Record<string, string> = {
+      'Content-Type': response.headers.get('content-type') || mimeOf(pluginUrl.split('?')[0]),
+      'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache',
+      ETag: etag,
+      'X-Content-Type-Options': 'nosniff',
+    }
+    if (String(req.headers['if-none-match'] || '') === etag) {
+      res.writeHead(304, headers)
+      res.end()
+      return
+    }
+    let payload: Buffer = body
+    const compressible = COMPRESSIBLE_EXTS.has(ext) && body.length >= GZIP_MIN_BYTES
+    if (compressible) {
+      headers.Vary = 'Accept-Encoding'
+      if (acceptsGzip(String(req.headers['accept-encoding'] || ''))) {
+        try {
+          payload = await gzipBuffer(body)
+          headers['Content-Encoding'] = 'gzip'
+        } catch {
+          /* 压缩失败回退原始内容 */
+        }
+      }
+    }
+    headers['Content-Length'] = String(payload.length)
+    res.writeHead(200, headers)
+    res.end(isHead ? undefined : payload)
   }
 
   /**
@@ -1091,11 +1357,63 @@ export class RemoteGatewayService {
     }
   }
 
+  /**
+   * 浏览器图片附件上传：原始二进制 POST（Content-Type 为图片 MIME），
+   * 避免 base64 data URL 经 WebSocket 传输触发 8MB 控制帧上限。
+   */
+  private async handleWebAttachmentUpload(
+    req: IncomingMessage,
+    res: ServerResponse,
+    auth: { deviceId: string },
+  ): Promise<void> {
+    const rawType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
+    const ext = ATTACHMENT_MIME_EXT[rawType]
+    if (!ext) {
+      this.sendJson(res, 400, { success: false, error: 'INVALID_IMAGE_TYPE' })
+      return
+    }
+    let buffer: Buffer
+    try {
+      buffer = await this.readBody(req, MAX_ATTACHMENT_UPLOAD_BYTES)
+    } catch (err: any) {
+      const tooLarge = String(err?.message || '') === 'BODY_TOO_LARGE'
+      this.sendJson(res, tooLarge ? 413 : 400, {
+        success: false,
+        error: tooLarge ? 'FILE_TOO_LARGE' : 'UPLOAD_FAILED',
+      })
+      return
+    }
+    if (buffer.length === 0) {
+      this.sendJson(res, 400, { success: false, error: 'EMPTY_FILE' })
+      return
+    }
+    try {
+      const ref = await AttachmentService.getInstance().saveDataUrlWithLlmVariant(
+        `data:${rawType};base64,${buffer.toString('base64')}`,
+      )
+      if (!ref) {
+        this.sendJson(res, 400, { success: false, error: 'INVALID_IMAGE' })
+        return
+      }
+      this.auth.addAudit({
+        deviceId: auth.deviceId,
+        sessionId: 'web',
+        kind: 'upload',
+        channel: 'blob:attachment',
+        summary: `${path.basename(ref)} (${buffer.length} bytes)`,
+      })
+      this.sendJson(res, 200, { success: true, ref })
+    } catch (err: any) {
+      logger.warn('浏览器图片附件保存失败:', err?.message || err)
+      this.sendJson(res, 500, { success: false, error: 'SAVE_FAILED' })
+    }
+  }
+
   private serveFile(
     req: IncomingMessage,
     res: ServerResponse,
     filePath: string,
-    options?: { attachmentName?: string },
+    options?: { attachmentName?: string; cacheControl?: string },
   ): void {
     try {
       const stat = fs.statSync(filePath)
@@ -1105,16 +1423,28 @@ export class RemoteGatewayService {
       }
       const isHead = String(req.method || 'GET').toUpperCase() === 'HEAD'
       const contentType = options?.attachmentName ? 'application/octet-stream' : mimeOf(filePath)
+      const cacheControl = options?.cacheControl || 'no-store'
+      const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`
       const baseHeaders: Record<string, string> = {
         'Content-Type': contentType,
         'X-Content-Type-Options': 'nosniff',
         // 宿主机文件与应用同源：禁止脚本执行，避免 HTML/SVG 文件造成存储型 XSS
         'Content-Security-Policy': "default-src 'none'; sandbox",
         'Referrer-Policy': 'no-referrer',
-        'Cache-Control': 'no-store',
+        'Cache-Control': cacheControl,
       }
+      if (cacheControl !== 'no-store') baseHeaders.ETag = etag
       if (options?.attachmentName) {
         baseHeaders['Content-Disposition'] = buildContentDisposition(options.attachmentName)
+      }
+      if (
+        cacheControl !== 'no-store' &&
+        !req.headers.range &&
+        String(req.headers['if-none-match'] || '') === etag
+      ) {
+        res.writeHead(304, baseHeaders)
+        res.end()
+        return
       }
       const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''))
       if (rangeMatch && stat.size > 0) {

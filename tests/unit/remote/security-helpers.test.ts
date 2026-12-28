@@ -25,9 +25,9 @@ describe('fixed-pair-code', () => {
 })
 
 describe('device-credential', () => {
-  it('默认有效期为闲置 7 天、最长 30 天', () => {
-    expect(REMOTE_DEVICE_IDLE_TTL_S).toBe(7 * 24 * 3600)
-    expect(REMOTE_DEVICE_MAX_TTL_S).toBe(30 * 24 * 3600)
+  it('默认有效期为闲置 30 天、最长 365 天', () => {
+    expect(REMOTE_DEVICE_IDLE_TTL_S).toBe(30 * 24 * 3600)
+    expect(REMOTE_DEVICE_MAX_TTL_S).toBe(365 * 24 * 3600)
   })
 
   it('滑动续期受闲置时长与最长有效期双重限制', () => {

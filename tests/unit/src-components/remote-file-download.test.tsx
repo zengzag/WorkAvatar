@@ -21,7 +21,13 @@ beforeAll(() => {
 const pendings: Array<() => Promise<void>> = []
 
 const makeFetchMock = () => vi.fn(async (_input: any, init?: any) => {
-  if (init?.method === 'HEAD') return { ok: true, status: 200 } as any
+  if (init?.method === 'HEAD') {
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+    } as any
+  }
   return {
     ok: true,
     status: 200,
@@ -87,12 +93,14 @@ describe('远程模式产物与侧边栏文件下载', () => {
     act(() => {
       downloadIcon.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
+    // 单文件下载改为 HEAD 预检 + 交给浏览器原生流式下载（不再整文件 fetch 进内存）
     await vi.waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         `/api/blob/file?path=${encodeURIComponent('C:\\work\\a.txt')}&download=1`,
-        expect.objectContaining({ method: 'GET' }),
+        expect.objectContaining({ method: 'HEAD' }),
       )
     })
+    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled()
   })
 
   it('非浏览器模式不显示产物下载按钮', async () => {
@@ -127,7 +135,7 @@ describe('远程模式产物与侧边栏文件下载', () => {
     await vi.waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         `/api/blob/file?path=${encodeURIComponent('C:\\work\\a.txt')}&download=1`,
-        expect.objectContaining({ method: 'GET' }),
+        expect.objectContaining({ method: 'HEAD' }),
       )
     })
     expect(onOpenFile).not.toHaveBeenCalled()

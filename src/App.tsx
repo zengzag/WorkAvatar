@@ -17,6 +17,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useLocation } from 'react-router-dom'
 import UnifiedInteractionModal from './components/common/UnifiedInteractionModal'
+import RemoteConnectionBanner from './components/common/RemoteConnectionBanner'
 import KeepAliveOutlet from './components/common/KeepAliveOutlet'
 import TitleBar from './components/common/TitleBar'
 import { useAppearanceStore, getEffectiveTheme } from './stores/appearance.store'
@@ -468,6 +469,7 @@ const App: React.FC = () => {
         </Layout>
       </Layout>
       <UnifiedInteractionModal />
+      <RemoteConnectionBanner />
       {/* 侧边栏右键菜单浮层：1x1 定位点 + Dropdown 受控 */}
       <Dropdown
         menu={{ items: navContextItems ?? [] }}

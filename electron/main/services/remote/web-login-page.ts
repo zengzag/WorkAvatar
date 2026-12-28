@@ -76,6 +76,7 @@ export function renderWebLoginPage(options: { hostName: string }): string {
   h1 { font-size: 18px; margin: 0 0 6px; font-weight: 600; }
   .sub { font-size: 13px; color: var(--muted); margin: 0 0 18px; line-height: 1.5; }
   label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .input-wrap { position: relative; }
   input {
     width: 100%;
     height: 48px;
@@ -90,6 +91,7 @@ export function renderWebLoginPage(options: { hostName: string }): string {
     border-radius: 10px;
     outline: none;
   }
+  .input-wrap input { padding-left: 60px; padding-right: 60px; }
   input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
   button {
     width: 100%;
@@ -104,6 +106,22 @@ export function renderWebLoginPage(options: { hostName: string }): string {
     cursor: pointer;
   }
   button:disabled { opacity: 0.6; cursor: default; }
+  .eye {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: auto;
+    height: 36px;
+    margin: 0;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .eye:hover { background: var(--border); color: var(--text); }
   .error { min-height: 18px; margin-top: 10px; font-size: 12px; color: var(--danger); }
   .hint { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); line-height: 1.6; }
   .host { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
@@ -118,7 +136,10 @@ export function renderWebLoginPage(options: { hostName: string }): string {
     <h1 id="title">远程访问</h1>
     <p class="sub" id="subtitle">输入配对码或固定配对码以登录</p>
     <label for="code" id="codeLabel">配对码</label>
-    <input id="code" data-testid="web-login-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="15" placeholder="••••••" autofocus />
+    <div class="input-wrap">
+      <input id="code" data-testid="web-login-code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="15" placeholder="••••••" autofocus />
+      <button id="toggle" type="button" class="eye" data-testid="web-login-toggle" aria-label="显示配对码" aria-pressed="false">显示</button>
+    </div>
     <button id="submit" data-testid="web-login-submit" type="button">登录</button>
     <div id="error" class="error" data-testid="web-login-error"></div>
     <div class="hint">
@@ -142,7 +163,11 @@ export function renderWebLoginPage(options: { hostName: string }): string {
     errLocked: '错误次数过多，主机已暂时锁定配对，请稍后再试',
     errRateLimited: '尝试次数过多，请稍后再试',
     errNetwork: '无法连接到主机，请确认服务仍在线',
-    errFailed: '登录失败'
+    errFailed: '登录失败',
+    showCode: '显示',
+    hideCode: '隐藏',
+    showCodeLabel: '显示配对码',
+    hideCodeLabel: '隐藏配对码'
   } : {
     title: 'Remote access',
     subtitle: 'Enter the pairing code or fixed pairing code to sign in',
@@ -156,7 +181,11 @@ export function renderWebLoginPage(options: { hostName: string }): string {
     errLocked: 'Too many attempts, pairing is temporarily locked on the host',
     errRateLimited: 'Too many attempts, please try again later',
     errNetwork: 'Cannot reach the host, make sure the service is running',
-    errFailed: 'Sign in failed'
+    errFailed: 'Sign in failed',
+    showCode: 'Show',
+    hideCode: 'Hide',
+    showCodeLabel: 'Show pairing code',
+    hideCodeLabel: 'Hide pairing code'
   };
   document.documentElement.lang = zh ? 'zh-CN' : 'en';
   document.title = 'WorkAvatar · ' + texts.title;
@@ -167,9 +196,20 @@ export function renderWebLoginPage(options: { hostName: string }): string {
   document.getElementById('hintPrefix').textContent = texts.hintPrefix;
   document.getElementById('hintSuffix').textContent = texts.hintSuffix;
   var codeInput = document.getElementById('code');
+  var toggleBtn = document.getElementById('toggle');
   var errorEl = document.getElementById('error');
   var submitBtn = document.getElementById('submit');
   var busy = false;
+  toggleBtn.textContent = texts.showCode;
+  toggleBtn.setAttribute('aria-label', texts.showCodeLabel);
+  toggleBtn.addEventListener('click', function () {
+    var reveal = codeInput.type === 'password';
+    codeInput.type = reveal ? 'text' : 'password';
+    toggleBtn.textContent = reveal ? texts.hideCode : texts.showCode;
+    toggleBtn.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+    toggleBtn.setAttribute('aria-label', reveal ? texts.hideCodeLabel : texts.showCodeLabel);
+    codeInput.focus();
+  });
   function mapError(code) {
     if (code === 'REMOTE_PAIR_CODE_INVALID') return texts.errInvalid;
     if (code === 'REMOTE_PAIR_CODE_EXPIRED') return texts.errExpired;
