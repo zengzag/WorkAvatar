@@ -217,15 +217,6 @@ const Settings: React.FC = () => {
         items={finalItems}
         tabPlacement={isMobile ? 'top' : 'start'}
         style={{ flex: 1, minHeight: 0, height: '100%' }}
-        tabBarStyle={isMobile ? {
-          margin: 0,
-          padding: 0,
-        } : {
-          width: 196,
-          minWidth: 196,
-          margin: 0,
-          paddingTop: 0,
-        }}
         className="wa-settings-tabs settings-tabs"
       />
     </div>

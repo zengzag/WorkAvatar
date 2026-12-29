@@ -170,6 +170,7 @@ const TabWindowLayout: React.FC = () => {
             display: 'flex',
             alignItems: 'center',
             height: '100%',
+            paddingRight: isMac ? 8 : 0,
             ...({ WebkitAppRegion: 'no-drag' } as React.CSSProperties),
           }}
         >
@@ -179,7 +180,7 @@ const TabWindowLayout: React.FC = () => {
               size="small"
               icon={isDark ? <SunOutlined /> : <MoonOutlined />}
               onClick={toggleTheme}
-              style={btnStyle}
+              style={isMac ? { ...btnStyle, height: 30, borderRadius: 6 } : btnStyle}
             />
           </Tooltip>
           {!isMac && (

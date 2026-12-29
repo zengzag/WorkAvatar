@@ -191,6 +191,8 @@ const TitleBar: React.FC = () => {
           display: 'flex',
           alignItems: 'center',
           height: '100%',
+          // macOS / 浏览器模式没有右侧窗口控制按钮，留出右边距避免悬停底块贴边被裁
+          paddingRight: isMac || isBrowserWindow ? 8 : 0,
           ...({ WebkitAppRegion: 'no-drag' } as React.CSSProperties),
         }}
       >
