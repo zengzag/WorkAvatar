@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 import dayjs from 'dayjs'
 import type { Conversation } from '../../types'
 import { getDirName } from '../../utils/format'
+import { useIsTouch } from '../../hooks/useResponsive'
 
 const { Text } = Typography
 
@@ -258,6 +259,7 @@ const TaskItem = memo(({
   token: any
 }) => {
   const [hovered, setHovered] = useState(false)
+  const isTouch = useIsTouch()
   const [isEditing, setIsEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState(false)
@@ -476,8 +478,8 @@ const TaskItem = memo(({
             </div>
           )}
         </div>
-        {hovered && !isEditing && !selectionMode && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+        {(hovered || (isTouch && active)) && !isEditing && !selectionMode && (
+          <div className="wa-task-item-actions" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
             {!deleteConfirm && (
               <Button
                 type="text"
@@ -1091,6 +1093,7 @@ const TaskSidebar: React.FC<TaskSidebarProps> = ({
 
       {/* 宽度拖拽手柄 */}
       <div
+        className="wa-sidebar-resize-handle"
         onMouseDown={handleResizeStart}
         onDoubleClick={() => {
           setWidth(SIDEBAR_DEFAULT_WIDTH)

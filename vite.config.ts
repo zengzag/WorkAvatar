@@ -273,9 +273,9 @@ export default defineConfig({
           if (/[\\/]node_modules[\\/](antd|@ant-design)[\\/]/.test(id)) {
             return 'antd'
           }
-          if (/[\\/]node_modules[\\/]@file-viewer[\\/]/.test(id)) {
-            return 'file-viewer'
-          }
+          // @file-viewer 体积很大（约 17MB），且仅在预览文件时按需加载；
+          // 不在这里手动分组，交给 Rollup 按动态导入拆出独立异步 chunk，
+          // 避免入口静态依赖该 chunk 导致首屏预加载整个文件预览库
           if (/[\\/]node_modules[\\/]vditor[\\/]/.test(id)) {
             return 'vditor'
           }

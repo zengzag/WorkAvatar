@@ -9,6 +9,8 @@ import { startupMark } from '../startup-timer'
 import DatabaseService from '../database.service'
 import mainUiI18n from '../ui-i18n.service'
 import { IPC_CHANNELS } from '../../../shared/ipc-channels'
+import { broadcastToRenderers } from '../../ipc/_shared'
+import { broadcastRemoteSessions } from '../remote/remote-sink'
 import { PLUGIN_PACKAGE_EXT } from '../../../shared/channels/plugin'
 import type {
   PluginEventPayload,
@@ -289,10 +291,9 @@ class PluginHostService {
       const devDir = this.getDevPluginSourceDir()
       if (fs.existsSync(devDir)) {
         scanDirs.push({ label: 'dev', dir: devDir })
-        // dev 模式额外把 plugins/examples/*（含 manifest.json 的示例插件）纳入开发源，
-        // 便于直接改动并调试参考模板插件；优先级在 plugins/* 之后、用户目录之前。
+        // 示例插件默认不进入常规开发/E2E 界面，需显式设置环境变量后再启用调试
         const examplesDir = path.join(devDir, 'examples')
-        if (fs.existsSync(examplesDir)) {
+        if (process.env.WORKAVATAR_ENABLE_EXAMPLE_PLUGINS === '1' && fs.existsSync(examplesDir)) {
           scanDirs.push({ label: 'dev-examples', dir: examplesDir })
         }
       }
@@ -538,6 +539,7 @@ class PluginHostService {
         try { win.webContents.send(IPC_CHANNELS.PLUGIN_CHANGED, payload) } catch { /* ignore */ }
       }
     }
+    broadcastRemoteSessions(IPC_CHANNELS.PLUGIN_CHANGED, payload)
   }
 
   /** 校验某插件的依赖是否满足（缺失/未启用/无效/版本不满足均返回错误文案） */
@@ -962,6 +964,8 @@ class PluginHostService {
         settings: {
           get: (key) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value,
         },
+        // 插件创建/更新/删除 conversation 后广播给渲染端，任务列表等窗口无需重启即可刷新
+        onConversationChanged: (payload) => broadcastToRenderers(IPC_CHANNELS.CONVERSATION_CHANGED, payload),
       })
     }
 
@@ -1088,6 +1092,7 @@ class PluginHostService {
                   employeeId: 'generic',
                   conversationId,
                   workspacePath: taskWorkspace,
+                  allowedDirs: params.allowedDirs,
                   highPermission: params.highPermission === true,
                 },
                 run,
@@ -1107,30 +1112,42 @@ class PluginHostService {
             const { default: WorkspaceManagerService } = require('../workspace-manager.service')
             conversationId = WorkspaceManagerService.getInstance().createConversation(params.employeeId).id
           }
-          await employeeAgent.chatStream(
+          // 员工模式同样需要交互上下文：文件/终端工具依赖它判定工作区边界与高权限
+          // （缺上下文时区外操作一律拒绝，high_permission 也会失效）
+          const { interactionContext } = require('../unified-interaction.service')
+          await interactionContext.run(
             {
-              employee_id: params.employeeId,
-              provider_id: params.providerId,
-              model_id: params.modelId,
-              messages: params.messages,
-              conversation_id: conversationId,
-              use_skills: params.useSkills ?? false,
-              enable_thinking: params.enableThinking ? 'high' : false,
-              minimal_mode: params.minimalMode ?? true,
-              high_permission: params.highPermission ?? false,
-              system: params.system,
+              sessionId: conversationId,
+              employeeId: params.employeeId,
+              conversationId,
+              allowedDirs: params.allowedDirs,
+              highPermission: params.highPermission === true,
             },
-            {
-              onChunk: (text: string) => callbacks?.onChunk?.(text),
-              onThought: (thought: string) => callbacks?.onThought?.(thought),
-              onToolCall: (tc: any) => callbacks?.onToolCall?.({ id: tc.id, name: tc.name, arguments: tc.args, iteration: tc.iteration }),
-              onToolCallDelta: (delta: any) => callbacks?.onToolCallDelta?.(delta),
-              onToolResult: (tr: any) => callbacks?.onToolResult?.(tr),
-              onToolProgress: (p: any) => callbacks?.onToolProgress?.(p),
-              onDone: (metadata?: any) => callbacks?.onDone?.(metadata),
-              onError: (err: string) => callbacks?.onError?.(err),
-            },
-            signal,
+            () => employeeAgent.chatStream(
+              {
+                employee_id: params.employeeId,
+                provider_id: params.providerId,
+                model_id: params.modelId,
+                messages: params.messages,
+                conversation_id: conversationId,
+                use_skills: params.useSkills ?? false,
+                enable_thinking: params.enableThinking ? 'high' : false,
+                minimal_mode: params.minimalMode ?? true,
+                high_permission: params.highPermission ?? false,
+                system: params.system,
+              },
+              {
+                onChunk: (text: string) => callbacks?.onChunk?.(text),
+                onThought: (thought: string) => callbacks?.onThought?.(thought),
+                onToolCall: (tc: any) => callbacks?.onToolCall?.({ id: tc.id, name: tc.name, arguments: tc.args, iteration: tc.iteration }),
+                onToolCallDelta: (delta: any) => callbacks?.onToolCallDelta?.(delta),
+                onToolResult: (tr: any) => callbacks?.onToolResult?.(tr),
+                onToolProgress: (p: any) => callbacks?.onToolProgress?.(p),
+                onDone: (metadata?: any) => callbacks?.onDone?.(metadata),
+                onError: (err: string) => callbacks?.onError?.(err),
+              },
+              signal,
+            ),
           )
           return { conversationId }
         },
@@ -1681,7 +1698,7 @@ class PluginHostService {
     return Promise.resolve().then(() => handler(payload))
   }
 
-  /** 主进程 → 本插件所有渲染端推送事件 */
+  /** 主进程 → 本插件所有渲染端推送事件（含浏览器远端会话） */
   broadcast(pluginId: string, event: string, payload?: unknown): void {
     const message: PluginEventPayload = { pluginId, event, payload }
     for (const win of this.targets) {
@@ -1689,6 +1706,7 @@ class PluginHostService {
         win.webContents.send(IPC_CHANNELS.PLUGIN_EVENT, message)
       }
     }
+    broadcastRemoteSessions(IPC_CHANNELS.PLUGIN_EVENT, message)
   }
 
   addTarget(win: BrowserWindow): void {

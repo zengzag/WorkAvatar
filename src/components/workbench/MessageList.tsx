@@ -79,13 +79,21 @@ const MessageList: React.FC<MessageListProps> = ({
   const { t } = useTranslation()
   const { token } = theme.useToken()
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT)
+  const visibleCountRef = useRef(visibleCount)
   const prevScrollHeightRef = useRef(0)
   const lastConvIdRef = useRef<string | null>(null)
   const needScrollOnLoadRef = useRef(false)
+  /** 刚切换会话：首批消息是整体替换，不做追加/补载推断 */
+  const justSwitchedConvRef = useRef(false)
+
+  useLayoutEffect(() => {
+    visibleCountRef.current = visibleCount
+  })
 
   useLayoutEffect(() => {
     if (activeConversationId !== lastConvIdRef.current) {
       lastConvIdRef.current = activeConversationId
+      justSwitchedConvRef.current = true
       setVisibleCount(INITIAL_VISIBLE_COUNT)
       prevScrollHeightRef.current = 0
       needScrollOnLoadRef.current = true
@@ -113,7 +121,8 @@ const MessageList: React.FC<MessageListProps> = ({
     }
   }, [messages])
 
-  useEffect(() => {
+  // 展开更早消息（本地窗口或后端补载）后按新增高度回补 scrollTop，避免视口跳变
+  useLayoutEffect(() => {
     if (prevScrollHeightRef.current > 0 && chatContainerRef.current) {
       const newScrollHeight = chatContainerRef.current.scrollHeight
       const scrollDiff = newScrollHeight - prevScrollHeightRef.current
@@ -149,14 +158,22 @@ const MessageList: React.FC<MessageListProps> = ({
   }, [messages])
 
   const handleLoadMoreOlder = useCallback(() => {
-    if (!chatContainerRef.current) return
-    // 还有更早的历史：交给分页接口补载；否则扩大本地可视窗口
-    if (hasOlderMessages) {
-      if (!loadingOlderMessages) onLoadOlderMessages?.()
+    const el = chatContainerRef.current
+    if (!el) return
+    // 先展开本地已加载但被窗口折叠的历史，全部展示后再向后端补载更早一页，
+    // 否则分页补载会留下被窗口裁掉的更早消息，表现为中间历史缺失/跳变
+    if (messages.length > visibleCountRef.current) {
+      prevScrollHeightRef.current = el.scrollHeight
+      setVisibleCount(prev => Math.min(prev + VISIBLE_INCREMENT, messages.length))
       return
     }
-    prevScrollHeightRef.current = chatContainerRef.current.scrollHeight
-    setVisibleCount(prev => Math.min(prev + VISIBLE_INCREMENT, messages.length))
+    if (hasOlderMessages) {
+      if (!loadingOlderMessages) {
+        prevScrollHeightRef.current = el.scrollHeight
+        onLoadOlderMessages?.()
+      }
+      return
+    }
   }, [messages.length, hasOlderMessages, loadingOlderMessages, onLoadOlderMessages])
 
   // 更早一页消息被前置插入：保留当前滚动位置并同步扩大可视窗口
@@ -169,11 +186,21 @@ const MessageList: React.FC<MessageListProps> = ({
     const firstId = messages[0]?.id
     prevCountRef.current = messages.length
     prevFirstIdRef.current = firstId
-    if (prevCount > 0 && messages.length > prevCount && firstId !== prevFirstId) {
+    if (justSwitchedConvRef.current) {
+      justSwitchedConvRef.current = false
+      return
+    }
+    if (prevCount > 0 && messages.length > prevCount) {
       const delta = messages.length - prevCount
-      prevScrollHeightRef.current = chatContainerRef.current?.scrollHeight || 0
-      // 只扩大"原有窗口 + 新增条数"，避免把整页消息全部渲染出来
-      setVisibleCount(prev => Math.min(prev + delta, messages.length))
+      if (firstId !== prevFirstId) {
+        prevScrollHeightRef.current = chatContainerRef.current?.scrollHeight || 0
+        // 补载更早一页后全部展开，避免窗口把新页最旧消息裁成中间空洞
+        setVisibleCount(messages.length)
+      } else if (prevCount <= visibleCountRef.current) {
+        // 追加新消息（发送/生成占位）且此前已展示全部历史：同步扩大窗口，
+        // 否则滑动窗口会把已展开的旧消息重新折叠进顶部「查看更早」分隔线
+        setVisibleCount(prev => Math.min(prev + delta, messages.length))
+      }
     }
   }, [messages, chatContainerRef])
 

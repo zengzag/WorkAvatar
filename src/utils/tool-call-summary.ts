@@ -73,6 +73,15 @@ export function summarizeToolCall(toolName: string | undefined, args: unknown): 
   if (toolName === 'shell_exec') {
     return firstLine(obj.command)
   }
+  if (toolName === 'browser') {
+    const action = typeof obj.action === 'string' ? obj.action : ''
+    const target = [obj.url, obj.selector, obj.ref, obj.text, obj.key, obj.expression]
+      .find((v): v is string => typeof v === 'string' && v.length > 0)
+    if (target) {
+      return action ? `${action} ${firstLine(target)}` : firstLine(target)
+    }
+    return action
+  }
   if (toolName === 'ask_user') {
     return firstLine(obj.message ?? obj.title)
   }

@@ -8,14 +8,14 @@ import { IPC_CHANNELS } from '../../../electron/shared/channels'
  * IPC 通道三方一致性契约：
  * 1) electron/shared/channels/*.ts 的通道常量（单源真相）
  * 2) electron/main/** 中 safeHandle / ipcMain.handle / ipcMain.on 注册与推送
- * 3) electron/preload/index.ts 暴露给渲染端的 invoke / send / on API
+ * 3) electron/preload/api-factory.ts 暴露给渲染端的 invoke / send / on API（本地与远程 preload 共用）
  *
  * 采用静态文本扫描，避免拉起 Electron 运行时。
  */
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const MAIN_DIR = path.join(ROOT, 'electron', 'main')
-const PRELOAD_FILE = path.join(ROOT, 'electron', 'preload', 'index.ts')
+const PRELOAD_FILE = path.join(ROOT, 'electron', 'preload', 'api-factory.ts')
 const SHARED_HANDLE_HELPER = path.join(MAIN_DIR, 'ipc', '_shared.ts')
 
 function walkTs(dir: string, out: string[] = []): string[] {
@@ -53,9 +53,9 @@ for (const { file, text } of mainSources) {
   }
 }
 
-const preloadInvoke = new Set(matchAll(preloadText, /ipcRenderer\.invoke\(\s*IPC_CHANNELS\.([A-Z0-9_]+)/g))
-const preloadSend = new Set(matchAll(preloadText, /ipcRenderer\.send\(\s*IPC_CHANNELS\.([A-Z0-9_]+)/g))
-const preloadOn = new Set(matchAll(preloadText, /ipcRenderer\.on\(\s*IPC_CHANNELS\.([A-Z0-9_]+)/g))
+const preloadInvoke = new Set(matchAll(preloadText, /(?:ipcRenderer|transport)\.invoke\(\s*IPC_CHANNELS\.([A-Z0-9_]+)/g))
+const preloadSend = new Set(matchAll(preloadText, /(?:ipcRenderer|transport)\.send\(\s*IPC_CHANNELS\.([A-Z0-9_]+)/g))
+const preloadOn = new Set(matchAll(preloadText, /(?:ipcRenderer|transport)\.on\(\s*IPC_CHANNELS\.([A-Z0-9_]+)/g))
 
 const constantNames = new Set<string>()
 const channelValueToName = new Map<string, string[]>()

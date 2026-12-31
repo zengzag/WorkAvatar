@@ -66,6 +66,7 @@ export const EMPLOYEE_CHANNELS = {
   EMPLOYEE_MEMORY_ENTITY_CREATE: 'employee:memory-entity-create',
   EMPLOYEE_MEMORY_ENTITY_UPDATE: 'employee:memory-entity-update',
   EMPLOYEE_MEMORY_ENTITY_DELETE: 'employee:memory-entity-delete',
+  EMPLOYEE_MEMORY_ENTITY_MERGE: 'employee:memory-entity-merge',
   EMPLOYEE_MEMORY_PROJECT_BRIEF: 'employee:memory-project-brief',
   /** 用户画像读取/刷新/编辑 */
   EMPLOYEE_MEMORY_PROFILE_GET: 'employee:memory-profile-get',
@@ -79,6 +80,7 @@ export const EMPLOYEE_CHANNELS = {
   /** 日/周/月工作日志 */
   EMPLOYEE_MEMORY_WORK_LOG: 'employee:memory-work-log',
   EMPLOYEE_MEMORY_WORK_LOG_DELETE: 'employee:memory-work-log-delete',
+  EMPLOYEE_MEMORY_WORK_LOG_LIST: 'employee:memory-work-log-list',
 } as const
 
 export interface EmployeeListParams {
@@ -309,6 +311,7 @@ export interface EmployeeMemoryExtractConversationParams {
 export interface MemoryEntityListParams {
   employee_id?: string
   limit?: number
+  type?: 'project' | 'client' | 'person' | 'team' | 'document' | 'tool' | 'topic'
 }
 
 export interface MemoryEntityGetParams {
@@ -337,17 +340,28 @@ export interface MemoryProjectBriefParams {
   employee_id?: string
 }
 
+export interface MemoryEntityMergeParams {
+  source_id: string
+  target_id: string
+}
+
+export interface MemoryProfileGetParams {
+  employee_id?: string
+}
+
 export interface MemoryProfileRefreshParams {
   provider_id?: string
   model_id?: string
+  employee_id?: string
 }
 
 export interface MemoryProfileUpdateParams {
   sections: Record<string, unknown>
+  employee_id?: string
 }
 
 export interface MemoryCardListParams {
-  employee_id: string
+  employee_id?: string
   limit?: number
 }
 
@@ -368,11 +382,21 @@ export interface MemoryCardsBackfillParams {
 export interface MemoryWorkLogDeleteParams {
   period: 'day' | 'week' | 'month'
   date?: string
+  employee_id?: string
+  /** 按 id 删除已持久化的历史日志 */
+  id?: string
+}
+
+export interface MemoryWorkLogListParams {
+  limit?: number
+  offset?: number
+  employee_id?: string
 }
 
 export interface MemoryWorkLogParams {
   period: 'day' | 'week' | 'month'
   date?: string
+  employee_id?: string
   provider_id?: string
   model_id?: string
   /** false = 只用启发式汇总（打开面板时默认），true = 允许调用 LLM 生成摘要 */

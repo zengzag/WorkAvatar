@@ -102,6 +102,8 @@ export interface PluginExecuteRequest {
   enableBuiltinTools?: boolean
   /** 通用模式：指定任务工作区目录（分配内置文件工具沙箱根目录）；缺省时宿主按会话自动创建 */
   workspacePath?: string
+  /** 额外授权目录：视为工作区内，文件操作免确认、命令沙箱可写（自动化任务配置） */
+  allowedDirs?: string[]
 }
 
 /** 统一执行回调 */

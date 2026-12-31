@@ -1,10 +1,9 @@
-import { BrowserWindow } from 'electron'
 import { IPC_CHANNELS } from '../../shared/ipc-channels'
 import type { ShellBgKillParams, ShellBgKillResult, ShellBgListParams, ShellBgTaskItem } from '../../shared/ipc-channels'
 import type { BackgroundShellSnapshot } from '../services/background-shell.service'
 import BackgroundShellService from '../services/background-shell.service'
 import WorkspaceManagerService from '../services/workspace-manager.service'
-import { safeHandle } from './_shared'
+import { broadcastToRenderers, safeHandle } from './_shared'
 
 /** 传给渲染端的任务信息：剔除属主键等内部字段 */
 function toTaskItem(snapshot: BackgroundShellSnapshot): ShellBgTaskItem {
@@ -31,9 +30,7 @@ export function registerShellBgHandlers(): void {
   // 任务启动/结束/被终止/被回收时推送渲染端刷新列表（不推每次输出，避免高频 IPC）
   service.setChangeListener(() => {
     try {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.SHELL_BG_CHANGED)
-      }
+      broadcastToRenderers(IPC_CHANNELS.SHELL_BG_CHANGED)
     } catch { /* 窗口已销毁等场景忽略 */ }
   })
 

@@ -247,6 +247,8 @@ export interface RunCommandOptions {
   extraEnv?: Record<string, string>
   /** 可写边界（工作区）；缺省回退到 cwd */
   workspaceRoot?: string
+  /** 额外可写目录（任务授权目录） */
+  extraWritableRoots?: string[]
   /** 沙箱模式，默认 workspace-write */
   sandboxMode?: SandboxMode
 }
@@ -294,6 +296,7 @@ export function runCommandPlatform(
         args: spec.shellArgs,
         cwd: opts.cwd,
         workspaceRoot: opts.workspaceRoot || opts.cwd,
+        extraWritableRoots: opts.extraWritableRoots,
         mode: opts.sandboxMode ?? 'workspace-write',
       })
     } catch (err: any) {

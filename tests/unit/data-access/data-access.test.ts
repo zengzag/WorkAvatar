@@ -179,6 +179,36 @@ describe('createDataAccessService.mutate', () => {
   })
 })
 
+describe('data-access conversation 变更广播', () => {
+  it('create 广播 action=create', async () => {
+    const onConversationChanged = vi.fn()
+    const svc = createDataAccessService(makeDeps({ onConversationChanged }))
+    await svc.mutate('conversations', 'create', { employeeId: 'e1', title: 't' })
+    expect(onConversationChanged).toHaveBeenCalledWith({ id: 'new-conv', action: 'create' })
+  })
+
+  it('update 携带 last_message_at 时广播并透传活跃时间', async () => {
+    const onConversationChanged = vi.fn()
+    const svc = createDataAccessService(makeDeps({ onConversationChanged }))
+    await svc.mutate('conversations', 'update', { id: 'c1', messages_json: '[]', message_count: 1, last_message_at: 1700000000 })
+    expect(onConversationChanged).toHaveBeenCalledWith({ id: 'c1', action: 'update', last_message_at: 1700000000 })
+  })
+
+  it('update 仅写消息正文不广播', async () => {
+    const onConversationChanged = vi.fn()
+    const svc = createDataAccessService(makeDeps({ onConversationChanged }))
+    await svc.mutate('conversations', 'update', { id: 'c1', messages_json: '[]' })
+    expect(onConversationChanged).not.toHaveBeenCalled()
+  })
+
+  it('delete 广播 action=delete', async () => {
+    const onConversationChanged = vi.fn()
+    const svc = createDataAccessService(makeDeps({ onConversationChanged }))
+    await svc.mutate('conversations', 'delete', { id: 'c1' })
+    expect(onConversationChanged).toHaveBeenCalledWith({ id: 'c1', action: 'delete' })
+  })
+})
+
 describe('data-access 边界 case', () => {
   it('conversations 查询传 offset', async () => {
     const deps = makeDeps()

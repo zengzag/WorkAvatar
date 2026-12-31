@@ -30,6 +30,8 @@ export const markdownComponents = {
       <Image
         src={src}
         alt={alt || ''}
+        loading="lazy"
+        decoding="async"
         style={{ maxWidth: '100%', borderRadius: 4 }}
         preview={{}}
         {...props}

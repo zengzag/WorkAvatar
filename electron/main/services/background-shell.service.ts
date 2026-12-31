@@ -131,6 +131,8 @@ class BackgroundShellService {
     ownerKey: string
     /** 可写边界；缺省回退到 cwd */
     workspaceRoot?: string
+    /** 额外可写目录（任务授权目录） */
+    extraWritableRoots?: string[]
     sandboxMode?: SandboxMode
     /** 进程结束后调用一次（启动失败由调用方自行清理） */
     onExit?: () => void
@@ -151,6 +153,7 @@ class BackgroundShellService {
         args: spec.shellArgs,
         cwd: params.cwd,
         workspaceRoot: params.workspaceRoot || params.cwd,
+        extraWritableRoots: params.extraWritableRoots,
         mode: params.sandboxMode ?? 'workspace-write',
       })
     } catch (error: any) {
@@ -316,7 +319,7 @@ class BackgroundShellService {
     if (task.sandboxBackend !== 'none' && !task.sandboxDenied
       && isSandboxDenial(text) && !isSandboxRunnerFailure(task.buffer)) {
       task.sandboxDenied = true
-      const marker = '\n[沙箱] 检测到越权文件操作已被系统拒绝（仅允许写入工作区与私有临时目录）。\n'
+      const marker = '\n[沙箱] 检测到越权文件操作已被系统拒绝（仅允许写入工作区、任务临时目录与私有临时目录）。\n'
       task.totalChars += marker.length
       task.buffer += marker
     }

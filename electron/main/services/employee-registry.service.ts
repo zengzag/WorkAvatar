@@ -1,5 +1,5 @@
-import { BrowserWindow } from 'electron'
 import { createLogger } from './logger'
+import { broadcastToRenderers } from '../ipc/_shared'
 import { IPC_CHANNELS } from '../../shared/ipc-channels'
 import type { Employee } from '../../shared/types'
 import type { DBEmployee } from '../../shared/db-types'
@@ -254,11 +254,7 @@ class EmployeeRegistryService {
 
   /** 注册员工上下线后广播，通知前端刷新员工库（与 workspace-manager 的变更事件一致） */
   private broadcastEmployeeChanged(): void {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) {
-        try { win.webContents.send(IPC_CHANNELS.EMPLOYEE_ON_CHANGED, { ts: Date.now() }) } catch { /* ignore */ }
-      }
-    }
+    try { broadcastToRenderers(IPC_CHANNELS.EMPLOYEE_ON_CHANGED, { ts: Date.now() }) } catch { /* ignore */ }
   }
 
   /** 插件激活成功时注册其 manifest 声明的员工（重复注册以最新为准） */

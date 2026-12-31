@@ -1,7 +1,7 @@
 import os from 'os'
 import { normalizePath, isWithinPath, commonParentDir, isFsRoot } from './path-normalize'
 import UnifiedInteractionService, { interactionContext } from './unified-interaction.service'
-import PathService from './path.service'
+import PathService, { getTaskTempDir } from './path.service'
 import mainUiI18n from './ui-i18n.service'
 import type { DiffDisclosure } from '../../shared/types'
 
@@ -12,7 +12,7 @@ import type { DiffDisclosure } from '../../shared/types'
  * - 批量确认：多个区外路径按公共父目录归并，单次弹窗完成授权
  * - 任务级高权限（"本轮任务不再提醒"，登记在 UnifiedInteractionService）：本轮任务后续区外操作直接放行
  *
- * 所有需要文件权限判定的工具（file_write/files_edit/file_copy/file_delete）
+ * 所有需要文件权限判定的工具（file_write/files_edit/file_copy/file_move/file_delete）
  * 统一通过 authorizeFileOperation 走本服务，不再各自实现边界判定与弹窗。
  * 终端命令的越界写入由 sandbox.service.ts 在系统层强制，不经过这里。
  */
@@ -83,6 +83,22 @@ class FilePermissionService {
     }
   }
 
+  /**
+   * 当前会话的任务临时目录（系统临时目录下，仅自定义工作区任务分配）。
+   * 用于存放中间产物：与工作区同等可写放行，删除任务时自动清理。
+   */
+  getTaskTempPath(): string | null {
+    try {
+      const ctx = interactionContext.getStore()
+      if (!ctx?.conversationId) return null
+      const db = require('./database.service').default.getInstance().getDb()
+      const conv = db.prepare('SELECT workspace_mode FROM conversations WHERE id = ?').get(ctx.conversationId) as { workspace_mode?: string } | undefined
+      return conv?.workspace_mode === 'custom' ? getTaskTempDir(ctx.conversationId) : null
+    } catch {
+      return null
+    }
+  }
+
   /** 路径是否位于当前任务工作区内（规范化边界判定） */
   isPathInWorkspace(filePath: string): boolean {
     const root = this.getWorkspacePath()
@@ -90,11 +106,34 @@ class FilePermissionService {
     return isWithinPath(normalizePath(filePath), normalizePath(root))
   }
 
-  /** 路径是否已获授权：工作区内 / 精确路径缓存命中 / 目录子树缓存命中 */
+  /** 路径是否位于当前任务临时目录内（中间产物目录） */
+  isPathInTaskTemp(filePath: string): boolean {
+    const tempPath = this.getTaskTempPath()
+    if (!tempPath) return false
+    const norm = normalizePath(filePath)
+    return !!norm && isWithinPath(norm, normalizePath(tempPath))
+  }
+
+  /** 当前任务额外授权目录（规范化后的绝对路径；未配置返回空数组） */
+  getAllowedDirs(): string[] {
+    const dirs = interactionContext.getStore()?.allowedDirs
+    if (!Array.isArray(dirs) || dirs.length === 0) return []
+    const normalized: string[] = []
+    for (const dir of dirs) {
+      if (typeof dir !== 'string' || !dir.trim()) continue
+      const norm = normalizePath(dir)
+      if (norm) normalized.push(norm)
+    }
+    return normalized
+  }
+
+  /** 路径是否已获授权：工作区内 / 任务授权目录内 / 精确路径缓存命中 / 目录子树缓存命中 */
   isPathAuthorized(filePath: string): boolean {
     const norm = normalizePath(filePath)
     if (!norm) return false
     if (this.isPathInWorkspace(norm)) return true
+    if (this.isPathInTaskTemp(norm)) return true
+    if (this.getAllowedDirs().some((dir) => isWithinPath(norm, dir))) return true
     const allowKey = this.currentAllowKey()
     if (!allowKey) return false
     if (this.allowedPathsByKey.get(allowKey)?.has(norm)) return true
@@ -144,29 +183,37 @@ class FilePermissionService {
 
   /**
    * 核心入口：校验一组目标路径的文件操作权限。
-   * - 工作区内 / 已授权路径自动通过（高权限模式同样直接通过）
+   * - 工作区内 / 任务授权目录内 / 已授权路径自动通过（高权限模式同样直接通过）
    * - 敏感路径（.git/.ssh/.env/密钥等）即使在工作区内也需确认
    * - 区外未授权路径合并为一次弹窗批量确认；用户可选"始终允许此文件夹"（授权公共父目录子树）
    * - options.scopeDir：显式指定"始终允许此文件夹"的授权目录（用于目标本身就是目录的场景，
    *   如 cwd 在区外时授权 cwd 自身；不传则取目标路径的公共父目录）
-   * - options.irreversible：不可逆操作（如 file_delete）传入，确认不可被"始终允许/本轮不再提醒"绕过
    * - options.diff：文件改动预览（unified diff），随确认弹窗下发
    * - 无交互上下文（后台任务）时默认拒绝，防止绕过工作区边界
+   * - 删除（file_delete）移入回收站可恢复，与写入同规则：受高权限 / 目录授权 / 本轮任务授权控制
    */
   async authorizeFileOperation(
     operation: string,
     targetPaths: string[],
-    options?: { scopeDir?: string; irreversible?: boolean; diff?: DiffDisclosure },
+    options?: { scopeDir?: string; diff?: DiffDisclosure },
   ): Promise<AuthorizationResult> {
     const root = this.getWorkspacePath()
     const rootNorm = root ? normalizePath(root) : null
+    const tempPath = this.getTaskTempPath()
+    const tempNorm = tempPath ? normalizePath(tempPath) : null
 
     const outside: string[] = []
     const sensitive: string[] = []
+    const allowedDirs = this.getAllowedDirs()
     for (const p of targetPaths) {
       const norm = normalizePath(p)
       if (!norm) continue
-      if (rootNorm && isWithinPath(norm, rootNorm)) {
+      // 任务临时目录与工作区同等放行（敏感文件仍需确认）
+      const inWorkspace = (!!rootNorm && isWithinPath(norm, rootNorm))
+        || (!!tempNorm && isWithinPath(norm, tempNorm))
+      // 任务授权目录（如自动化任务配置的目录）与工作区同等对待，但敏感文件仍需确认
+      const inAllowed = !inWorkspace && allowedDirs.some((dir) => isWithinPath(norm, dir))
+      if (inWorkspace || inAllowed) {
         if (this.isSensitivePath(norm)) sensitive.push(norm)
         continue
       }
@@ -175,8 +222,8 @@ class FilePermissionService {
     }
     if (outside.length === 0 && sensitive.length === 0) return { allowed: true }
 
-    // 不可逆操作与敏感路径：不接受"始终允许 / 本轮不再提醒"预授权，必须每次显式确认
-    const forced = options?.irreversible === true || sensitive.length > 0
+    // 敏感路径：不接受"始终允许 / 本轮不再提醒"预授权，必须每次显式确认
+    const forced = sensitive.length > 0
 
     const ctx = interactionContext.getStore()
     if (!ctx) {
@@ -184,13 +231,13 @@ class FilePermissionService {
       return { allowed: false, error: `${what}需要交互确认，但当前无交互上下文（可能是后台任务），已拒绝` }
     }
     // 高权限模式：单条消息级（ctx.highPermission）或本轮任务级（用户在确认弹窗选择"本轮任务不再提醒"）。
-    // forced（不可逆 / 敏感）请求不受其影响，仍需逐次确认。
+    // forced（敏感路径）请求不受其影响，仍需逐次确认。
     if (!forced && (ctx.highPermission || UnifiedInteractionService.getInstance().isTaskHighPermission())) {
       return { allowed: true }
     }
 
     // "始终允许此文件夹"的授权范围：显式 scopeDir 优先（目标本身是目录），否则取公共父目录。
-    // forced 请求不提供目录级授权，避免一次授权覆盖敏感目录子树或后续删除。
+    // forced 请求不提供目录级授权，避免一次授权覆盖敏感目录子树。
     let dirScope = forced
       ? undefined
       : ((options?.scopeDir ? normalizePath(options.scopeDir) : null) || commonParentDir(outside) || undefined)
@@ -273,11 +320,12 @@ class FilePermissionService {
 
   /** 操作动词本地化（调用方传入的是中文动作名） */
   private localizeOperation(operation: string): string {
-    const keyMap: Record<string, 'fileOperationWrite' | 'fileOperationAppend' | 'fileOperationModify' | 'fileOperationCopy' | 'fileOperationDelete'> = {
+    const keyMap: Record<string, 'fileOperationWrite' | 'fileOperationAppend' | 'fileOperationModify' | 'fileOperationCopy' | 'fileOperationMove' | 'fileOperationDelete'> = {
       '写入': 'fileOperationWrite',
       '追加': 'fileOperationAppend',
       '修改': 'fileOperationModify',
       '复制到': 'fileOperationCopy',
+      '移动': 'fileOperationMove',
       '删除': 'fileOperationDelete',
     }
     const key = keyMap[operation]

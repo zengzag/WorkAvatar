@@ -41,6 +41,10 @@ const MAX_PANEL_WIDTH = 640
 const DEFAULT_PANEL_HEIGHT = 420
 const MIN_PANEL_HEIGHT = 320
 const MAX_PANEL_HEIGHT = 900
+/** 通知卡片弹窗的紧凑高度范围：按头部 + 卡片内容自适应，不再撑满整块面板 */
+const DEFAULT_NOTICE_POPUP_HEIGHT = 156
+const MIN_NOTICE_POPUP_HEIGHT = 96
+const MAX_NOTICE_POPUP_HEIGHT = 360
 
 /** 挂件窗口在挂件四周预留的透明区域：气泡与通知需要空间 */
 const PET_PADDING_X = 140
@@ -81,6 +85,8 @@ class SecretaryWindowService {
   private panelWin: BrowserWindow | null = null
   private panelWidth = DEFAULT_PANEL_WIDTH
   private panelHeight = DEFAULT_PANEL_HEIGHT
+  /** 通知卡片弹窗的临时高度；null 表示按用户设定的面板尺寸显示 */
+  private panelPopupHeight: number | null = null
   /** 拖拽调整尺寸期间合并落盘，避免每帧写库 */
   private panelSizeTimer: NodeJS.Timeout | null = null
   private settings: SecretarySettings = { ...DEFAULT_SECRETARY_SETTINGS }
@@ -109,6 +115,8 @@ class SecretaryWindowService {
   private panelReadyToShow = false
   /** 已请求显示面板但首帧还没就绪：ready-to-show 后再显示 */
   private panelRevealPending = false
+  /** 面板首帧显示后是否聚焦：通知卡片自动弹出时只显示不抢键盘焦点 */
+  private panelRevealFocus = true
   /** 面板未就绪期间积压的通知，面板上报 ready 后一次性补发 */
   private pendingNotices: SecretaryNotifyPayload[] = []
   /** 面板未就绪期间积压的交互请求（主窗口失焦时转由面板弹确认框） */
@@ -178,13 +186,9 @@ class SecretaryWindowService {
    */
   deliverNotification(payload: Omit<SecretaryNotifyPayload, 'createdAt'>): boolean {
     if (!this.settings.enabled) return false
-    // 主窗口不在前台且面板未打开时，提醒直接弹一张带「知道了」的通知卡片；
-    // 贴边模式下改由挂件窗的灵动岛短暂弹出，不再自动弹整个面板；
-    // ask_user 由交互请求本身弹确认框，不再叠一层通知卡片。
-    const autoPopup = !this.dockEdge
-      && this.isMainWindowInactive()
-      && !this.isPanelOpen()
-      && payload.clickTarget !== 'ask_user'
+    // 面板未打开时直接弹一张带「知道了」的通知卡片：贴边模式同样自动弹出，避免只剩细条导致日程被错过；
+    // 由面板以不抢键盘焦点的方式显示，不打断用户当前输入；ask_user 由交互请求本身弹确认框，不再叠通知卡片。
+    const autoPopup = !this.isPanelOpen() && payload.clickTarget !== 'ask_user'
     const data: SecretaryNotifyPayload = { ...payload, createdAt: Date.now(), ...(autoPopup ? { autoPopup } : {}) }
     const pet = this.ensurePetWindow()
     // 面板窗可能从未打开过：隐藏创建，通知才能进列表
@@ -195,16 +199,33 @@ class SecretaryWindowService {
     } else {
       this.pendingNotices = [...this.pendingNotices, data].slice(-30)
     }
-    if (autoPopup) this.showPanel()
+    if (autoPopup) {
+      // 先以紧凑高度显示，渲染端测得卡片实际高度后再精确调整，避免先闪一块整面板
+      this.panelPopupHeight = this.panelPopupHeight ?? DEFAULT_NOTICE_POPUP_HEIGHT
+      this.showPanel(false)
+    }
     return true
   }
 
-  /** 主窗口是否不在前台（隐藏 / 最小化 / 未聚焦） */
-  private isMainWindowInactive(): boolean {
-    const win = this.mainWindow
-    if (!win || win.isDestroyed()) return true
-    if (!win.isVisible() || win.isMinimized()) return true
-    return !win.isFocused()
+  /** 面板当前生效尺寸：通知卡片弹窗时用紧凑高度，平时用用户设定的面板尺寸 */
+  private panelLayoutSize(): { width: number; height: number } {
+    if (this.panelPopupHeight != null) {
+      return {
+        width: Math.min(this.panelWidth, DEFAULT_PANEL_WIDTH),
+        height: this.panelPopupHeight,
+      }
+    }
+    return { width: this.panelWidth, height: this.panelHeight }
+  }
+
+  /** 渲染端按通知卡片内容上报弹窗高度；null 恢复用户设定的面板高度 */
+  private setPanelPopupHeight(height: number | null): void {
+    const next = height == null
+      ? null
+      : clamp(Math.round(height), MIN_NOTICE_POPUP_HEIGHT, MAX_NOTICE_POPUP_HEIGHT)
+    if (next === this.panelPopupHeight) return
+    this.panelPopupHeight = next
+    if (this.isPanelOpen()) this.placePanel()
   }
 
   private sendTo(win: BrowserWindow | null, payload: SecretaryNotifyPayload): void {
@@ -310,30 +331,36 @@ class SecretaryWindowService {
     else this.showPanel()
   }
 
-  showPanel(): void {
+  showPanel(focus = true): void {
     const win = this.ensurePanelWindow()
     if (!win) return
     // 首帧未就绪时等 ready-to-show，避免先露出空白窗口；尺寸固定，不再等内容高度
     if (this.panelReadyToShow) {
-      this.revealPanel()
+      this.revealPanel(focus)
       return
     }
+    this.panelRevealFocus = focus
     this.panelRevealPending = true
   }
 
   /** 面板首帧已就绪：按当前固定尺寸定位并显示 */
-  private revealPanel(): void {
+  private revealPanel(focus = this.panelRevealFocus): void {
     this.panelRevealPending = false
     const win = this.panelWin
     if (!win || win.isDestroyed()) return
     this.placePanel()
-    win.show()
-    win.focus()
+    if (focus) {
+      win.show()
+      win.focus()
+    } else {
+      win.showInactive()
+    }
     this.notifyPanelVisibility()
   }
 
   hidePanel(): void {
     this.panelRevealPending = false
+    this.panelPopupHeight = null
     if (!this.panelWin || this.panelWin.isDestroyed()) return
     this.panelWin.hide()
     this.notifyPanelVisibility()
@@ -618,6 +645,8 @@ class SecretaryWindowService {
       maximizable: false,
       minimizable: false,
       skipTaskbar: true,
+      // Windows 下 skipTaskbar 只隐藏任务栏按钮，仍会出现在 Alt+Tab；工具窗口可从窗口切换器隐藏
+      ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
       alwaysOnTop: true,
       hasShadow: false,
       show: false,
@@ -625,6 +654,8 @@ class SecretaryWindowService {
         preload: this.getPreloadPath(),
         nodeIntegration: false,
         contextIsolation: true,
+        // 通知提示音由挂件窗合成播放，需允许无用户手势自动播放
+        autoplayPolicy: 'no-user-gesture-required',
       },
     })
     win.setAlwaysOnTop(true, 'floating')
@@ -668,6 +699,8 @@ class SecretaryWindowService {
       maximizable: false,
       minimizable: false,
       skipTaskbar: true,
+      // Windows 下 skipTaskbar 只隐藏任务栏按钮，仍会出现在 Alt+Tab；工具窗口可从窗口切换器隐藏
+      ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
       alwaysOnTop: true,
       show: false,
       webPreferences: {
@@ -690,12 +723,14 @@ class SecretaryWindowService {
       this.panelReady = false
       this.panelReadyToShow = false
       this.panelRevealPending = false
+      this.panelRevealFocus = true
       this.pendingInteractions = []
       this.notifyPanelVisibility()
     })
     win.webContents.on('did-start-loading', () => { this.panelReady = false })
     this.panelReady = false
     this.panelReadyToShow = false
+    this.panelRevealFocus = true
     this.panelWin = win
     this.loadRoute(win, '/secretary/panel')
     logger.info('Panel window created')
@@ -723,13 +758,13 @@ class SecretaryWindowService {
       ? pet.getBounds()
       : { x: this.resolvePosition().x, y: this.resolvePosition().y, ...this.petWindowSize() }
     const area = screen.getDisplayMatching(petBounds).workArea
-    const width = this.panelWidth
+    const { width, height } = this.panelLayoutSize()
 
     // 贴边模式：面板贴在对应屏幕边缘，沿边对齐贴边条
     if (this.dockEdge) {
       const strip = this.dockBodyRect(petBounds, false)
-      const pos = panelPositionForDock(this.dockEdge, strip, area, width, this.panelHeight)
-      panel.setBounds({ x: pos.x, y: pos.y, width, height: this.panelHeight })
+      const pos = panelPositionForDock(this.dockEdge, strip, area, width, height)
+      panel.setBounds({ x: pos.x, y: pos.y, width, height })
       return
     }
 
@@ -743,11 +778,11 @@ class SecretaryWindowService {
     }
     x = clamp(x, area.x + 12, Math.max(area.x + 12, area.x + area.width - width - 12))
     const y = clamp(
-      body.y + body.height - this.panelHeight,
+      body.y + body.height - height,
       area.y + 12,
-      Math.max(area.y + 12, area.y + area.height - this.panelHeight - 12)
+      Math.max(area.y + 12, area.y + area.height - height - 12)
     )
-    panel.setBounds({ x: Math.round(x), y: Math.round(y), width, height: this.panelHeight })
+    panel.setBounds({ x: Math.round(x), y: Math.round(y), width, height })
   }
 
   private applyPetSize(): void {
@@ -797,6 +832,7 @@ class SecretaryWindowService {
     this.petReady = false
     this.panelReady = false
     this.panelReadyToShow = false
+    this.panelPopupHeight = null
     this.dockExpanded = false
     this.pendingNotices = []
     this.pendingInteractions = []
@@ -1088,6 +1124,8 @@ class SecretaryWindowService {
     ) => {
       const win = this.panelWin
       if (!win || win.isDestroyed() || win.webContents !== event.sender) return
+      // 通知卡片弹窗期间不响应面板拖拽尺寸，避免把临时紧凑高度写进用户配置
+      if (this.panelPopupHeight != null) return
       const bounds = win.getBounds()
       const area = screen.getDisplayMatching(bounds).workArea
       const maxWidth = Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, area.width - 24))
@@ -1103,6 +1141,11 @@ class SecretaryWindowService {
       const y = clamp(rawY, area.y + 12, Math.max(area.y + 12, area.y + area.height - height - 12))
       win.setBounds({ x: Math.round(x), y: Math.round(y), width, height })
       this.schedulePersistPanelSize()
+    })
+
+    ipcMain.on(IPC_CHANNELS.SECRETARY_SET_PANEL_POPUP_HEIGHT, (event, height: number | null) => {
+      if (event.sender !== this.panelWin?.webContents) return
+      this.setPanelPopupHeight(typeof height === 'number' && Number.isFinite(height) ? height : null)
     })
 
     ipcMain.on(IPC_CHANNELS.SECRETARY_SET_IGNORE_MOUSE, (event, ignore: boolean) => {

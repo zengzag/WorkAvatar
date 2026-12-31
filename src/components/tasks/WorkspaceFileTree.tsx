@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
-import { Spin, theme, Typography } from 'antd'
-import { DownOutlined, FolderOutlined, RightOutlined } from '@ant-design/icons'
+import { useCallback, useEffect, useState } from 'react'
+import { Button, Spin, theme, Tooltip, Typography } from 'antd'
+import { DownloadOutlined, DownOutlined, FolderOutlined, RightOutlined } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import type { WorkspaceFileEntry } from '../../../electron/shared/ipc-channels'
 import { useTaskPanelStore } from '../../stores/task-panel.store'
+import { isBrowserRuntime } from '../../utils/runtime'
+import { useHostFileDownload } from '../../hooks/useHostFileDownload'
 import { getFileColor, getFileIcon } from '../workbench/FilePreview'
 import WorkspaceEntryMenu from './WorkspaceEntryMenu'
 
@@ -29,8 +31,11 @@ const FileRow: React.FC<{
   entry: WorkspaceFileEntry
   depth: number
   onOpenFile: (entry: WorkspaceFileEntry) => void
-}> = ({ entry, depth, onOpenFile }) => {
+  onDownload?: (entry: WorkspaceFileEntry) => void
+  downloading?: boolean
+}> = ({ entry, depth, onOpenFile, onDownload, downloading }) => {
   const { token } = theme.useToken()
+  const { t } = useTranslation()
   const [hovered, setHovered] = useState(false)
   const IconComp = getFileIcon(entry.ext)
   return (
@@ -47,6 +52,22 @@ const FileRow: React.FC<{
         <Text style={{ fontSize: 12.5, minWidth: 0, flex: 1 }} ellipsis={{ tooltip: entry.path }}>
           {entry.name}
         </Text>
+        {onDownload && (
+          <Tooltip title={t('workbench.downloadFile')}>
+            <Button
+              type="text"
+              size="small"
+              icon={<DownloadOutlined style={{ fontSize: 12 }} />}
+              data-testid="workspace-file-download"
+              loading={downloading}
+              onClick={(event) => {
+                event.stopPropagation()
+                onDownload(entry)
+              }}
+              style={{ width: 22, height: 22, minWidth: 22, padding: 0, color: token.colorTextTertiary, flexShrink: 0 }}
+            />
+          </Tooltip>
+        )}
       </div>
     </WorkspaceEntryMenu>
   )
@@ -57,7 +78,9 @@ const DirectoryNode: React.FC<{
   depth: number
   refreshKey: number
   onOpenFile: (entry: WorkspaceFileEntry) => void
-}> = ({ entry, depth, refreshKey, onOpenFile }) => {
+  onDownload?: (entry: WorkspaceFileEntry) => void
+  downloading?: boolean
+}> = ({ entry, depth, refreshKey, onOpenFile, onDownload, downloading }) => {
   const { token } = theme.useToken()
   const expanded = useTaskPanelStore((s) => !!s.expandedDirs[entry.path])
   const toggleDirExpanded = useTaskPanelStore((s) => s.toggleDirExpanded)
@@ -88,6 +111,8 @@ const DirectoryNode: React.FC<{
           depth={depth + 1}
           refreshKey={refreshKey}
           onOpenFile={onOpenFile}
+          onDownload={onDownload}
+          downloading={downloading}
         />
       )}
     </>
@@ -100,8 +125,10 @@ const DirectoryLevel: React.FC<{
   depth: number
   refreshKey: number
   onOpenFile: (entry: WorkspaceFileEntry) => void
+  onDownload?: (entry: WorkspaceFileEntry) => void
+  downloading?: boolean
   emptyHint?: string
-}> = ({ dirPath, depth, refreshKey, onOpenFile, emptyHint }) => {
+}> = ({ dirPath, depth, refreshKey, onOpenFile, onDownload, downloading, emptyHint }) => {
   const [loading, setLoading] = useState(true)
   const [entries, setEntries] = useState<WorkspaceFileEntry[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -153,9 +180,18 @@ const DirectoryLevel: React.FC<{
           depth={depth}
           refreshKey={refreshKey}
           onOpenFile={onOpenFile}
+          onDownload={onDownload}
+          downloading={downloading}
         />
       ) : (
-        <FileRow key={entry.path} entry={entry} depth={depth} onOpenFile={onOpenFile} />
+        <FileRow
+          key={entry.path}
+          entry={entry}
+          depth={depth}
+          onOpenFile={onOpenFile}
+          onDownload={onDownload}
+          downloading={downloading}
+        />
       ))}
     </>
   )
@@ -171,6 +207,11 @@ interface WorkspaceFileTreeProps {
 /** 任务工作区文件树：逐层懒加载，目录优先排序由主进程保证 */
 const WorkspaceFileTree: React.FC<WorkspaceFileTreeProps> = ({ rootPath, refreshKey, onOpenFile }) => {
   const { t } = useTranslation()
+  const isBrowser = isBrowserRuntime()
+  const { downloading, download } = useHostFileDownload()
+  const handleDownload = useCallback((entry: WorkspaceFileEntry) => {
+    void download([{ path: entry.path, name: entry.name, isDirectory: entry.isDirectory }])
+  }, [download])
   return (
     <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '2px 4px 12px' }}>
       <DirectoryLevel
@@ -178,6 +219,8 @@ const WorkspaceFileTree: React.FC<WorkspaceFileTreeProps> = ({ rootPath, refresh
         depth={0}
         refreshKey={refreshKey}
         onOpenFile={onOpenFile}
+        onDownload={isBrowser ? handleDownload : undefined}
+        downloading={downloading}
         emptyHint={t('workbench.panelNoFiles')}
       />
     </div>

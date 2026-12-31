@@ -47,7 +47,8 @@ async function main() {
       process.exit(1)
     }
   } else {
-    targets = dirs
+    // 全量构建/发布时默认排除示例插件，避免 Hello World 进入常规产品界面；需单独构建时显式传 pluginId
+    targets = dirs.filter((id) => !id.startsWith('examples/'))
   }
 
   if (targets.length === 0) {

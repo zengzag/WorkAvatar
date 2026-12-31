@@ -286,4 +286,37 @@ describe('FilePermissionService', () => {
     interactionService.clearAllowedSources('conv-hp-a')
     expect(interactionService.isTaskHighPermission('conv-hp-a')).toBe(false)
   })
+
+  it('任务授权目录：目录内路径视为工作区内，敏感文件仍需确认', async () => {
+    const allowed = makeTempRoot()
+    const ctx = { sessionId: 's-allowed', employeeId: 'e1', workspacePath: root, allowedDirs: [allowed] }
+    await interactionContext.run(ctx as never, async () => {
+      const write = await service.authorizeFileOperation('写入', [path.join(allowed, 'a.txt')])
+      expect(write.allowed).toBe(true)
+
+      const req = mockInteraction({ id: '', confirmed: false, cancelled: true })
+      const sensitive = await service.authorizeFileOperation('写入', [path.join(allowed, '.env')])
+      expect(sensitive.allowed).toBe(false)
+      expect(req).toHaveBeenCalledTimes(1)
+      req.mockRestore()
+    })
+  })
+
+  it('任务临时目录：路径视为工作区内直接放行，敏感文件仍需确认', async () => {
+    const tempDir = path.join(os.tmpdir(), 'wa-task-temp-perm', 'conv-temp')
+    vi.spyOn(service, 'getTaskTempPath').mockReturnValue(tempDir)
+    const ctx = { sessionId: 's-task-temp', employeeId: 'e1', workspacePath: root }
+    await withCtx(ctx, async () => {
+      const write = await service.authorizeFileOperation('写入', [path.join(tempDir, 'sub', 'mid.tmp')])
+      expect(write.allowed).toBe(true)
+      expect(service.isPathInTaskTemp(path.join(tempDir, 'a.tmp'))).toBe(true)
+      expect(service.isPathInTaskTemp(path.join(root, 'a.tmp'))).toBe(false)
+
+      const req = mockInteraction({ id: '', cancelled: true })
+      const sensitive = await service.authorizeFileOperation('写入', [path.join(tempDir, '.env')])
+      expect(sensitive.allowed).toBe(false)
+      expect(req).toHaveBeenCalledTimes(1)
+      req.mockRestore()
+    })
+  })
 })

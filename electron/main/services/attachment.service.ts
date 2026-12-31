@@ -3,7 +3,6 @@ import * as path from 'path'
 import * as crypto from 'crypto'
 import PathService from './path.service'
 import DatabaseService from './database.service'
-import ConversationMessageStore from './conversation-message-store.service'
 import { createLogger } from './logger'
 
 const logger = createLogger('AttachmentService')
@@ -158,6 +157,9 @@ class AttachmentService {
   private variantRunning = 0
   private variantWaiters: Array<() => void> = []
   private orphanPruneTimer: NodeJS.Timeout | null = null
+  /** 删除会话后待清理的附件引用（合并后延迟执行，避免拖慢删除 IPC） */
+  private pendingPruneRefs = new Set<string>()
+  private pruneRefsTimer: NodeJS.Timeout | null = null
   private prunning = false
 
   static getInstance(): AttachmentService {
@@ -374,13 +376,26 @@ class AttachmentService {
     }
   }
 
-  /** 查询若干会话消息中引用的附件（必须在会话删除前调用候选收集） */
+  /** 查询若干会话消息中引用的附件（必须在会话删除前调用候选收集）
+   *  只扫描含引用的消息行，避免为了收集引用解析整段会话或触发旧数据迁移 */
   collectRefsForConversations(convIds: string[]): string[] {
+    if (convIds.length === 0) return []
     try {
       const refs = new Set<string>()
-      const store = ConversationMessageStore.getInstance()
-      for (const id of convIds) {
-        try { collectAttachmentRefs(store.getAll(id), refs) } catch { /* skip */ }
+      const db = DatabaseService.getInstance().getDb()
+      const placeholders = convIds.map(() => '?').join(',')
+      const rows = db.prepare(
+        `SELECT data_json FROM conversation_messages WHERE conversation_id IN (${placeholders}) AND data_json LIKE '%wa-attachment://%'`
+      ).all(...convIds) as Array<{ data_json: string }>
+      for (const row of rows) {
+        try { collectAttachmentRefs(JSON.parse(row.data_json), refs) } catch { /* skip */ }
+      }
+      // 尚未迁移到行存储的旧会话
+      const legacyRows = db.prepare(
+        `SELECT messages_json FROM conversations WHERE id IN (${placeholders}) AND messages_json LIKE '%wa-attachment://%'`
+      ).all(...convIds) as Array<{ messages_json: string }>
+      for (const row of legacyRows) {
+        try { collectAttachmentRefs(JSON.parse(row.messages_json), refs) } catch { /* skip */ }
       }
       return [...refs]
     } catch (err: any) {
@@ -389,10 +404,25 @@ class AttachmentService {
     }
   }
 
+  /** 会话删除后延迟清理无引用附件：全表扫描较重，放到删除 IPC 返回之后合并执行 */
+  schedulePruneRefs(candidates: string[]): void {
+    if (candidates.length === 0) return
+    for (const ref of candidates) this.pendingPruneRefs.add(ref)
+    if (this.pruneRefsTimer) return
+    this.pruneRefsTimer = setTimeout(() => {
+      this.pruneRefsTimer = null
+      const refs = [...this.pendingPruneRefs]
+      this.pendingPruneRefs.clear()
+      void this.pruneRefs(refs)
+    }, 1500)
+    if (this.pruneRefsTimer.unref) this.pruneRefsTimer.unref()
+  }
+
   /** 删除候选引用中已无任何对话引用的附件文件（保留本会话新落盘，防止误删草稿） */
-  pruneRefs(candidates: string[]): void {
+  async pruneRefs(candidates: string[]): Promise<void> {
+    if (candidates.length === 0) return
     try {
-      const referenced = this.collectAllRefs()
+      const referenced = await this.collectAllRefsAsync()
       const referencedHashes = this.collectRefHashes(referenced)
       let removed = 0
       for (const ref of candidates) {
@@ -419,16 +449,27 @@ class AttachmentService {
     }
   }
 
-  /** 收集数据库中全部对话引用的附件引用集合（行存储 + 尚未迁移的旧 JSON） */
-  private collectAllRefs(): Set<string> {
+  /** 收集数据库中全部对话引用的附件引用集合（行存储 + 尚未迁移的旧 JSON）
+   *  按 rowid 分批扫描并在批次间让出事件循环，避免大库同步扫描阻塞主进程（输入事件由主进程派发） */
+  private async collectAllRefsAsync(): Promise<Set<string>> {
     const refs = new Set<string>()
     try {
       const db = DatabaseService.getInstance().getDb()
-      const messageRows = db.prepare(
-        "SELECT data_json FROM conversation_messages WHERE data_json LIKE '%wa-attachment://%'"
-      ).all() as Array<{ data_json: string }>
-      for (const row of messageRows) {
-        try { collectAttachmentRefs(JSON.parse(row.data_json), refs) } catch { /* skip */ }
+      const PAGE_SIZE = 500
+      const pageStmt = db.prepare(
+        `SELECT rowid AS rid, data_json FROM conversation_messages WHERE rowid > ? ORDER BY rowid LIMIT ${PAGE_SIZE}`
+      )
+      let lastRowId = 0
+      for (;;) {
+        const rows = pageStmt.all(lastRowId) as Array<{ rid: number; data_json: string }>
+        if (rows.length === 0) break
+        lastRowId = rows[rows.length - 1].rid
+        for (const row of rows) {
+          if (!row.data_json.includes('wa-attachment://')) continue
+          try { collectAttachmentRefs(JSON.parse(row.data_json), refs) } catch { /* skip */ }
+        }
+        if (rows.length < PAGE_SIZE) break
+        await new Promise<void>((resolve) => setImmediate(resolve))
       }
       const legacyRows = db.prepare(
         "SELECT messages_json FROM conversations WHERE messages_json LIKE '%wa-attachment://%'"
@@ -437,17 +478,17 @@ class AttachmentService {
         try { collectAttachmentRefs(JSON.parse(row.messages_json), refs) } catch { /* skip */ }
       }
     } catch (err: any) {
-      logger.warn('collectAllRefs failed:', err?.message || err)
+      logger.warn('collectAllRefsAsync failed:', err?.message || err)
     }
     return refs
   }
 
   /** 启动 GC：删除磁盘上无引用且超过 24h 的孤儿附件（含 LLM 变体） */
-  gcOrphans(): void {
+  async gcOrphans(): Promise<void> {
     if (this.prunning) return
     this.prunning = true
     try {
-      const referenced = this.collectAllRefs()
+      const referenced = await this.collectAllRefsAsync()
       const referencedHashes = this.collectRefHashes(referenced)
       const sessionHashes = this.collectRefHashes(this.sessionSaved)
       const dir = this.getDir()
@@ -502,7 +543,7 @@ class AttachmentService {
     if (this.orphanPruneTimer) clearTimeout(this.orphanPruneTimer)
     this.orphanPruneTimer = setTimeout(() => {
       this.orphanPruneTimer = null
-      this.gcOrphans()
+      void this.gcOrphans()
     }, 5000)
   }
 
@@ -518,7 +559,7 @@ class AttachmentService {
         logger.warn('migrateExistingDataUrls failed:', err?.message || err)
       }
       try {
-        this.gcOrphans()
+        void this.gcOrphans()
       } catch (err: any) {
         logger.warn('startup gc failed:', err?.message || err)
       }

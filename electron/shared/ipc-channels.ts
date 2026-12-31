@@ -6,6 +6,14 @@ export type {
   WorkspaceListFilesResult,
 } from './channels/workspace'
 export type {
+  HostFsRootKind,
+  HostFsRoot,
+  HostFsRootsResult,
+  HostFsEntry,
+  HostFsListDirParams,
+  HostFsListDirResult,
+} from './channels/host-fs'
+export type {
   EmployeeListParams,
   EmployeeCreateParams,
   EmployeeUpdateParams,
@@ -38,7 +46,9 @@ export type {
   MemoryEntityGetParams,
   MemoryEntityCreateParams,
   MemoryEntityUpdateParams,
+  MemoryEntityMergeParams,
   MemoryProjectBriefParams,
+  MemoryProfileGetParams,
   MemoryProfileRefreshParams,
   MemoryProfileUpdateParams,
   MemoryCardListParams,
@@ -47,6 +57,7 @@ export type {
   MemoryCardsBackfillParams,
   MemoryWorkLogParams,
   MemoryWorkLogDeleteParams,
+  MemoryWorkLogListParams,
   MemoryScope,
 } from './channels/employee'
 export type {
@@ -161,3 +172,22 @@ export type {
   TerminalEvent,
 } from './channels/terminal'
 export type { SubAgentProfile } from './types'
+export type {
+  BrowserPreviewTabInfo,
+  BrowserPreviewFrame,
+  BrowserPreviewStartParams,
+  BrowserPreviewStartResult,
+  BrowserPreviewStopParams,
+  BrowserActivityEvent,
+} from './channels/browser'
+export type {
+  RemotePolicy,
+  RemotePairingInfo,
+  RemoteSessionSummary,
+  RemoteStatus,
+  RemoteSetEnabledParams,
+  RemoteDeviceInfo,
+  RemoteAuditEntry,
+  RemoteWindowContext,
+  RemoteConnectionState,
+} from './channels/remote'

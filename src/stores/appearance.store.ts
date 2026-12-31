@@ -9,30 +9,30 @@ export type FontSizeLevel = 'small' | 'medium' | 'large' | 'xlarge'
 
 export const FONT_SIZE_MAP: Record<FontSizeLevel, number> = {
   small: 12,
-  medium: 13,
-  large: 15,
-  xlarge: 17,
+  medium: 14,
+  large: 16,
+  xlarge: 18,
 }
 
 export const FONT_SIZE_SM_MAP: Record<FontSizeLevel, number> = {
   small: 11,
   medium: 12,
   large: 13,
-  xlarge: 14,
+  xlarge: 15,
 }
 
 export const FONT_SIZE_LG_MAP: Record<FontSizeLevel, number> = {
   small: 14,
   medium: 15,
   large: 17,
-  xlarge: 19,
+  xlarge: 20,
 }
 
 export const FONT_SIZE_XL_MAP: Record<FontSizeLevel, number> = {
   small: 16,
   medium: 18,
-  large: 22,
-  xlarge: 26,
+  large: 21,
+  xlarge: 24,
 }
 
 interface AppearanceState {

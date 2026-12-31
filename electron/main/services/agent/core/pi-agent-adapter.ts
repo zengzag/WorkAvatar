@@ -669,6 +669,7 @@ function toAgentTool(
   tool: ToolDefinition,
   dispatcher: ToolDispatcher,
   imageSupport: boolean,
+  sessionId?: string,
 ): AgentTool {
   return {
     name: tool.name,
@@ -685,11 +686,12 @@ function toAgentTool(
         }
       }
 
-      const toolContext = imageSupport || onUpdate || signal
+      const toolContext = imageSupport || onUpdate || signal || sessionId
         ? {
             ...(onUpdate ? { onProgress: (progress: any) => onUpdate({ content: [{ type: 'text', text: '' }], details: { progress } }) } : {}),
             ...(imageSupport ? { imageSupport: true } : {}),
             ...(signal ? { signal } : {}),
+            ...(sessionId ? { sessionId } : {}),
           }
         : undefined
 
@@ -1065,7 +1067,7 @@ export async function runPiAgentLoop(params: RunPiAgentLoopParams): Promise<RunP
     const name = def.function.name
     const tool = toolRegistry.getTool(name)
     if (tool) {
-      agentTools.push(toAgentTool(tool, toolDispatcher, imageSupport))
+      agentTools.push(toAgentTool(tool, toolDispatcher, imageSupport, sessionId))
     }
   }
 

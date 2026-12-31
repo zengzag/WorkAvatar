@@ -32,6 +32,8 @@ export type MemoryDomainScope = 'user' | 'employee' | 'project' | 'conversation'
 export interface ConversationCard {
   conversation_id: string
   employee_id: string
+  /** 员工名称（列表查询时联表带出，便于全局记忆展示） */
+  employee_name?: string
   project_entity_id: string | null
   title: string
   goal: string
@@ -138,6 +140,8 @@ export interface ConversationCardInput {
   title: string
   messages: Array<{ role: string; content: string }>
   existingArtifacts: Array<{ name?: string; path?: string; kind?: string }>
+  /** 已有项目名/别名：引导 LLM 复用已有项目，避免产生近义重复项目卡 */
+  knownProjects?: Array<{ name: string; aliases: string[] }>
 }
 
 /** 会话卡 LLM 输出（实体字段允许缺省） */

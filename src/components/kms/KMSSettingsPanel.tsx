@@ -67,7 +67,7 @@ interface KMSSettingsPanelProps {
   isIndexing: boolean
   indexProgress: IndexProgress | null
   onUpdateIndex: (withEmbedding?: boolean) => void
-  onRebuildIndex: (withEmbedding?: boolean, dirId?: string, resetHotData?: boolean) => void
+  onRebuildIndex: (withEmbedding?: boolean, dirId?: string, resetHotData?: boolean, embeddingOnly?: boolean) => void
   onCancelIndex: () => void
   autoIndexStatus: KMSAutoIndexStatus | null
   onRunAutoIndexCheck: () => void

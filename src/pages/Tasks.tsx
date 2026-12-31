@@ -6,6 +6,7 @@ import type { MenuProps } from 'antd'
 import { MenuUnfoldOutlined, PlusOutlined, RobotOutlined, FolderOpenOutlined, FolderOutlined, SettingOutlined } from '@ant-design/icons'
 import MessageList from '../components/workbench/MessageList'
 import ChatInput from '../components/workbench/ChatInput'
+import HostFilePicker from '../components/workbench/HostFilePicker'
 import BackgroundShellBar from '../components/workbench/BackgroundShellBar'
 import MultiChatPanel from '../components/workbench/MultiChatPanel'
 import { PendingApprovalsBar, TaskInteractionCard } from '../components/workbench/TaskInteractionCard'
@@ -19,9 +20,11 @@ import EmployeeSettingsDrawer from '../components/employee-settings/EmployeeSett
 import EmployeeAvatar from '../components/common/EmployeeAvatar'
 import { useTranslation } from 'react-i18next'
 import useEmployeeChat from '../hooks/useEmployeeChat'
+import { useIsMobile, isMobileViewport } from '../hooks/useResponsive'
 import { getActiveBranchData } from '../hooks/chat-helpers'
 import { getCachedSceneDefaultModel } from '../utils/default-model'
 import { requestPendingTaskJump, subscribePendingTaskJump } from '../utils/pending-task-jump'
+import { REMOTE_RECONNECTED_EVENT } from '../../electron/shared/remote/protocol'
 import { getDirName } from '../utils/format'
 import { PluginViewSlot } from '../plugins/view-slot'
 import type { AttachedImage, ModelSelection } from '../components/workbench'
@@ -66,7 +69,14 @@ const Tasks: React.FC = () => {
   const [selectedModels, setSelectedModels] = useState<ModelSelection[]>([])
   const [allCollections, setAllCollections] = useState<any[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [showSidePanel, setShowSidePanel] = useState(true)
+  const [hostDirPickerOpen, setHostDirPickerOpen] = useState(false)
+  const isMobile = useIsMobile()
+  // 窄屏默认收起任务侧栏，避免把对话区挤到屏幕外
+  const [showSidePanel, setShowSidePanel] = useState(() => !isMobileViewport())
+
+  useEffect(() => {
+    if (isMobile) setShowSidePanel(false)
+  }, [isMobile])
 
   // 右侧工作区面板（文件 / 终端 / 产物预览）
   const panelOpen = useTaskPanelStore((s) => s.open)
@@ -258,6 +268,16 @@ const Tasks: React.FC = () => {
       await loadGlobalTasksRef.current()
     })
     return () => { unsub?.() }
+  }, [loadEmployees])
+
+  // 远程浏览器断线重连后刷新任务与员工列表，补齐断线期间其他端产生的新数据
+  useEffect(() => {
+    const onReconnected = () => {
+      void loadEmployees()
+      void loadGlobalTasksRef.current()
+    }
+    window.addEventListener(REMOTE_RECONNECTED_EVENT, onReconnected)
+    return () => window.removeEventListener(REMOTE_RECONNECTED_EVENT, onReconnected)
   }, [loadEmployees])
 
   // 清理无效选中态：newTaskEmployeeId / currentEmployeeId 若不在员工列表中则重置
@@ -573,25 +593,40 @@ const Tasks: React.FC = () => {
   // 切换任务时清理预览标签，避免面板展示上一个任务的文件
   useEffect(() => { resetPanel() }, [activeConversationId, taskMode, resetPanel])
 
-  // 从数字员工"快速任务"跳转而来：?new=1&employee=<id> → 打开新任务模式并预选员工
+  // 智能体操作当前任务的浏览器时，自动在右侧工作区面板打开浏览器预览（用户手动收起后不重复唤起）
+  const activeConversationIdRef = useRef(activeConversationId)
+  useEffect(() => { activeConversationIdRef.current = activeConversationId }, [activeConversationId])
+  useEffect(() => {
+    const api = window.electronAPI?.browser
+    if (!api) return
+    const off = api.onActivity((event) => {
+      const current = activeConversationIdRef.current
+      if (!current || event?.sessionId !== current) return
+      useTaskPanelStore.getState().showBrowserPreview()
+    })
+    return () => { off?.() }
+  }, [])
+
+  // 外部入口跳转新建任务：?new=1[&employee=<id>] → 打开新任务模式并预选员工（未指定时沿用当前/首个可用员工）
   const appliedQueryRef = useRef<string | null>(null)
   useEffect(() => {
     const newParam = searchParams.get('new')
     const empId = searchParams.get('employee')
-    const key = `${newParam}|${empId}`
-    if (newParam === '1' && empId && key !== appliedQueryRef.current) {
-      if (employees.length > 0 && !employees.some(e => e.id === empId)) {
-        return // 员工尚未加载或不存在，等待下次触发
-      }
-      appliedQueryRef.current = key
-      setNewTaskEmployeeId(empId)
-      setCurrentEmployeeId(empId)
-      setTaskMode('new')
-      prevEmployeeLoadedRef.current = false
-      pendingSelectConvIdRef.current = null
-      clearActiveConversation()
+    const requestKey = searchParams.toString()
+    if (newParam !== '1' || requestKey === appliedQueryRef.current) return
+    if (empId && employees.length > 0 && !employees.some(e => e.id === empId)) {
+      return // 员工尚未加载或不存在，等待下次触发
     }
-  }, [searchParams, employees, clearActiveConversation])
+    const targetEmpId = empId || currentEmployeeId || employees[0]?.id
+    if (!targetEmpId) return
+    appliedQueryRef.current = requestKey
+    setNewTaskEmployeeId(targetEmpId)
+    setCurrentEmployeeId(targetEmpId)
+    setTaskMode('new')
+    prevEmployeeLoadedRef.current = false
+    pendingSelectConvIdRef.current = null
+    clearActiveConversation()
+  }, [searchParams, employees, currentEmployeeId, clearActiveConversation])
 
   // 已启用 skills
   const [availableSkills, setAvailableSkills] = useState<AvailableSkill[]>([])
@@ -660,7 +695,8 @@ const Tasks: React.FC = () => {
     setAttachedImages([])
     setSelectedModels([])
     clearActiveConversation()
-  }, [currentEmployeeId, clearActiveConversation])
+    if (isMobile) setShowSidePanel(false)
+  }, [currentEmployeeId, clearActiveConversation, isMobile])
 
   // 选择已有任务
   const handleSelectTask = useCallback((taskId: string) => {
@@ -668,6 +704,7 @@ const Tasks: React.FC = () => {
     if (!task) return
 
     setTaskMode('chat')
+    if (isMobile) setShowSidePanel(false)
     if (task.employee_id === currentEmployeeId) {
       selectConversation(taskId)
     } else {
@@ -675,7 +712,7 @@ const Tasks: React.FC = () => {
       prevEmployeeLoadedRef.current = false
       setCurrentEmployeeId(task.employee_id)
     }
-  }, [globalTasks, currentEmployeeId, selectConversation])
+  }, [globalTasks, currentEmployeeId, selectConversation, isMobile])
 
   // 跨页面"定位任务"跳转消费（全局搜索 / 通知点击发起）
   useEffect(() => {
@@ -987,6 +1024,11 @@ const Tasks: React.FC = () => {
 
   // 新任务：选择用户指定的工作区目录（选择后选择器切换到该目录，默认工作区不受影响）
   const handlePickWorkspace = useCallback(async () => {
+    // 浏览器模式无法打开宿主机原生对话框，改用宿主机目录选择器
+    if (window.electronAPI?.remote?.isBrowser === true) {
+      setHostDirPickerOpen(true)
+      return
+    }
     try {
       const result = await window.electronAPI.app.showOpenDialog({
         title: t('tasks.chooseWorkspaceDir'),
@@ -1258,6 +1300,14 @@ const Tasks: React.FC = () => {
             onLoadMore={loadMoreTasks}
           />
         )}
+        {!panelFullscreen && showSidePanel && isMobile && (
+          <div
+            className="wa-mobile-backdrop"
+            data-testid="task-sidebar-backdrop"
+            aria-hidden
+            onClick={() => setShowSidePanel(false)}
+          />
+        )}
 
         {!panelFullscreen && (
           <div className="wa-task-stage">
@@ -1267,6 +1317,7 @@ const Tasks: React.FC = () => {
               <>
                 <Tooltip title={t('workbench.historyConv')}>
                   <Button type="text" size="small"
+                    data-testid="task-sidebar-open"
                     className="wa-icon-btn"
                     icon={<MenuUnfoldOutlined style={{ fontSize: 14 }} />}
                     onClick={() => setShowSidePanel(true)}
@@ -1274,6 +1325,7 @@ const Tasks: React.FC = () => {
                 </Tooltip>
                 <Tooltip title={t('tasks.newTask')}>
                   <Button type="text" size="small"
+                    data-testid="topbar-new-task"
                     className="wa-icon-btn"
                     icon={<PlusOutlined style={{ fontSize: 14 }} />}
                     onClick={handleNewTask}
@@ -1304,7 +1356,7 @@ const Tasks: React.FC = () => {
               )}
               {statusTimeText && (
                 <>
-                  {statusEmployeeName && <span style={{ color: 'var(--wa-line)' }}>·</span>}
+                  {statusEmployeeName && <span style={{ color: 'var(--wa-ink-4)' }}>·</span>}
                   <span className="wa-topbar-meta wa-topbar-time" style={{ color: 'var(--wa-ink-4)' }}>{statusTimeText}</span>
                 </>
               )}
@@ -1486,6 +1538,7 @@ const Tasks: React.FC = () => {
           <TaskWorkspacePanel
             rootPath={panelRootPath}
             terminalId={terminalId}
+            conversationId={taskMode === 'chat' ? activeConversationId : null}
             artifacts={taskArtifacts}
             onClose={closePanel}
           />
@@ -1498,6 +1551,16 @@ const Tasks: React.FC = () => {
         open={settingsOpen}
         employeeId={currentEmployeeId}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <HostFilePicker
+        open={hostDirPickerOpen}
+        mode="directory"
+        onClose={() => setHostDirPickerOpen(false)}
+        onSelectDirectory={(dir) => {
+          setNewTaskWorkspacePath(dir.path)
+          setHostDirPickerOpen(false)
+        }}
       />
     </div>
   )

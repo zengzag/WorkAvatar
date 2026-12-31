@@ -59,7 +59,7 @@ export const TokenUsageDisplay: React.FC<{ tokenUsage: TokenUsage | undefined; t
   if (tokenUsage.totalTokens === undefined) {
     if (tokenUsage.totalChars === undefined) return null
     return (
-      <Text style={{ fontSize: 11, color: token.colorTextQuaternary }}>
+      <Text style={{ fontSize: 12, color: token.colorTextTertiary }}>
         {t('workbench.outputChars')}: {formatNumber(tokenUsage.totalChars)}
       </Text>
     )
@@ -106,11 +106,11 @@ export const TokenUsageDisplay: React.FC<{ tokenUsage: TokenUsage | undefined; t
         display: 'inline-flex',
         alignItems: 'center',
         gap: 4,
-        fontSize: 11,
+        fontSize: 12,
         color: token.colorTextTertiary,
         cursor: 'default',
       }}>
-        <BarChartOutlined style={{ fontSize: 12 }} />
+        <BarChartOutlined style={{ fontSize: 13 }} />
         <span>{t('workbench.usage')}</span>
         <span style={{ color: token.colorTextSecondary, fontVariantNumeric: 'tabular-nums' }}>
           {formatCompactNumber(totalTokens)}

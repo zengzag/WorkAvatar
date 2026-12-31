@@ -9,6 +9,7 @@ import {
   buildConversationPreview,
   segmentConversationText,
 } from './conversation-fts'
+import { REMOTE_DEVICE_IDLE_TTL_S } from '../../shared/remote/device-credential'
 
 const logger = createLogger('DB')
 
@@ -509,6 +510,30 @@ class DatabaseService {
       CREATE INDEX IF NOT EXISTS idx_workflow_runs_template ON workflow_runs(template_id);
       CREATE INDEX IF NOT EXISTS idx_workflow_runs_started ON workflow_runs(started_at DESC);
 
+      -- 远程访问：已配对设备（令牌只存 sha256，不落明文）与远程操作审计
+      CREATE TABLE IF NOT EXISTS remote_devices (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL DEFAULT '',
+        token_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        last_seen_at INTEGER,
+        last_ip TEXT DEFAULT '',
+        revoked_at INTEGER,
+        token_expires_at INTEGER,
+        user_agent TEXT DEFAULT ''
+      );
+
+      CREATE TABLE IF NOT EXISTS remote_audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id TEXT NOT NULL DEFAULT '',
+        session_id TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT '',
+        channel TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL DEFAULT (unixepoch())
+      );
+      CREATE INDEX IF NOT EXISTS idx_remote_audit_created ON remote_audit_logs(created_at DESC);
+
       CREATE VIRTUAL TABLE IF NOT EXISTS employee_memories_fts USING fts5(
         key,
         topic,
@@ -587,6 +612,22 @@ class DatabaseService {
         logger.info(`迁移：sub_agent_runs 增加 ${name} 列`)
       }
     }
+
+    // 远程访问设备凭证增量列（幂等）：凭证过期时间与客户端标识
+    const remoteDeviceColumns = this.db.prepare('PRAGMA table_info(remote_devices)').all() as Array<{ name: string }>
+    for (const [name, ddl] of [
+      ['token_expires_at', 'INTEGER'],
+      ['user_agent', "TEXT DEFAULT ''"],
+    ] as const) {
+      if (remoteDeviceColumns.length > 0 && !remoteDeviceColumns.some(c => c.name === name)) {
+        this.db.exec(`ALTER TABLE remote_devices ADD COLUMN ${name} ${ddl}`)
+        logger.info(`迁移：remote_devices 增加 ${name} 列`)
+      }
+    }
+    // 历史设备按最近活跃时间补齐凭证有效期（7 天），避免升级后现有登录立即失效
+    this.db.exec(
+      `UPDATE remote_devices SET token_expires_at = COALESCE(last_seen_at, created_at) + ${REMOTE_DEVICE_IDLE_TTL_S} WHERE token_expires_at IS NULL`
+    )
 
     // LLM 供应商接口形式增量列（幂等）：默认 chat-completions
     const llmProviderColumns = this.db.prepare('PRAGMA table_info(llm_providers)').all() as Array<{ name: string }>

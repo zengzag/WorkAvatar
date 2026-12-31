@@ -56,12 +56,12 @@ async function renderInput(isStreaming: boolean, overrides: Record<string, any> 
     ...overrides,
   }
 
-  const render = async (streaming: boolean) => {
+  const render = async (streaming: boolean, nextProps: Record<string, any> = {}) => {
     await act(async () => {
       root.render(
         <ConfigProvider>
           <AntApp>
-            <ChatInput {...props} isStreaming={streaming} />
+            <ChatInput {...props} {...nextProps} isStreaming={streaming} />
           </AntApp>
         </ConfigProvider>
       )
@@ -154,5 +154,42 @@ describe('ChatInput 待发送队列', () => {
     expect(onSend).toHaveBeenCalledWith('第二条', [], [], { highPermission: false, fromQueue: true })
     // 第一条仍在队列中，等待本轮回复结束后继续发送
     expect(container.textContent).toContain('第一条')
+  })
+
+  it('切到其他任务后队列保留，切回已结束的任务立即续发', async () => {
+    const convA = `conv_queue_switch_a_${Date.now()}`
+    const convB = `conv_queue_switch_b_${Date.now()}`
+    const { container, onSend, render } = await renderInput(true, { conversationId: convA })
+
+    typeMessage(container, '待续发消息')
+    expect(onSend).not.toHaveBeenCalled()
+
+    // 切到另一任务：A 的队列不展示，也不会发到 B
+    await render(false, { conversationId: convB })
+    expect(onSend).not.toHaveBeenCalled()
+    expect(container.textContent).not.toContain('待发送队列')
+
+    // 切回 A：A 的回复已结束，队列恢复并自动续发
+    await render(false, { conversationId: convA })
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(onSend).toHaveBeenCalledWith('待续发消息', [], [], { highPermission: false, fromQueue: true })
+  })
+
+  it('切回仍在回复中的任务时，队列等本轮回复结束后再续发', async () => {
+    const convA = `conv_queue_streaming_a_${Date.now()}`
+    const convB = `conv_queue_streaming_b_${Date.now()}`
+    const { container, onSend, render } = await renderInput(true, { conversationId: convA })
+
+    typeMessage(container, '排队消息')
+    await render(true, { conversationId: convB })
+    expect(onSend).not.toHaveBeenCalled()
+
+    await render(true, { conversationId: convA })
+    expect(container.textContent).toContain('待发送队列（1）')
+    expect(onSend).not.toHaveBeenCalled()
+
+    await render(false, { conversationId: convA })
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(onSend).toHaveBeenCalledWith('排队消息', [], [], { highPermission: false, fromQueue: true })
   })
 })

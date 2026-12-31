@@ -109,7 +109,7 @@ vi.mock('../../../electron/main/services/mcp-registry.service', () => ({
   },
 }))
 vi.mock('../../../electron/main/services/workspace-manager.service', () => ({
-  default: { getInstance: () => ({ getConversationWorkspacePath: vi.fn(() => '') }) },
+  default: { getInstance: () => ({ getConversationWorkspacePath: vi.fn(() => ''), getConversationTaskTempPath: vi.fn(() => '') }) },
 }))
 
 vi.mock('../../../electron/main/services/agent/business/employee-agent', () => ({

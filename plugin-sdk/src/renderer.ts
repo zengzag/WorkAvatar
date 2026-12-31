@@ -120,8 +120,8 @@ export interface PluginHostCapabilities {
    * 返回取消注册函数。
    */
   registerCloseGuard(check: () => boolean): () => void
-  /** 打开文件选择框，返回选中路径数组（取消返回空数组） */
-  showOpenDialog(options?: { filters?: Array<{ name: string; extensions: string[] }> }): Promise<string[]>
+  /** 打开文件选择框，返回选中路径数组（取消返回空数组）；properties 传 ['openDirectory'] 可选目录 */
+  showOpenDialog(options?: { filters?: Array<{ name: string; extensions: string[] }>; properties?: string[] }): Promise<string[]>
   /** 打开文件保存框，返回目标路径（取消返回空字符串） */
   showSaveDialog(options?: { defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }> }): Promise<string>
   /** 剪贴板文本读写（基于 navigator.clipboard） */

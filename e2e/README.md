@@ -101,6 +101,7 @@ Electron 默认 `userData` 也指向该临时目录，测试之间互不污染�
 | `[[tool:file_list]]` | 先返回 tool_call，工具结果回传后返回最终文本 |
 | `[[tool:file_write]]` | 写工作区外文件 `../e2e-permission.txt`，触发权限确认 |
 | `[[tool:file_write_local]]` | 写工作区内 `e2e-artifact.txt`，用于文件树预览 |
+| `[[tool:report_generated_files]]` | 声明工作区 `e2e-artifact.txt` 为对话产物，用于产物下载验证 |
 | `[[tool:delegate:<employeeId>]]` | 委派给指定员工，验证委托卡与子任务抽屉 |
 | `[[thinking]]` | 返回 reasoning_content 流，验证思考段 |
 | `[[http-error]]` | 返回 500，用于验证错误提示与重试入口 |

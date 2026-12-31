@@ -133,6 +133,16 @@ function parseArray<T>(raw: string | null | undefined): T[] {
   }
 }
 
+/** 画像行键：不传 employeeId 为全局默认画像，传入则为该员工独立画像 */
+function profileRowId(employeeId?: string): string {
+  return employeeId ? `employee:${employeeId}` : 'default'
+}
+
+/** 工作日志归属键：复用 scope 列，员工日志存 employee:<id>，全局日志存 user */
+function workLogScope(employeeId?: string): string {
+  return employeeId ? `employee:${employeeId}` : 'user'
+}
+
 /**
  * 用户画像与工作日志。
  *
@@ -158,10 +168,10 @@ class MemoryProfileService {
     return this.db.getDb()
   }
 
-  getProfile(): UserProfile {
+  getProfile(employeeId?: string): UserProfile {
     const row = this.sqlite.prepare(
-      "SELECT sections_json, version, updated_at FROM memory_user_profile WHERE id = 'default'"
-    ).get() as { sections_json: string; version: number; updated_at: number } | undefined
+      'SELECT sections_json, version, updated_at FROM memory_user_profile WHERE id = ?'
+    ).get(profileRowId(employeeId)) as { sections_json: string; version: number; updated_at: number } | undefined
     if (!row) return { sections: emptySections(), version: 0, updated_at: 0 }
     let parsed: Partial<UserProfileSections> | null = null
     try { parsed = JSON.parse(row.sections_json) } catch { /* ignore */ }
@@ -172,38 +182,53 @@ class MemoryProfileService {
     }
   }
 
-  saveProfile(sections: UserProfileSections): UserProfile {
+  saveProfile(sections: UserProfileSections, employeeId?: string): UserProfile {
     const normalized = normalizeSections(sections)
     const now = Math.floor(Date.now() / 1000)
-    const current = this.getProfile()
+    const current = this.getProfile(employeeId)
     this.sqlite.prepare(`
       INSERT INTO memory_user_profile (id, sections_json, version, updated_at)
-      VALUES ('default', ?, ?, ?)
+      VALUES (?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         sections_json = excluded.sections_json,
         version = excluded.version,
         updated_at = excluded.updated_at
-    `).run(JSON.stringify(normalized), current.version + 1, now)
-    return this.getProfile()
+    `).run(profileRowId(employeeId), JSON.stringify(normalized), current.version + 1, now)
+    return this.getProfile(employeeId)
   }
 
-  /** 从会话卡 + 全局事实刷新画像；没有 LLM 时保留旧值，不制造无证据推断 */
-  async refreshProfile(providerId?: string, modelId?: string): Promise<UserProfile> {
-    const current = this.getProfile()
+  /** 从会话卡 + 事实刷新画像（传 employeeId 只汇总该员工，隔离其他员工会话） */
+  async refreshProfile(providerId?: string, modelId?: string, employeeId?: string): Promise<UserProfile> {
+    const current = this.getProfile(employeeId)
     if (current.updated_at > 0 && Math.floor(Date.now() / 1000) - current.updated_at < PROFILE_REFRESH_SECONDS) {
       return current
     }
-    const cards = this.sqlite.prepare(`
-      SELECT conversation_id, title, summary, outcome, tags_json, conversation_at, updated_at
-      FROM memory_conversation_cards
-      ORDER BY COALESCE(conversation_at, updated_at) DESC LIMIT 40
-    `).all() as CardRow[]
-    const facts = this.sqlite.prepare(`
-      SELECT content, topic, importance FROM employee_memories
-      WHERE deleted_at IS NULL AND scope = 'global' AND (valid_to IS NULL OR valid_to > unixepoch())
-      ORDER BY CASE importance WHEN 'critical' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, updated_at DESC
-      LIMIT 30
-    `).all() as Array<{ content: string; topic: string; importance: string }>
+    const cards = (employeeId
+      ? this.sqlite.prepare(`
+          SELECT conversation_id, title, summary, outcome, tags_json, conversation_at, updated_at
+          FROM memory_conversation_cards
+          WHERE employee_id = ?
+          ORDER BY COALESCE(conversation_at, updated_at) DESC LIMIT 40
+        `).all(employeeId)
+      : this.sqlite.prepare(`
+          SELECT conversation_id, title, summary, outcome, tags_json, conversation_at, updated_at
+          FROM memory_conversation_cards
+          ORDER BY COALESCE(conversation_at, updated_at) DESC LIMIT 40
+        `).all()) as CardRow[]
+    const facts = (employeeId
+      ? this.sqlite.prepare(`
+          SELECT content, topic, importance FROM employee_memories
+          WHERE deleted_at IS NULL AND (valid_to IS NULL OR valid_to > unixepoch())
+            AND ((scope = 'employee' AND employee_id = ?) OR scope = 'global')
+          ORDER BY CASE importance WHEN 'critical' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, updated_at DESC
+          LIMIT 30
+        `).all(employeeId)
+      : this.sqlite.prepare(`
+          SELECT content, topic, importance FROM employee_memories
+          WHERE deleted_at IS NULL AND scope = 'global' AND (valid_to IS NULL OR valid_to > unixepoch())
+          ORDER BY CASE importance WHEN 'critical' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, updated_at DESC
+          LIMIT 30
+        `).all()) as Array<{ content: string; topic: string; importance: string }>
 
     if (!providerId || (cards.length === 0 && facts.length === 0)) return current
 
@@ -218,14 +243,15 @@ class MemoryProfileService {
         facts,
         current.version > 0 ? current.sections : null,
       )
+      const rowId = profileRowId(employeeId)
       const raw = await memoryLlmChat(providerId, modelId, prompt, {
         maxTokens: 2048,
         logSource: 'memory_profile',
-        sessionId: 'memory-profile:default',
+        sessionId: `memory-profile:${rowId}`,
       })
       const parsed = parseJSON<Partial<UserProfileSections> | null>(raw, null)
       if (parsed) {
-        return this.saveProfile(normalizeSections(parsed))
+        return this.saveProfile(normalizeSections(parsed), employeeId)
       }
     } catch (err: any) {
       logger.warn(`用户画像刷新失败: ${err?.message || err}`)
@@ -234,8 +260,8 @@ class MemoryProfileService {
   }
 
   /** 画像压缩成常驻文本；只保留最稳定的分区 */
-  formatProfilePrompt(maxChars = 800): string {
-    const { sections } = this.getProfile()
+  formatProfilePrompt(maxChars = 800, employeeId?: string): string {
+    const { sections } = this.getProfile(employeeId)
     const lines: string[] = []
     const push = (line: string) => {
       if (lines.join('\n').length + line.length + 1 > maxChars) return false
@@ -267,17 +293,50 @@ class MemoryProfileService {
     anchor?: string,
     providerId?: string,
     modelId?: string,
+    employeeId?: string,
   ): Promise<WorkDigest> {
-    return this.buildWorkLog(period, anchor, providerId, modelId)
+    return this.buildWorkLog(period, anchor, providerId, modelId, employeeId)
   }
 
   /** 删除某期工作日志缓存，下次打开会重新汇总 */
-  deleteWorkLog(period: 'day' | 'week' | 'month', anchor?: string): boolean {
+  deleteWorkLog(period: 'day' | 'week' | 'month', anchor?: string, employeeId?: string): boolean {
     const range = periodRange(period, anchor)
     const result = this.sqlite.prepare(
-      "DELETE FROM memory_work_digests WHERE period_type = ? AND period_key = ? AND scope = 'user'"
-    ).run(period, range.key)
+      'DELETE FROM memory_work_digests WHERE period_type = ? AND period_key = ? AND scope = ?'
+    ).run(period, range.key, workLogScope(employeeId))
     return result.changes > 0
+  }
+
+  deleteWorkLogById(id: string, employeeId?: string): boolean {
+    const result = this.sqlite.prepare(
+      'DELETE FROM memory_work_digests WHERE id = ? AND scope = ?'
+    ).run(id, workLogScope(employeeId))
+    return result.changes > 0
+  }
+
+  /** 分页列出已持久化的工作日志，避免长期使用后一次加载上百条 */
+  listWorkLogs(params: {
+    limit?: number
+    offset?: number
+    employeeId?: string
+  } = {}): { items: WorkDigest[]; total: number; hasMore: boolean } {
+    const rawLimit = Math.floor(Number(params.limit))
+    const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 20, 50))
+    const rawOffset = Math.floor(Number(params.offset))
+    const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? rawOffset : 0
+    const scope = workLogScope(params.employeeId)
+    const totalRow = this.sqlite.prepare(
+      'SELECT COUNT(*) AS count FROM memory_work_digests WHERE scope = ?'
+    ).get(scope) as { count: number } | undefined
+    const total = totalRow?.count ?? 0
+    const rows = this.sqlite.prepare(`
+      SELECT * FROM memory_work_digests
+      WHERE scope = ?
+      ORDER BY updated_at DESC, period_key DESC
+      LIMIT ? OFFSET ?
+    `).all(scope, limit, offset) as DigestRow[]
+    const items = rows.map(row => this.rowToDigest(row))
+    return { items, total, hasMore: offset + items.length < total }
   }
 
   private async buildWorkLog(
@@ -285,16 +344,21 @@ class MemoryProfileService {
     anchor: string | undefined,
     providerId: string | undefined,
     modelId: string | undefined,
+    employeeId?: string,
   ): Promise<WorkDigest> {
     const range = periodRange(period, anchor)
+    const scope = workLogScope(employeeId)
+    const employeeFilter = employeeId ? 'AND employee_id = ?' : ''
+    const employeeParams = employeeId ? [employeeId] : []
     const latestRow = this.sqlite.prepare(`
       SELECT MAX(updated_at) as latest FROM memory_conversation_cards
       WHERE COALESCE(conversation_at, updated_at) >= ? AND COALESCE(conversation_at, updated_at) < ?
-    `).get(range.start, range.end) as { latest: number | null } | undefined
+        ${employeeFilter}
+    `).get(range.start, range.end, ...employeeParams) as { latest: number | null } | undefined
     const latestCardAt = latestRow?.latest ?? 0
     const cached = this.sqlite.prepare(`
-      SELECT * FROM memory_work_digests WHERE period_type = ? AND period_key = ? AND scope = 'user'
-    `).get(period, range.key) as DigestRow | undefined
+      SELECT * FROM memory_work_digests WHERE period_type = ? AND period_key = ? AND scope = ?
+    `).get(period, range.key, scope) as DigestRow | undefined
     // 有 LLM 时重新生成（用户点「生成摘要」）；否则优先复用缓存，避免打开面板就触发模型调用
     if (cached && !providerId && cached.updated_at >= latestCardAt) return this.rowToDigest(cached)
 
@@ -302,9 +366,10 @@ class MemoryProfileService {
       SELECT conversation_id, title, summary, outcome, tags_json, conversation_at, updated_at
       FROM memory_conversation_cards
       WHERE COALESCE(conversation_at, updated_at) >= ? AND COALESCE(conversation_at, updated_at) < ?
+        ${employeeFilter}
       ORDER BY COALESCE(conversation_at, updated_at) DESC
       LIMIT 60
-    `).all(range.start, range.end) as CardRow[]
+    `).all(range.start, range.end, ...employeeParams) as CardRow[]
 
     let summary = ''
     let highlights: string[] = []
@@ -326,7 +391,7 @@ class MemoryProfileService {
         const raw = await memoryLlmChat(providerId, modelId, prompt, {
           maxTokens: 1024,
           logSource: 'memory_work_digest',
-          sessionId: `memory-work-log:${period}:${range.key}`,
+          sessionId: `memory-work-log:${scope}:${period}:${range.key}`,
         })
         const parsed = parseJSON<{ summary?: string; highlights?: string[]; open_items?: string[]; projects?: WorkDigest['projects'] } | null>(raw, null)
         if (parsed) {
@@ -349,10 +414,10 @@ class MemoryProfileService {
 
     const now = Math.floor(Date.now() / 1000)
     const digest: WorkDigest = {
-      id: `digest:${period}:${range.key}`,
+      id: `digest:${scope}:${period}:${range.key}`,
       period_type: period,
       period_key: range.key,
-      scope: 'user',
+      scope,
       summary,
       highlights,
       open_items: openItems,
@@ -363,7 +428,7 @@ class MemoryProfileService {
     this.sqlite.prepare(`
       INSERT INTO memory_work_digests
         (id, period_type, period_key, scope, summary, highlights_json, open_items_json, projects_json, created_at, updated_at)
-      VALUES (?, ?, ?, 'user', ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(period_type, period_key, scope) DO UPDATE SET
         summary = excluded.summary,
         highlights_json = excluded.highlights_json,
@@ -374,6 +439,7 @@ class MemoryProfileService {
       digest.id,
       digest.period_type,
       digest.period_key,
+      digest.scope,
       digest.summary,
       JSON.stringify(digest.highlights),
       JSON.stringify(digest.open_items),

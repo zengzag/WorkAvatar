@@ -257,6 +257,23 @@ describe('SubAgentRuntime', () => {
     expect(fakeDb.prepare).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO sub_agent_runs'))
   })
 
+  it('子会话中途出错：已产出部分文本仍结算为 failed，不误标已完成', async () => {
+    chatStream.mockImplementationOnce(async (_params: any, callbacks: any) => {
+      callbacks.onChunk?.('部分结果')
+      callbacks.onError?.('模型连接中断')
+      callbacks.onDone?.({})
+    })
+    const launched = runtime.launchSubAgent(baseInput())
+    const outcomes = await runtime.awaitRuns([launched.runId!], 2000)
+
+    expect(outcomes[0].status).toBe('failed')
+    expect(outcomes[0].success).toBe(false)
+    expect(outcomes[0].error).toBe('模型连接中断')
+    const run = runtime.getRun(launched.runId!)
+    expect(run?.status).toBe('failed')
+    expect(run?.summary).toContain('部分结果')
+  })
+
   it('子会话指令包含结构化委托契约（成品声明 + 回执格式）', async () => {
     const launched = runtime.launchSubAgent(baseInput())
     await runtime.awaitRuns([launched.runId!], 2000)

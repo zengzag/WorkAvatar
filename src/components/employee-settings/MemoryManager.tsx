@@ -17,6 +17,7 @@ import {
   Progress,
   Select,
   Spin,
+  Drawer,
   theme,
 } from 'antd'
 import {
@@ -28,8 +29,10 @@ import {
   SearchOutlined,
   CompressOutlined,
   RestOutlined,
+  UnorderedListOutlined,
+  InfoCircleOutlined,
   DownOutlined,
-  UpOutlined,
+  RightOutlined,
 } from '@ant-design/icons'
 import { getSceneDefaultModel } from '../../utils/default-model'
 import { isAlwaysOnEligible } from '../../../electron/shared/memory-always-on'
@@ -90,7 +93,7 @@ export interface MemoryManagerProps {
   onEnabledChange?: (enabled: boolean) => void
   /** 卡片标题；不传使用默认「跨任务记忆」 */
   title?: string
-  /** 卡片下方说明文案 */
+  /** 卡片说明文案：收进标题旁的信息图标，避免首屏出现大段提示 */
   hint?: string
 }
 
@@ -101,7 +104,6 @@ const MEMORY_TOPIC = {
   FACT: '事实知识',
 } as const
 
-// 主题对应的标签颜色
 const TOPIC_COLORS: Record<string, string> = {
   [MEMORY_TOPIC.USER_PREFERENCE]: 'blue',
   [MEMORY_TOPIC.DECISION]: 'green',
@@ -126,8 +128,8 @@ const IMPORTANCE_ORDER: Record<MemoryItem['importance'], number> = {
 
 /**
  * 记忆管理面板（共享组件）：
- * 员工记忆（员工设置抽屉「记忆」Tab）与全局记忆（设置页「记忆」Tab）复用同一套
- * 列表 / 搜索 / 增删改 / 回收站 / 精炼逻辑，仅作用域参数不同。
+ * 首屏只展示容量概览与入口，完整记忆列表收进「全部记忆」抽屉（二次菜单，默认隐藏）。
+ * 员工记忆（员工设置抽屉）与全局记忆（设置页）复用同一套增删改查/回收站/精炼逻辑。
  */
 const MemoryManager: React.FC<MemoryManagerProps> = ({
   scope,
@@ -155,9 +157,9 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
   const [trashOpen, setTrashOpen] = useState(false)
   const [trashMemories, setTrashMemories] = useState<MemoryItem[]>([])
   const [trashLoading, setTrashLoading] = useState(false)
-  const [collapsed, setCollapsed] = useState(false)
+  const [detailOpen, setDetailOpen] = useState(false)
+  const [onDemandOpen, setOnDemandOpen] = useState(false)
 
-  /** 作用域参数：全局记忆不带 employee_id */
   const scopeParams = useMemo(
     () => (scope === 'global'
       ? { scope: 'global' as const }
@@ -279,14 +281,12 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
     let providerId: string | undefined
     let modelId: string | undefined
     try {
-      // 优先使用「记忆提取」场景模型，回退到「工作台」场景模型
       const sceneModel = await getSceneDefaultModel('memory')
         || await getSceneDefaultModel('workbench')
       if (sceneModel?.provider_id) {
         providerId = sceneModel.provider_id
         modelId = sceneModel.model_id
       } else {
-        // 最终回退：第一个 provider
         const providers = await window.electronAPI.llm.getProviders()
         const defaultProvider = (providers && providers.length > 0)
           ? providers[0]
@@ -418,6 +418,9 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
     } catch {}
   }, [addForm, editingMemory, handleEditMemory, handleAddMemory])
 
+  const filtering = Boolean(searchQuery.trim()) || typeFilter !== 'all' || importanceFilter !== 'all'
+  const showOnDemand = onDemandOpen || filtering
+
   const filteredMemories = useMemo(() => {
     return memories.filter(m => {
       if (typeFilter !== 'all' && (m.memory_type || 'fact') !== typeFilter) return false
@@ -450,8 +453,8 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
   const alwaysOnPercent = Math.min(100, Math.round((alwaysOnChars / MEMORY_ALWAYS_ON_MAX_CHARS) * 100))
   const capacityPercent = stats ? Math.min(100, Math.round((stats.totalChars / MEMORY_MAX_CHARS) * 100)) : 0
   const capacityColor = capacityPercent > 80 ? token.colorError : capacityPercent > 60 ? token.colorWarning : token.colorPrimary
-  const statPanelStyle: React.CSSProperties = {
-    padding: '12px 14px',
+  const metricStyle: React.CSSProperties = {
+    padding: '10px 12px',
     borderRadius: 10,
     border: `1px solid ${token.colorBorderSecondary}`,
     background: token.colorFillQuaternary,
@@ -465,7 +468,7 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
       data-memory-type={m.memory_type || 'fact'}
       className="wa-memory-item"
       style={{
-        padding: '12px 16px',
+        padding: '10px 12px',
         borderRadius: 8,
         border: `1px solid ${m.is_pinned ? token.colorPrimary : token.colorBorderSecondary}`,
         background: m.is_pinned ? token.colorPrimaryBg : token.colorBgContainer,
@@ -474,30 +477,19 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
-            {m.source === 'auto' && (
-              <>
-                <Tag color={TOPIC_COLORS[m.topic] || 'default'} style={{ margin: 0 }}>
-                  {m.topic}
-                </Tag>
-                <Tag style={{ margin: 0 }}>{t('employeeSettings.memorySourceAuto')}</Tag>
-              </>
-            )}
-            {m.source === 'manual' && (
-              <Tag color="purple" style={{ margin: 0 }}>{t('employeeSettings.memorySourceManual')}</Tag>
-            )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
             {m.memory_type && (
               <Tag color={MEMORY_TYPE_COLORS[m.memory_type] || 'default'} style={{ margin: 0 }}>
                 {t(`employeeSettings.memoryType_${m.memory_type}`)}
               </Tag>
             )}
-            {typeof m.valid_to === 'number' && m.valid_to > 0 && m.valid_to <= Math.floor(Date.now() / 1000) && (
-              <Tag color="red" style={{ margin: 0 }}>{t('employeeSettings.memoryExpired')}</Tag>
+            {m.source === 'auto' && m.topic && (
+              <Tag color={TOPIC_COLORS[m.topic] || 'default'} style={{ margin: 0 }}>
+                {m.topic}
+              </Tag>
             )}
-            {(m.usage_count || 0) > 0 && (
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {t('employeeSettings.memoryUsageCount', { count: m.usage_count })}
-              </Text>
+            {m.source === 'manual' && (
+              <Tag color="purple" style={{ margin: 0 }}>{t('employeeSettings.memorySourceManual')}</Tag>
             )}
             {m.importance === 'critical' && (
               <Tag color="red" style={{ margin: 0 }}>{t('employeeSettings.memoryImportanceCritical')}</Tag>
@@ -505,17 +497,20 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
             {m.importance === 'low' && (
               <Tag style={{ margin: 0 }}>{t('employeeSettings.memoryImportanceLow')}</Tag>
             )}
-            {m.source === 'auto' && (
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {m.key}
+            {typeof m.valid_to === 'number' && m.valid_to > 0 && m.valid_to <= Math.floor(Date.now() / 1000) && (
+              <Tag color="red" style={{ margin: 0 }}>{t('employeeSettings.memoryExpired')}</Tag>
+            )}
+            {(m.usage_count || 0) > 0 && (
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                {t('employeeSettings.memoryUsageCount', { count: m.usage_count })}
               </Text>
             )}
           </div>
-          <Paragraph style={{ margin: 0 }} ellipsis={{ rows: 3, expandable: true, symbol: t('employeeSettings.expand') }}>
+          <Paragraph style={{ margin: 0, fontSize: 13 }} ellipsis={{ rows: 3, expandable: true, symbol: t('employeeSettings.expand') }}>
             {m.content}
           </Paragraph>
         </div>
-        <Space size={4} style={{ flexShrink: 0 }}>
+        <Space size={2} style={{ flexShrink: 0 }}>
           <Tooltip title={m.is_pinned ? t('employeeSettings.unpinMemory') : t('employeeSettings.pinMemory')}>
             <Button
               data-testid="memory-item-pin"
@@ -552,23 +547,32 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
     </div>
   )
 
+  const renderGroupHeader = (label: string, count: number, desc: string) => (
+    <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+      <Text strong style={{ fontSize: 13 }}>{label}</Text>
+      <Text type="secondary" style={{ fontSize: 11 }}>{count}</Text>
+      <Tooltip title={desc}>
+        <InfoCircleOutlined style={{ fontSize: 11, color: token.colorTextTertiary }} />
+      </Tooltip>
+    </div>
+  )
+
   return (
-    <div data-testid="memory-manager" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div data-testid="memory-manager" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Card
-        title={title || t('employeeSettings.memoryTitle')}
-        styles={{ body: { padding: '16px 18px' } }}
-        extra={
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            <Tooltip title={collapsed ? t('employeeSettings.expand') : t('employeeSettings.memoryCollapse')}>
-              <Button
-                data-testid="memory-manager-toggle"
-                type="text"
-                size="small"
-                aria-expanded={!collapsed}
-                icon={collapsed ? <DownOutlined /> : <UpOutlined />}
-                onClick={() => setCollapsed(value => !value)}
-              />
-            </Tooltip>
+        title={(
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {title || t('employeeSettings.memoryTitle')}
+            {hint && (
+              <Tooltip title={hint}>
+                <InfoCircleOutlined style={{ fontSize: 12, color: token.colorTextTertiary }} />
+              </Tooltip>
+            )}
+          </span>
+        )}
+        styles={{ body: { padding: '12px 16px' } }}
+        extra={(
+          <Space size={8} wrap>
             {showEnableSwitch && (
               <Switch
                 checked={enabled}
@@ -579,195 +583,226 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
             )}
             {active && (
               <>
-                <Tooltip title={t('employeeSettings.memoryTrashHint')}>
-                  <Button icon={<DeleteOutlined />} onClick={openTrash} disabled={readonly}>
-                    {t('employeeSettings.memoryTrash')}
-                  </Button>
-                </Tooltip>
-                <Button data-testid="memory-add" type="primary" icon={<PlusOutlined />} onClick={openAddModal} disabled={readonly}>
+                <Button
+                  data-testid="memory-add"
+                  type="primary"
+                  size="small"
+                  icon={<PlusOutlined />}
+                  onClick={openAddModal}
+                  disabled={readonly}
+                >
                   {t('employeeSettings.addMemory')}
+                </Button>
+                <Button
+                  data-testid="memory-manager-detail"
+                  size="small"
+                  icon={<UnorderedListOutlined />}
+                  onClick={() => setDetailOpen(true)}
+                >
+                  {t('employeeSettings.memoryViewAll', { count: stats?.count ?? memories.length })}
                 </Button>
               </>
             )}
-          </div>
-        }
+          </Space>
+        )}
       >
-        {collapsed ? null : !active ? (
-          <Alert
-            type="info"
-            title={t('employeeSettings.memoryDisabledHint')}
-            showIcon
-          />
-        ) : (
-          <>
-            {hint && (
-              <Alert
-                type="info"
-                title={hint}
-                showIcon
-                style={{ marginBottom: 16 }}
-              />
-            )}
-            {stats && (
-              <div style={{ marginBottom: 16 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-                  {/* 常驻块：受每轮注入上限约束 */}
-                  <div style={statPanelStyle}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                      <Text style={{ fontSize: 12, fontWeight: 500 }}>
-                        {t('employeeSettings.memoryAlwaysOnUsage')}
-                      </Text>
-                      <Text type="secondary" style={{ fontSize: 11 }}>
-                        {t('employeeSettings.memoryUsageValue', {
-                          count: alwaysOnList.length,
-                          maxCount: MEMORY_ALWAYS_ON_MAX_COUNT,
-                          chars: alwaysOnChars,
-                          maxChars: MEMORY_ALWAYS_ON_MAX_CHARS,
-                        })}
-                      </Text>
-                    </div>
-                    <Progress percent={alwaysOnPercent} size="small" showInfo={false} style={{ marginBottom: 6 }} />
-                    <Text type="secondary" style={{ fontSize: 11 }}>
-                      {t('employeeSettings.memoryAlwaysOnHint')}
-                    </Text>
-                  </div>
-
-                  {/* 记忆库：不自动注入，仅受总量上限约束 */}
-                  <div style={statPanelStyle}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                      <Text style={{ fontSize: 12, fontWeight: 500 }}>
-                        {t('employeeSettings.memoryLibraryUsage')}
-                      </Text>
-                      <Text type="secondary" style={{ fontSize: 11 }}>
-                        {t('employeeSettings.memoryUsageValueWeighted', {
-                          count: stats.count,
-                          maxCount: MEMORY_MAX_COUNT,
-                          chars: stats.totalChars,
-                          maxChars: MEMORY_MAX_CHARS,
-                        })}
-                      </Text>
-                    </div>
-                    <Progress
-                      percent={capacityPercent}
-                      strokeColor={capacityColor}
-                      size="small"
-                      style={{ marginBottom: 6 }}
-                    />
-                    <Text type="secondary" style={{ fontSize: 11 }}>
-                      {t('employeeSettings.memoryLibraryHint')}
-                    </Text>
-                  </div>
+        {!active ? (
+          <Alert type="info" title={t('employeeSettings.memoryDisabledHint')} showIcon />
+        ) : stats ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="wa-memory-metrics">
+              <div style={metricStyle}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                  <Tooltip title={t('employeeSettings.memoryAlwaysOnHint')}>
+                    <Text style={{ fontSize: 12, fontWeight: 500 }}>{t('employeeSettings.memoryAlwaysOnUsage')}</Text>
+                  </Tooltip>
+                  <Text type="secondary" style={{ fontSize: 11 }}>
+                    {t('employeeSettings.memoryUsageValue', {
+                      count: alwaysOnList.length,
+                      maxCount: MEMORY_ALWAYS_ON_MAX_COUNT,
+                      chars: alwaysOnChars,
+                      maxChars: MEMORY_ALWAYS_ON_MAX_CHARS,
+                    })}
+                  </Text>
                 </div>
-
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 12 }}>
-                  <Tag>{t('employeeSettings.memoryCount', { count: stats.count })}</Tag>
-                  <Tag color="blue">{t('employeeSettings.memoryPinnedCount', { count: stats.pinnedCount })}</Tag>
-                  <Tag color="orange">{t('employeeSettings.memoryAutoCount', { count: stats.autoCount })}</Tag>
-                  <Tag color="purple">{t('employeeSettings.memoryManualCount', { count: stats.manualCount })}</Tag>
-                  {stats.staleCount > 0 && (
-                    <Tag color="red">{t('employeeSettings.memoryStaleCount', { count: stats.staleCount })}</Tag>
-                  )}
-                  <Button
-                    size="small"
-                    icon={<CompressOutlined />}
-                    onClick={handleConsolidate}
-                    loading={consolidating}
-                    disabled={consolidating || readonly}
-                  >
-                    {t('employeeSettings.consolidateMemories')}
-                  </Button>
-                </div>
+                <Progress percent={alwaysOnPercent} size="small" showInfo={false} style={{ margin: 0 }} />
               </div>
-            )}
-
-            <div style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <Input
-                data-testid="memory-search-input"
-                placeholder={t('employeeSettings.searchMemory')}
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                onPressEnter={handleSearch}
-                prefix={<SearchOutlined />}
-                allowClear
-                onClear={() => { setSearchQuery(''); loadMemories() }}
-                style={{ flex: 1, minWidth: 220 }}
-              />
-              <Button onClick={handleSearch} loading={loading}>
-                {t('employeeSettings.searchMemoryBtn')}
-              </Button>
-              <Select
-                data-testid="memory-type-filter"
-                value={typeFilter}
-                onChange={setTypeFilter}
-                style={{ width: 150 }}
-                options={[
-                  { value: 'all', label: t('employeeSettings.memoryFilterAllTypes') },
-                  ...MEMORY_TYPE_OPTIONS.map(type => ({
-                    value: type,
-                    label: t(`employeeSettings.memoryType_${type}`),
-                  })),
-                ]}
-              />
-              <Select
-                data-testid="memory-importance-filter"
-                value={importanceFilter}
-                onChange={setImportanceFilter}
-                style={{ width: 130 }}
-                options={[
-                  { value: 'all', label: t('employeeSettings.memoryFilterAllImportance') },
-                  { value: 'critical', label: t('employeeSettings.memoryImportanceCritical') },
-                  { value: 'normal', label: t('employeeSettings.memoryImportanceNormal') },
-                  { value: 'low', label: t('employeeSettings.memoryImportanceLow') },
-                ]}
-              />
-            </div>
-
-            {filteredMemories.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-                    <Text strong>{t('employeeSettings.memorySectionAlwaysOn')}</Text>
-                    <Tag color="blue" style={{ margin: 0 }}>{alwaysOnList.length}</Tag>
-                    <Text type="secondary" style={{ fontSize: 12 }}>
-                      {t('employeeSettings.memorySectionAlwaysOnDesc')}
-                    </Text>
-                  </div>
-                  {alwaysOnList.length > 0 ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {alwaysOnList.map(renderMemoryItem)}
-                    </div>
-                  ) : (
-                    <Text type="secondary" style={{ fontSize: 12 }}>
-                      {t('employeeSettings.memorySectionAlwaysOnEmpty')}
-                    </Text>
-                  )}
+              <div style={metricStyle}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                  <Tooltip title={t('employeeSettings.memoryLibraryHint')}>
+                    <Text style={{ fontSize: 12, fontWeight: 500 }}>{t('employeeSettings.memoryLibraryUsage')}</Text>
+                  </Tooltip>
+                  <Text type="secondary" style={{ fontSize: 11 }}>
+                    {t('employeeSettings.memoryUsageValueWeighted', {
+                      count: stats.count,
+                      maxCount: MEMORY_MAX_COUNT,
+                      chars: stats.totalChars,
+                      maxChars: MEMORY_MAX_CHARS,
+                    })}
+                  </Text>
                 </div>
+                <Progress
+                  percent={capacityPercent}
+                  strokeColor={capacityColor}
+                  size="small"
+                  showInfo={false}
+                  style={{ margin: 0 }}
+                />
+              </div>
+            </div>
+            <Space size={12} wrap style={{ fontSize: 12 }}>
+              <Text type="secondary">{t('employeeSettings.memoryCount', { count: stats.count })}</Text>
+              <Text type="secondary">{t('employeeSettings.memoryPinnedCount', { count: stats.pinnedCount })}</Text>
+              <Text type="secondary">{t('employeeSettings.memoryAutoCount', { count: stats.autoCount })}</Text>
+              <Text type="secondary">{t('employeeSettings.memoryManualCount', { count: stats.manualCount })}</Text>
+              {stats.staleCount > 0 && (
+                <Text type="danger">{t('employeeSettings.memoryStaleCount', { count: stats.staleCount })}</Text>
+              )}
+            </Space>
+          </div>
+        ) : (
+          <div style={{ padding: '8px 0', textAlign: 'center' }}><Spin size="small" /></div>
+        )}
+      </Card>
 
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-                    <Text strong>{t('employeeSettings.memorySectionOnDemand')}</Text>
-                    <Tag style={{ margin: 0 }}>{onDemandList.length}</Tag>
-                    <Text type="secondary" style={{ fontSize: 12 }}>
-                      {t('employeeSettings.memorySectionOnDemandDesc')}
-                    </Text>
+      <Drawer
+        title={(
+          <Space size={8}>
+            <span>{t('employeeSettings.memoryDetailTitle')}</span>
+            <Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
+              {t('employeeSettings.memoryCount', { count: stats?.count ?? memories.length })}
+            </Text>
+          </Space>
+        )}
+        open={detailOpen}
+        onClose={() => setDetailOpen(false)}
+        width={720}
+        destroyOnHidden
+        extra={(
+          <Space size={8}>
+            <Button
+              data-testid="memory-detail-add"
+              size="small"
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={openAddModal}
+              disabled={readonly}
+            >
+              {t('employeeSettings.addMemory')}
+            </Button>
+            <Button
+              size="small"
+              icon={<CompressOutlined />}
+              onClick={handleConsolidate}
+              loading={consolidating}
+              disabled={consolidating || readonly}
+            >
+              {t('employeeSettings.consolidateMemories')}
+            </Button>
+            <Tooltip title={t('employeeSettings.memoryTrashHint')}>
+              <Button size="small" icon={<DeleteOutlined />} onClick={openTrash} disabled={readonly}>
+                {t('employeeSettings.memoryTrash')}
+              </Button>
+            </Tooltip>
+          </Space>
+        )}
+      >
+        <div data-testid="memory-detail" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Input
+              data-testid="memory-search-input"
+              placeholder={t('employeeSettings.searchMemory')}
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              onPressEnter={handleSearch}
+              prefix={<SearchOutlined />}
+              allowClear
+              onClear={() => { setSearchQuery(''); loadMemories() }}
+              style={{ flex: 1, minWidth: 180 }}
+            />
+            <Button onClick={handleSearch} loading={loading}>
+              {t('employeeSettings.searchMemoryBtn')}
+            </Button>
+            <Select
+              data-testid="memory-type-filter"
+              value={typeFilter}
+              onChange={setTypeFilter}
+              style={{ width: 126 }}
+              options={[
+                { value: 'all', label: t('employeeSettings.memoryFilterAllTypes') },
+                ...MEMORY_TYPE_OPTIONS.map(type => ({
+                  value: type,
+                  label: t(`employeeSettings.memoryType_${type}`),
+                })),
+              ]}
+            />
+            <Select
+              data-testid="memory-importance-filter"
+              value={importanceFilter}
+              onChange={setImportanceFilter}
+              style={{ width: 112 }}
+              options={[
+                { value: 'all', label: t('employeeSettings.memoryFilterAllImportance') },
+                { value: 'critical', label: t('employeeSettings.memoryImportanceCritical') },
+                { value: 'normal', label: t('employeeSettings.memoryImportanceNormal') },
+                { value: 'low', label: t('employeeSettings.memoryImportanceLow') },
+              ]}
+            />
+          </div>
+
+          {loading && memories.length === 0 ? (
+            <div style={{ padding: 24, textAlign: 'center' }}><Spin /></div>
+          ) : filteredMemories.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div>
+                {renderGroupHeader(
+                  t('employeeSettings.memorySectionAlwaysOn'),
+                  alwaysOnList.length,
+                  t('employeeSettings.memorySectionAlwaysOnDesc'),
+                )}
+                {alwaysOnList.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {alwaysOnList.map(renderMemoryItem)}
                   </div>
-                  {onDemandList.length > 0 ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                ) : (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('employeeSettings.memorySectionAlwaysOnEmpty')}
+                  </Text>
+                )}
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  data-testid="memory-ondemand-toggle"
+                  className="wa-memory-group-toggle"
+                  onClick={() => setOnDemandOpen(value => !value)}
+                >
+                  {showOnDemand ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
+                  <Text strong style={{ fontSize: 13 }}>{t('employeeSettings.memorySectionOnDemand')}</Text>
+                  <Text type="secondary" style={{ fontSize: 11 }}>{onDemandList.length}</Text>
+                  <Tooltip title={t('employeeSettings.memorySectionOnDemandDesc')}>
+                    <InfoCircleOutlined style={{ fontSize: 11, color: token.colorTextTertiary }} />
+                  </Tooltip>
+                </button>
+                {showOnDemand && (
+                  onDemandList.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
                       {onDemandList.map(renderMemoryItem)}
                     </div>
                   ) : (
                     <Text type="secondary" style={{ fontSize: 12 }}>
                       {t('employeeSettings.memorySectionOnDemandEmpty')}
                     </Text>
-                  )}
-                </div>
+                  )
+                )}
               </div>
-            ) : (
-              <Empty description={memories.length > 0 ? t('employeeSettings.memoryNoMatch') : t('employeeSettings.noMemories')} />
-            )}
-          </>
-        )}
-      </Card>
+            </div>
+          ) : (
+            <Empty description={memories.length > 0 ? t('employeeSettings.memoryNoMatch') : t('employeeSettings.noMemories')} />
+          )}
+        </div>
+      </Drawer>
 
       <Modal
         data-testid="memory-edit-modal"
@@ -833,6 +868,7 @@ const MemoryManager: React.FC<MemoryManagerProps> = ({
           <Button onClick={() => setTrashOpen(false)}>{t('common.close')}</Button>
         )}
         width={640}
+        destroyOnHidden
       >
         <div style={{ marginBottom: 12 }}>
           <Text type="secondary" style={{ fontSize: 12 }}>

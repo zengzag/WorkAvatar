@@ -1,8 +1,7 @@
-import { BrowserWindow } from 'electron'
 import { IPC_CHANNELS } from '../../shared/ipc-channels'
 import type { TerminalExecParams, TerminalExecResult } from '../../shared/ipc-channels'
 import TerminalService from '../services/terminal.service'
-import { safeHandle } from './_shared'
+import { broadcastToRenderers, safeHandle } from './_shared'
 
 /**
  * 任务侧边栏终端：用户逐条执行命令，输出通过 TERMINAL_EVENT 推送到所有窗口，
@@ -13,9 +12,7 @@ export function registerTerminalHandlers(): void {
 
   service.setEventListener((event) => {
     try {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.TERMINAL_EVENT, event)
-      }
+      broadcastToRenderers(IPC_CHANNELS.TERMINAL_EVENT, event)
     } catch { /* 窗口销毁等场景忽略 */ }
   })
 

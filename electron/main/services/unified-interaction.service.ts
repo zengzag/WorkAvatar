@@ -32,7 +32,7 @@ export interface InteractionRequest {
   /** 文件改动预览（unified diff）：渲染端按行前缀着色展示 */
   diff?: DiffDisclosure
   /**
-   * 强制确认：不可逆操作（删除）与敏感文件路径的确认。
+   * 强制确认：敏感文件路径的确认。
    * 渲染端据此隐藏"始终允许 / 始终允许此文件夹 / 本轮任务不再提醒"，且不消费 allowAlways 缓存。
    */
   forced?: boolean
@@ -89,6 +89,8 @@ export interface SessionContext {
   highPermission?: boolean
   /** 任务工作区目录（通用对话等无 DB 会话记录时直接注入，供文件/shell 工具作为沙箱边界） */
   workspacePath?: string
+  /** 额外授权目录（自动化任务配置）：这些目录视为工作区内，文件操作免确认、命令沙箱可写 */
+  allowedDirs?: string[]
   /** 委托链深度（0=顶层会话），上限 2（主任务→子任务→子子任务） */
   delegationDepth?: number
   /** 委托链已参与的员工 id 列表，防环 */

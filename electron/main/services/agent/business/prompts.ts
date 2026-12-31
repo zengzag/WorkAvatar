@@ -9,7 +9,7 @@
  */
 
 /** 系统提示词格式标记：用于识别并丢弃旧版本缓存的 conversations.system_prompt */
-export const PROMPT_FORMAT_MARKER = '<workavatar-prompt format="7"/>'
+export const PROMPT_FORMAT_MARKER = '<workavatar-prompt format="8"/>'
 
 const SHORT_INSTRUCTION_LIMIT = 100
 

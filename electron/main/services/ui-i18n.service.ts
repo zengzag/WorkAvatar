@@ -57,7 +57,6 @@ const STRINGS = {
     'en-US': 'The digital employee requests to run "{{name}}". This tool may modify files or run scripts.',
   },
   sensitiveFileTitle: { 'zh-CN': '允许访问敏感文件？', 'en-US': 'Allow access to sensitive files?' },
-  irreversibleConfirmTitle: { 'zh-CN': '确认不可逆操作', 'en-US': 'Confirm Irreversible Operation' },
   filePermissionOutsideTitle: {
     'zh-CN': '允许访问工作区外的文件？',
     'en-US': 'Allow access to files outside the workspace?',
@@ -85,7 +84,7 @@ const STRINGS = {
   sandboxCommandAccessMessage: {
     'zh-CN': `命令申请本次「完整文件访问」权限，可读写工作区外的任意路径。
 
-默认可写范围：{{workspace}} 与私有临时目录
+默认可写范围：{{workspace}}、任务临时目录（如有）与私有临时目录
 工作目录：{{cwd}}
 
 命令：
@@ -96,7 +95,7 @@ const STRINGS = {
 仅对本次命令生效；拒绝则命令不会执行。`,
     'en-US': `The command requests full file access for this run and may read or write any path outside the workspace.
 
-Default writable scope: {{workspace}} and a private temp directory
+Default writable scope: {{workspace}}, the task temp directory (if any) and a private temp directory
 Working directory: {{cwd}}
 
 Command:
@@ -110,6 +109,7 @@ This applies only to the current command. If denied, the command will not run.`,
   fileOperationAppend: { 'zh-CN': '追加', 'en-US': 'append to' },
   fileOperationModify: { 'zh-CN': '修改', 'en-US': 'modify' },
   fileOperationCopy: { 'zh-CN': '复制到', 'en-US': 'copy to' },
+  fileOperationMove: { 'zh-CN': '移动', 'en-US': 'move' },
   fileOperationDelete: { 'zh-CN': '删除', 'en-US': 'delete' },
   sandboxTaskAccessTitle: {
     'zh-CN': '助手申请本轮任务完整访问权限',
@@ -118,7 +118,7 @@ This applies only to the current command. If denied, the command will not run.`,
   sandboxTaskAccessMessage: {
     'zh-CN': `助手申请本轮任务的「完整文件访问」权限：任务无法在工作区内完成，需要读写工作区外的路径。
 
-默认可写范围：{{workspace}} 与私有临时目录
+默认可写范围：{{workspace}}、任务临时目录（如有）与私有临时目录
 工作目录：{{cwd}}
 
 命令：
@@ -131,7 +131,7 @@ This applies only to the current command. If denied, the command will not run.`,
 拒绝：本次命令不会执行。`,
     'en-US': `The assistant requests full file access for this task: the task cannot be completed inside the workspace and needs to read and write paths outside it.
 
-Default writable scope: {{workspace}} and a private temp directory
+Default writable scope: {{workspace}}, the task temp directory (if any) and a private temp directory
 Working directory: {{cwd}}
 
 Command:

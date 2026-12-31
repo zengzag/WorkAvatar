@@ -17,6 +17,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useLocation } from 'react-router-dom'
 import UnifiedInteractionModal from './components/common/UnifiedInteractionModal'
+import RemoteConnectionBanner from './components/common/RemoteConnectionBanner'
 import KeepAliveOutlet from './components/common/KeepAliveOutlet'
 import TitleBar from './components/common/TitleBar'
 import { useAppearanceStore, getEffectiveTheme } from './stores/appearance.store'
@@ -25,6 +26,7 @@ import { getPluginNavIcon } from './plugins/loader'
 import { sanitizePluginIconHtml } from './utils/sanitize-icon'
 import { useNotification, useNotificationClick } from './hooks/useNotification'
 import { requestPendingTaskJump } from './utils/pending-task-jump'
+import { useIsMobile } from './hooks/useResponsive'
 
 const { Sider, Content } = Layout
 
@@ -35,6 +37,7 @@ const App: React.FC = () => {
   const { token } = theme.useToken()
   const themeMode = useAppearanceStore((s) => s.themeMode)
   const effectiveTheme = getEffectiveTheme(themeMode)
+  const isMobile = useIsMobile()
 
   // 当前已分离为独立窗口的 tab key 列表（主进程推送 + 主动查询）
   const [detachedTabs, setDetachedTabs] = useState<string[]>([])
@@ -235,9 +238,12 @@ const App: React.FC = () => {
     // 分隔线占位（约 14px），需要从根级可用高度中扣除
     const divider = pluginCount > 0 ? 1 : 0
     const rootBudget = Math.max(builtinCount, Math.floor((mainMenuHeight - divider * 14) / MENU_ITEM_HEIGHT))
-    const pluginInlineCap = pluginCount > rootBudget - builtinCount
-      ? Math.max(0, rootBudget - builtinCount - 1)
-      : rootBudget - builtinCount
+    // 窄屏底部导航按宽度排布，插件入口统一收进「更多」，不参与高度折叠
+    const pluginInlineCap = isMobile
+      ? 0
+      : pluginCount > rootBudget - builtinCount
+        ? Math.max(0, rootBudget - builtinCount - 1)
+        : rootBudget - builtinCount
 
     const items: NonNullable<MenuProps['items']> = []
     for (const item of builtinConfig) {
@@ -286,7 +292,7 @@ const App: React.FC = () => {
       items.push({ key: 'settings', ...settingsDef })
     }
     return items
-  }, [navConfig, pluginNavItems, navItemDefs, t, location.pathname, handleNavClick, detachedTabs, mainMenuHeight])
+  }, [navConfig, pluginNavItems, navItemDefs, t, location.pathname, handleNavClick, detachedTabs, mainMenuHeight, isMobile])
 
   // 分离 settings 到最底部，其余保持统一配置的排序
   const mainMenuItems = useMemo(
@@ -302,7 +308,7 @@ const App: React.FC = () => {
   const navThumbRef = useRef<HTMLSpanElement>(null)
   const [navThumbReady, setNavThumbReady] = useState(false)
   useLayoutEffect(() => {
-    if (!siderVisible) return
+    if (!siderVisible || isMobile) return
     const sider = document.querySelector<HTMLElement>('.app-sider')
     const thumb = navThumbRef.current
     if (!sider || !thumb) return
@@ -319,7 +325,7 @@ const App: React.FC = () => {
     const ro = new ResizeObserver(measure)
     ro.observe(sider)
     return () => ro.disconnect()
-  }, [location.pathname, siderVisible, mainMenuHeight, navConfig, detachedTabs])
+  }, [location.pathname, siderVisible, mainMenuHeight, navConfig, detachedTabs, isMobile])
 
   const handleNavContextMenu = useCallback((e: React.MouseEvent) => {
     const target = (e.target as HTMLElement).closest('[data-nav-key]') as HTMLElement | null
@@ -399,9 +405,9 @@ const App: React.FC = () => {
   }, [navContextMenu, sortedVisibleKeys, detachedTabs, pluginNavItems, t, moveUp, moveDown])
 
   return (
-    <Layout style={{ height: '100vh', flexDirection: 'column' }}>
+    <Layout className="wa-app-shell" style={{ height: '100vh', flexDirection: 'column' }}>
       <TitleBar />
-      <Layout style={{ flex: 1, minHeight: 0 }}>
+      <Layout className={`wa-app-body${siderVisible ? ' has-sider' : ''}`} style={{ flex: 1, minHeight: 0 }}>
         {/* 新用户引导页隐藏侧边栏，提供沉浸式全屏体验 */}
         {siderVisible && (
           <Sider
@@ -412,6 +418,7 @@ const App: React.FC = () => {
           collapsible={false}
           trigger={null}
           className="app-sider"
+          style={isMobile ? { flex: '0 0 auto', width: '100%', maxWidth: 'none', minWidth: 0 } : undefined}
         >
           <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
             <span ref={navThumbRef} className={`wa-nav-thumb${navThumbReady ? ' is-ready' : ''}`} aria-hidden />
@@ -462,6 +469,7 @@ const App: React.FC = () => {
         </Layout>
       </Layout>
       <UnifiedInteractionModal />
+      <RemoteConnectionBanner />
       {/* 侧边栏右键菜单浮层：1x1 定位点 + Dropdown 受控 */}
       <Dropdown
         menu={{ items: navContextItems ?? [] }}

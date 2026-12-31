@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { GeneratedFileInfo } from '../types'
 
-export type TaskPanelTabKind = 'files' | 'terminal' | 'preview'
+export type TaskPanelTabKind = 'files' | 'terminal' | 'preview' | 'browser'
 
 export interface TaskPanelTab {
   id: string
@@ -17,8 +17,12 @@ interface TaskPanelState {
   tabs: TaskPanelTab[]
   /** 当前激活标签；null = 开始页 */
   activeTabId: string | null
+  /** 用户主动关闭浏览器预览标签/面板后，本次会话内不再被智能体操作自动唤起，避免打扰 */
+  browserHidden: boolean
   openPreview: (file: GeneratedFileInfo) => void
-  openView: (kind: 'files' | 'terminal') => void
+  openView: (kind: 'files' | 'terminal' | 'browser') => void
+  /** 智能体开始操作当前会话浏览器时自动打开浏览器预览（用户手动收起后跳过） */
+  showBrowserPreview: () => void
   /** 回到开始页（不关闭标签） */
   goStart: () => void
   setActiveTab: (id: string) => void
@@ -65,6 +69,7 @@ export const useTaskPanelStore = create<TaskPanelState>((set, get) => ({
   expanded: loadExpanded(),
   tabs: [],
   activeTabId: null,
+  browserHidden: false,
   openPreview: (file) => {
     const existing = get().tabs.find((tab) => tab.kind === 'preview' && tab.file?.path === file.path)
     if (existing) {
@@ -81,24 +86,38 @@ export const useTaskPanelStore = create<TaskPanelState>((set, get) => ({
   openView: (kind) => {
     const existing = get().tabs.find((tab) => tab.kind === kind)
     if (existing) {
-      set({ open: true, activeTabId: existing.id })
+      set({ open: true, activeTabId: existing.id, ...(kind === 'browser' ? { browserHidden: false } : {}) })
       return
     }
     const tab: TaskPanelTab = { id: nextTabId(), kind }
-    set((s) => ({ open: true, tabs: [...s.tabs, tab], activeTabId: tab.id }))
+    set((s) => ({
+      open: true,
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      ...(kind === 'browser' ? { browserHidden: false } : {}),
+    }))
+  },
+  showBrowserPreview: () => {
+    if (get().browserHidden) return
+    get().openView('browser')
   },
   goStart: () => set({ activeTabId: null }),
   setActiveTab: (id) => set({ activeTabId: id }),
   closeTab: (id) => {
     set((s) => {
       const index = s.tabs.findIndex((tab) => tab.id === id)
+      const closing = s.tabs[index]
       const tabs = s.tabs.filter((tab) => tab.id !== id)
       let activeTabId = s.activeTabId
       if (s.activeTabId === id) {
         // 关闭激活标签后激活右侧，无右侧则最左侧；全部关闭回到开始页
         activeTabId = tabs[Math.min(index, tabs.length - 1)]?.id ?? null
       }
-      return { tabs, activeTabId }
+      return {
+        tabs,
+        activeTabId,
+        ...(closing?.kind === 'browser' ? { browserHidden: true } : {}),
+      }
     })
   },
   toggleExpanded: () => set((s) => {
@@ -106,9 +125,9 @@ export const useTaskPanelStore = create<TaskPanelState>((set, get) => ({
     return { expanded: !s.expanded }
   }),
   // 全屏状态跨开关保留：关闭后再次打开侧边栏/点击文件仍按上次的全屏模式展示
-  openPanel: () => set({ open: true }),
-  closePanel: () => set({ open: false }),
-  reset: () => set({ tabs: [], activeTabId: null }),
+  openPanel: () => set({ open: true, browserHidden: false }),
+  closePanel: () => set({ open: false, browserHidden: true }),
+  reset: () => set({ tabs: [], activeTabId: null, browserHidden: false }),
   expandedDirs: loadExpandedDirs(),
   toggleDirExpanded: (dirPath) => set((s) => {
     const next = { ...s.expandedDirs }

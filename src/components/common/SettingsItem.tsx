@@ -22,7 +22,7 @@ const SettingsItem: React.FC<SettingsItemProps> = ({
 }) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, ...style }}>
-      <div style={{
+      <div className="wa-settings-item-head" style={{
         display: 'flex',
         alignItems: align === 'start' ? 'flex-start' : 'center',
         justifyContent: 'space-between',

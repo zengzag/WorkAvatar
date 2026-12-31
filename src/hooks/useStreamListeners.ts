@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { IPC_CHANNELS } from '../../electron/shared/ipc-channels'
 import type { MessageWithThought } from '../components/workbench'
 import type { MessageSegment } from '../components/workbench/types'
 import type { GeneratedFileInfo } from '../types'
@@ -26,6 +27,8 @@ export interface StreamListenerDeps {
   setIsStreaming: (v: boolean) => void
   isStreamingRef: React.MutableRefObject<boolean>
   updateConvLastMessageAt: (convId: string, timestamp: number) => void
+  /** 某会话的所有流式回复均已结束（完成或出错），用于续发该会话的待发送队列 */
+  onConversationSettled?: (convId: string) => void
   onContextStats?: (convId: string, stats: any) => void
 }
 
@@ -34,6 +37,26 @@ let _persistentEmployeeId: string | null = null
 
 export const getPersistentEmployeeId = () => _persistentEmployeeId
 export const setPersistentEmployeeId = (id: string | null) => { _persistentEmployeeId = id }
+
+export interface SessionEventRecord {
+  channel: string
+  payload: any
+}
+
+/** 当前已注册监听器的事件分发入口：供会话接入/发起后回放历史事件 */
+let _sessionEventDispatcher: ((events: SessionEventRecord[]) => void) | null = null
+/** 每个会话已应用的最大事件序号：实时事件与历史回放叠加时按序号去重 */
+const _lastAppliedEventSeq: Map<string, number> = new Map()
+
+const acceptSessionEvent = (sessionId: string | undefined, data: any): boolean => {
+  if (!sessionId || !data || typeof data !== 'object') return true
+  const seq = typeof data.__seq === 'number' ? data.__seq : undefined
+  if (seq === undefined) return true
+  const last = _lastAppliedEventSeq.get(sessionId) || 0
+  if (seq <= last) return false
+  _lastAppliedEventSeq.set(sessionId, seq)
+  return true
+}
 
 export const useStreamListeners = (deps: StreamListenerDeps) => {
   const { t } = useTranslation()
@@ -50,6 +73,7 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
 
     const {
       streamStatesRef,
+      activeConversationIdRef,
       activeConvIdStorageKey,
       updateConvMessages,
       setIsStreaming,
@@ -58,6 +82,18 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
     } = depsRef.current
 
     const tt = tRef.current
+
+    /**
+     * 按当前激活会话重算流式状态：后台任务的流结束不能误关当前会话的发送/停止状态，
+     * 否则当前会话的待发送队列会在其回复仍在进行时被提前触发。
+     */
+    const syncActiveStreaming = () => {
+      const activeId = activeConversationIdRef.current
+      const active = !!activeId && Array.from(streamStatesRef.current.values())
+        .some(s => s.conversationId === activeId && s.isStreaming)
+      setIsStreaming(active)
+      if (!active) isStreamingRef.current = false
+    }
 
     /**
      * 目标 assistant 消息可能因渲染进程重建、缓存被替换或会话重新加载而缺失。
@@ -80,12 +116,13 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
       }]
     }
 
-    const chunkCleanup = window.electronAPI.llm.onChunk((data: { sessionId: string; chunk?: string; chunks?: string[] }) => {
+    const handleChunk = (data: { sessionId: string; chunk?: string; chunks?: string[]; __seq?: number }) => {
       const { sessionId } = data
       const chunk = data.chunks && data.chunks.length > 0 ? data.chunks.join('') : (data.chunk || '')
       if (!chunk) return
       const streamState = streamStatesRef.current.get(sessionId)
       if (!streamState) return
+      if (!acceptSessionEvent(sessionId, data)) return
 
       updateConvMessages(streamState.conversationId, (prev) =>
         ensureAssistant(prev, streamState).map((m) => {
@@ -113,12 +150,14 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           return { ...m, segments: segs, content: (m.content || '') + chunk }
         })
       )
-    })
+    }
+    const chunkCleanup = window.electronAPI.llm.onChunk(handleChunk)
 
-    const thoughtCleanup = window.electronAPI.llm.onThought((data: { sessionId: string; thought: string }) => {
+    const handleThought = (data: { sessionId: string; thought: string; __seq?: number }) => {
       const { sessionId, thought } = data
       const streamState = streamStatesRef.current.get(sessionId)
       if (!streamState) return
+      if (!acceptSessionEvent(sessionId, data)) return
 
       updateConvMessages(streamState.conversationId, (prev) =>
         ensureAssistant(prev, streamState).map((m) => {
@@ -147,12 +186,14 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           return { ...m, segments: segs, thought: (m.thought || '') + thought }
         })
       )
-    })
+    }
+    const thoughtCleanup = window.electronAPI.llm.onThought(handleThought)
 
-    const toolCallDeltaCleanup = window.electronAPI.llm.onToolCallDelta((data: { sessionId: string; deltas: Array<{ index: number; id?: string; name?: string; arguments: string }> }) => {
+    const handleToolCallDelta = (data: { sessionId: string; deltas: Array<{ index: number; id?: string; name?: string; arguments: string }>; __seq?: number }) => {
       const { sessionId, deltas } = data
       const streamState = streamStatesRef.current.get(sessionId)
       if (!streamState) return
+      if (!acceptSessionEvent(sessionId, data)) return
 
       updateConvMessages(streamState.conversationId, (prev) =>
         ensureAssistant(prev, streamState).map((m) => {
@@ -207,12 +248,14 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           return { ...m, segments: segs }
         })
       )
-    })
+    }
+    const toolCallDeltaCleanup = window.electronAPI.llm.onToolCallDelta(handleToolCallDelta)
 
-    const toolCallCleanup = window.electronAPI.llm.onToolCall((data: { sessionId: string; id: string; name: string; args: any; iteration?: number }) => {
+    const handleToolCall = (data: { sessionId: string; id: string; name: string; args: any; iteration?: number; __seq?: number }) => {
       const { sessionId, id: toolCallId, name, args, iteration } = data
       const streamState = streamStatesRef.current.get(sessionId)
       if (!streamState) return
+      if (!acceptSessionEvent(sessionId, data)) return
 
       updateConvMessages(streamState.conversationId, (prev) =>
         ensureAssistant(prev, streamState).map((m) => {
@@ -327,12 +370,14 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           return { ...m, segments: segs }
         })
       )
-    })
+    }
+    const toolCallCleanup = window.electronAPI.llm.onToolCall(handleToolCall)
 
-    const toolResultCleanup = window.electronAPI.llm.onToolResult((data: { sessionId: string; name: string; result: any; rawResult?: any; resultRaw?: string; generatedFiles?: any; images?: string[]; success?: boolean; isError?: boolean }) => {
+    const handleToolResult = (data: { sessionId: string; name: string; result: any; rawResult?: any; resultRaw?: string; generatedFiles?: any; images?: string[]; success?: boolean; isError?: boolean; __seq?: number }) => {
       const { sessionId, name, result, rawResult, resultRaw, generatedFiles, images, success, isError } = data
       const streamState = streamStatesRef.current.get(sessionId)
       if (!streamState) return
+      if (!acceptSessionEvent(sessionId, data)) return
 
       updateConvMessages(streamState.conversationId, (prev) =>
         ensureAssistant(prev, streamState).map((m) => {
@@ -412,7 +457,8 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
             const isSuccess = rawResult?.success !== undefined ? !!rawResult.success : (success !== undefined ? success : true)
             // pending：同步等待窗口内子任务未结束（仍在后台执行），不是失败——保持运行态，
             // 终态由后续 run 事件（result/cancelled）确认
-            const isPending = rawResult?.pending === true
+            // background：run_in_background 派发只代表「已受理」，子任务仍在执行，不能标记完成
+            const isPending = rawResult?.pending === true || rawResult?.background === true
             const targetName = rawResult?.targetEmployeeName || segs[delIdx].targetEmployeeName
             segs[delIdx] = {
               ...segs[delIdx],
@@ -453,12 +499,14 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           return { ...m, segments: segs }
         })
       )
-    })
+    }
+    const toolResultCleanup = window.electronAPI.llm.onToolResult(handleToolResult)
 
-    const toolProgressCleanup = window.electronAPI.llm.onToolProgress((data: { sessionId: string; toolCallId: string; name: string; progress: any }) => {
+    const handleToolProgress = (data: { sessionId: string; toolCallId: string; name: string; progress: any; __seq?: number }) => {
       const { sessionId, toolCallId, name, progress } = data
       const streamState = streamStatesRef.current.get(sessionId)
       if (!streamState) return
+      if (!acceptSessionEvent(sessionId, data)) return
 
       updateConvMessages(streamState.conversationId, (prev) =>
         ensureAssistant(prev, streamState).map((m) => {
@@ -485,20 +533,23 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           return { ...m, segments: segs }
         })
       )
-    })
+    }
+    const toolProgressCleanup = window.electronAPI.llm.onToolProgress(handleToolProgress)
 
     // 每次模型请求开始：记录段边界，请求失败后重试据此回滚本次请求的残缺输出
-    const iterationCleanup = window.electronAPI.llm.onIterationStart((data: { sessionId: string }) => {
+    const handleIterationStart = (data: { sessionId: string; __seq?: number }) => {
       const streamState = streamStatesRef.current.get(data.sessionId)
       const msgId = streamState?.assistantMessageId
       if (!streamState || !msgId) return
+      if (!acceptSessionEvent(data.sessionId, data)) return
       // 只记录，不改消息：返回原数组避免无谓持久化/重渲染
       updateConvMessages(streamState.conversationId, (prev) => {
         const target = prev.find(m => m.id === msgId)
         if (target) markLlmRequestStart(msgId, (target.segments || []).length)
         return prev
       })
-    })
+    }
+    const iterationCleanup = window.electronAPI.llm.onIterationStart(handleIterationStart)
 
     // ---- 委托事件路由：将子员工 chatStream 事件写入对应 delegation segment 的 subSegments ----
 
@@ -729,15 +780,17 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
       }
     }
 
-    const runCleanup = window.electronAPI.llm.onRunEvent((event: {
+    const handleRunEvent = (event: {
       parentSessionId: string
       runId: string
       eventType: string
       data: any
+      __seq?: number
     }) => {
       const { parentSessionId, runId, eventType, data: eventData } = event
       const streamState = streamStatesRef.current.get(parentSessionId)
       if (!streamState) return
+      if (!acceptSessionEvent(parentSessionId, event)) return
 
       updateConvMessages(streamState.conversationId, (prev) =>
         ensureAssistant(prev, streamState).map((m) => {
@@ -832,7 +885,11 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           // result：结构化结果收尾（独立于工具 result，双通道幂等）
           if (eventType === 'result') {
             const st = eventData?.status
-            const finalStatus = st === 'completed' ? 'completed' : st === 'cancelled' ? 'cancelled' : 'failed'
+            // 带错误的完成事件按失败展示：子任务中途出错时不把未完成误标为已完成
+            const hasError = typeof eventData?.error === 'string' && eventData.error.trim().length > 0
+            const finalStatus = st === 'completed'
+              ? (hasError ? 'failed' as const : 'completed' as const)
+              : st === 'cancelled' ? 'cancelled' as const : 'failed' as const
             const gen: GeneratedFileInfo[] = eventData?.generatedFiles || []
             const auto: GeneratedFileInfo[] = eventData?.autoDetectedFiles || []
             patch(s => ({
@@ -890,12 +947,14 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           return { ...m, segments: segs }
         })
       )
-    })
+    }
+    const runCleanup = window.electronAPI.llm.onRunEvent(handleRunEvent)
 
-    const doneCleanup = window.electronAPI.llm.onDone((data: { sessionId: string; metadata?: any }) => {
+    const handleDone = (data: { sessionId: string; metadata?: any; __seq?: number }) => {
       const { sessionId, metadata } = data
       const streamState = streamStatesRef.current.get(sessionId)
       if (!streamState) return
+      if (!acceptSessionEvent(sessionId, data)) return
 
       const doneLastMsgTime = Math.floor(Date.now() / 1000)
 
@@ -924,6 +983,8 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           // delegation 段兜底：主管会话结束时若委托仍在进行中，标记为失败（排队中则标记取消）
           // 嵌套层级的委托段由 mapSegmentsTree 递归处理，这里对每层同样生效
           if (s.type === 'delegation' && (s.delegationStatus === 'streaming' || s.delegationStatus === 'queued')) {
+            // 后台派发的子任务在主管结束后仍会继续执行，保留运行态；重开会话时按真实 run 状态恢复
+            if (s.toolArgs?.run_in_background === true) return s
             const cancelled = s.delegationStatus === 'queued'
             return {
               ...s,
@@ -952,6 +1013,8 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           : (totalChars > 0 ? { totalChars } : undefined)
         const savedAssistantMsg: MessageWithThought = {
           ...assistantMsg,
+          // 消息底部展示完成时间，而非触发时间
+          timestamp: Date.now(),
           isStreaming: false,
           segments: segs,
           tokenUsage,
@@ -976,23 +1039,27 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
 
       const anyStreaming = Array.from(streamStatesRef.current.values()).some(s => s.conversationId === streamState.conversationId && s.isStreaming)
       if (!anyStreaming) {
-        setIsStreaming(false)
-        isStreamingRef.current = false
+        syncActiveStreaming()
         if (activeConvIdStorageKey && localStorage.getItem(activeConvIdStorageKey) === streamState.conversationId) {
           localStorage.removeItem(activeConvIdStorageKey)
         }
         updateConvLastMessageAt(streamState.conversationId, doneLastMsgTime)
+        // 该会话回复已结束：续发其待发送队列（会话不在前台时同样需要自动发送）
+        depsRef.current.onConversationSettled?.(streamState.conversationId)
       }
 
       if (metadata?.contextStats) {
         depsRef.current.onContextStats?.(streamState.conversationId, metadata.contextStats)
       }
-    })
+      _lastAppliedEventSeq.delete(sessionId)
+    }
+    const doneCleanup = window.electronAPI.llm.onDone(handleDone)
 
-    const errorCleanup = window.electronAPI.llm.onError((data: { sessionId: string; error: string }) => {
+    const handleError = (data: { sessionId: string; error: string; __seq?: number }) => {
       const { sessionId, error } = data
       const streamState = streamStatesRef.current.get(sessionId)
       if (!streamState) return
+      if (!acceptSessionEvent(sessionId, data)) return
 
       const errorText = tt('workbench.errorMsg', { error })
       updateConvMessages(streamState.conversationId, (prev) => {
@@ -1011,6 +1078,7 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
           }
           return {
             ...m,
+            timestamp: Date.now(),
             isStreaming: false,
             isError: true,
             // 原地重试所需：失败请求所在的 IPC 会话 + 该次请求开始时的段边界
@@ -1079,14 +1147,38 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
 
       const anyStreaming = Array.from(streamStatesRef.current.values()).some(s => s.conversationId === streamState.conversationId && s.isStreaming)
       if (!anyStreaming) {
-        setIsStreaming(false)
-        isStreamingRef.current = false
+        syncActiveStreaming()
         if (activeConvIdStorageKey && localStorage.getItem(activeConvIdStorageKey) === streamState.conversationId) {
           localStorage.removeItem(activeConvIdStorageKey)
         }
         updateConvLastMessageAt(streamState.conversationId, Math.floor(Date.now() / 1000))
+        // 出错同样视为本轮结束：继续发送排队消息
+        depsRef.current.onConversationSettled?.(streamState.conversationId)
       }
-    })
+      _lastAppliedEventSeq.delete(sessionId)
+    }
+    const errorCleanup = window.electronAPI.llm.onError(handleError)
+
+    const dispatchSessionEvent = (channel: string, payload: any) => {
+      switch (channel) {
+        case IPC_CHANNELS.LLM_CHAT_CHUNK: handleChunk(payload); break
+        case IPC_CHANNELS.LLM_THOUGHT: handleThought(payload); break
+        case IPC_CHANNELS.AGENT_TOOL_CALL_DELTA: handleToolCallDelta(payload); break
+        case IPC_CHANNELS.AGENT_TOOL_CALL: handleToolCall(payload); break
+        case IPC_CHANNELS.AGENT_TOOL_RESULT: handleToolResult(payload); break
+        case IPC_CHANNELS.AGENT_TOOL_PROGRESS: handleToolProgress(payload); break
+        case IPC_CHANNELS.AGENT_ITERATION_START: handleIterationStart(payload); break
+        case IPC_CHANNELS.AGENT_RUN_EVENT: handleRunEvent(payload); break
+        case IPC_CHANNELS.LLM_CHAT_DONE: handleDone(payload); break
+        case IPC_CHANNELS.LLM_CHAT_ERROR: handleError(payload); break
+      }
+    }
+    _sessionEventDispatcher = (events) => {
+      for (const event of events) {
+        if (!event?.channel) continue
+        dispatchSessionEvent(event.channel, event.payload)
+      }
+    }
 
     const cleanup = () => {
       chunkCleanup()
@@ -1099,9 +1191,16 @@ export const useStreamListeners = (deps: StreamListenerDeps) => {
       runCleanup()
       doneCleanup()
       errorCleanup()
+      _sessionEventDispatcher = null
     }
     _persistentListenersCleanup = cleanup
   }, [])
 
-  return { setupGlobalListeners }
+  /** 回放主进程已产生的会话事件（接入运行中会话/发起响应返回后补齐遗漏的增量） */
+  const replaySessionEvents = useCallback((events: SessionEventRecord[]) => {
+    if (!events || events.length === 0) return
+    _sessionEventDispatcher?.(events)
+  }, [])
+
+  return { setupGlobalListeners, replaySessionEvents }
 }

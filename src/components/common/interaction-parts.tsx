@@ -193,14 +193,14 @@ export const InteractionOptions: React.FC<{
               transition: 'border-color .15s, background .15s',
             }}
           >
-            <span style={{ flexShrink: 0, marginTop: 1, color: selected ? token.colorPrimary : token.colorTextQuaternary }}>
+            <span style={{ flexShrink: 0, marginTop: 1, color: selected ? 'var(--wa-accent-ink)' : token.colorTextQuaternary }}>
               {selected
                 ? <CheckCircleFilled style={{ fontSize: 13 }} />
                 : <span style={{ display: 'inline-block', width: 13, height: 13, borderRadius: '50%', border: `1px solid ${token.colorBorder}` }} />}
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 13, fontWeight: selected ? 500 : 400, color: selected ? token.colorPrimary : token.colorText }}>
+                <span style={{ fontSize: 13, fontWeight: selected ? 500 : 400, color: selected ? 'var(--wa-accent-ink)' : token.colorText }}>
                   {option.label}
                 </span>
                 {option.danger && (

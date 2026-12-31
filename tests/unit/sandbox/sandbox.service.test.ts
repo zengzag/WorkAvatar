@@ -57,6 +57,11 @@ describe('sandbox / Seatbelt profile', () => {
     // 不允许写入根目录
     expect(profile).not.toContain('(subpath "/")')
   })
+
+  it('额外授权目录同样放行写入', () => {
+    const profile = buildSeatbeltProfile('/Users/me/work', '/private/tmp/wa-sbx-1', ['/Users/me/shared'])
+    expect(profile).toContain('(subpath "/Users/me/shared")')
+  })
 })
 
 describe('sandbox / confine', () => {
@@ -132,6 +137,31 @@ describe('sandbox / confine', () => {
     launch.cleanup()
     expect(fs.existsSync(tempDir)).toBe(false)
     fs.rmSync(ws, { recursive: true, force: true })
+    fs.rmSync(cwd, { recursive: true, force: true })
+  })
+
+  it.skipIf(!fs.existsSync(windowsRunnerPath()))('Windows 额外授权目录透传为多个 --workspace', () => {
+    setPlatform('win32')
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-sbx-ws-'))
+    const extra = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-sbx-extra-'))
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-sbx-cwd-'))
+    const launch = SandboxService.getInstance().confine({
+      program: 'powershell.exe',
+      args: ['-Command', 'echo hi'],
+      cwd,
+      workspaceRoot: ws,
+      extraWritableRoots: [extra],
+      mode: 'workspace-write',
+    })
+    const args = launch.args
+    expect(args[0]).toBe('--workspace')
+    expect(args[1]).toBe(ws)
+    expect(args[2]).toBe('--workspace')
+    expect(args[3]).toBe(extra)
+    expect(args[4]).toBe('--temp')
+    launch.cleanup()
+    fs.rmSync(ws, { recursive: true, force: true })
+    fs.rmSync(extra, { recursive: true, force: true })
     fs.rmSync(cwd, { recursive: true, force: true })
   })
 })

@@ -131,7 +131,7 @@ class MemoryRetrievalService {
     if (TIME_QUERY.test(q)) {
       try {
         const period = /(月|month)/i.test(q) ? 'month' : /(周|week)/i.test(q) ? 'week' : 'day'
-        const digest = await this.profileService.getWorkLog(period)
+        const digest = await this.profileService.getWorkLog(period, undefined, undefined, undefined, employeeId)
         push({
           kind: 'digest',
           id: digest.id,

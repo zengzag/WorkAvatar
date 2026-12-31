@@ -17,6 +17,8 @@ interface Props {
   title: string
   opacity: number
   unreadCount: number
+  /** 有未查看的通知：收起态呼吸高亮，提示有提醒待处理 */
+  alert: boolean
   rootRef: React.RefObject<HTMLDivElement | null>
   onPointerDown: React.PointerEventHandler<HTMLDivElement>
   onPointerMove: React.PointerEventHandler<HTMLDivElement>
@@ -25,10 +27,12 @@ interface Props {
   onContextMenu: React.MouseEventHandler<HTMLDivElement>
 }
 
-/** 状态色：等待确认 / 失败 / 完成优先于默认主色 */
-function dockAccent(statusClass: string, primary: string, warning: string, error: string, success: string): string {
+/** 状态色：等待确认 / 失败 / 执行中 / 未读通知 / 完成优先于默认主色 */
+function dockAccent(statusClass: string, alert: boolean, primary: string, warning: string, error: string, success: string): string {
   if (statusClass === 'confirm') return warning
   if (statusClass === 'error') return error
+  if (statusClass === 'running') return primary
+  if (alert) return warning
   if (statusClass === 'done') return success
   return primary
 }
@@ -38,12 +42,12 @@ function dockAccent(statusClass: string, primary: string, warning: string, error
  * 尺寸常量与主进程命中区共用（electron/shared/channels/secretary.ts）。
  */
 const SecretaryDock: React.FC<Props> = ({
-  edge, expanded, pressed, statusClass, title, opacity, unreadCount, rootRef,
+  edge, expanded, pressed, statusClass, title, opacity, unreadCount, alert, rootRef,
   onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onContextMenu,
 }) => {
   const { token } = theme.useToken()
   const horizontalEdge = edge === 'left' || edge === 'right'
-  const accentColor = dockAccent(statusClass, token.colorPrimary, token.colorWarning, token.colorError, token.colorSuccess)
+  const accentColor = dockAccent(statusClass, alert, token.colorPrimary, token.colorWarning, token.colorError, token.colorSuccess)
   const width = expanded
     ? SECRETARY_DOCK_ISLAND_WIDTH
     : horizontalEdge ? SECRETARY_DOCK_STRIP_THICKNESS : SECRETARY_DOCK_STRIP_LENGTH
@@ -60,6 +64,7 @@ const SecretaryDock: React.FC<Props> = ({
         pressed ? 'is-pressed' : '',
         statusClass === 'running' ? 'is-running' : '',
         statusClass === 'confirm' ? 'is-confirm' : '',
+        alert ? 'is-alert' : '',
       ].filter(Boolean).join(' ')}
       data-edge={edge}
       style={{

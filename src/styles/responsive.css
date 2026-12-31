@@ -1,0 +1,706 @@
+/* ============================================================
+   响应式与触屏适配：远程控制 / 浏览器直连（手机、平板）
+   断点与 src/hooks/useResponsive.ts 保持一致：max-width: 768px / 触屏媒体查询
+   ============================================================ */
+
+/* ---------- 触屏体验增强（含 iPad 横屏等宽屏触屏设备） ---------- */
+@media (hover: none) and (pointer: coarse) {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  [role='button'],
+  .ant-menu-item,
+  .ant-tabs-tab,
+  .wa-task-item,
+  .wa-seg-row,
+  .wa-start-card,
+  .wa-image-thumb {
+    touch-action: manipulation;
+  }
+
+  /* 触屏热区放大到舒适的点击尺寸 */
+  .ant-btn.wa-icon-btn {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+  }
+
+  .wa-titlebar .wa-titlebar-btn {
+    width: 42px !important;
+    height: 36px !important;
+    min-width: 42px !important;
+  }
+
+  .wa-msg-actions .ant-btn {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+  }
+
+  .wa-composer .wa-composer-tool.ant-btn,
+  .wa-composer .wa-composer-tool.ant-btn:hover {
+    height: 36px !important;
+    min-height: 36px !important;
+    min-width: 34px !important;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+  }
+
+  .wa-task-sidebar .ant-btn-icon-only {
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+  }
+
+  .wa-task-item {
+    padding-top: 9px !important;
+    padding-bottom: 9px !important;
+  }
+
+  .wa-task-item-actions .ant-btn {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+  }
+
+  /* 无悬停：仅悬停可见的操作在触屏上常显 */
+  .wa-image-thumb-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .emp-grid .emp-card .emp-card-actions {
+    opacity: 1 !important;
+  }
+
+  /* 桌面拖拽调宽手柄在触屏无意义 */
+  .wa-sidebar-resize-handle,
+  .wa-panel-resize-handle {
+    display: none !important;
+  }
+}
+
+/* ---------- 小屏（手机 / 竖屏平板）布局 ---------- */
+@media (max-width: 768px) {
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+
+  html,
+  body,
+  #root {
+    height: var(--wa-vv-height, 100vh);
+  }
+
+  #root {
+    width: 100%;
+  }
+
+  .wa-app-shell {
+    height: var(--wa-vv-height, 100vh) !important;
+  }
+
+  /* 侧边导航改为底部导航栏：放在正常文档流里，软键盘弹出时随视口一起收缩 */
+  .wa-app-body.ant-layout {
+    display: flex !important;
+    flex-direction: column-reverse !important;
+    min-width: 0;
+  }
+
+  /* antd 在 has-sider 布局下给内容列设了 width: 0（横向布局时靠 flex 撑开），
+     改为纵向底部导航后需要显式恢复宽度 */
+  .wa-app-body > .ant-layout,
+  .wa-app-body > .ant-layout-content {
+    flex: 1 !important;
+    width: 100% !important;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .app-sider {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    height: calc(54px + env(safe-area-inset-bottom)) !important;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--wa-line-2);
+    box-shadow: inset 0 1px 0 var(--wa-glass-rim-top) !important;
+  }
+
+  /* 软键盘真正弹起时临时收起底部导航，给键盘与内容让出空间 */
+  html.wa-keyboard-open .app-sider {
+    display: none !important;
+  }
+
+  .app-sider .ant-layout-sider-children {
+    flex-direction: row !important;
+  }
+
+  .app-sider .ant-layout-sider-children > div {
+    flex-direction: row !important;
+    align-items: stretch;
+    width: 100%;
+    gap: 0;
+  }
+
+  .app-sider .ant-layout-sider-children > div > div {
+    flex: 1 1 auto !important;
+    min-width: 0;
+    flex-direction: row !important;
+    overflow: visible !important;
+  }
+
+  .app-sider .wa-nav-thumb {
+    display: none !important;
+  }
+
+  .app-sider .ant-menu {
+    display: flex !important;
+    flex-direction: row !important;
+    width: 100% !important;
+    min-width: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    background: transparent !important;
+  }
+
+  .app-sider .ant-layout-sider-children > div > .ant-menu {
+    flex: 0 0 62px !important;
+    width: 62px !important;
+  }
+
+  .app-sider .ant-menu-item,
+  .app-sider .ant-menu-submenu-title {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 3px;
+    flex: 1 1 0 !important;
+    width: auto !important;
+    min-width: 0 !important;
+    height: 54px !important;
+    line-height: 1 !important;
+    margin: 0 2px !important;
+    padding: 0 2px !important;
+    border-radius: 10px !important;
+    inset-inline-start: 0 !important;
+    text-overflow: clip !important;
+  }
+
+  .app-sider .ant-menu-submenu {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    height: 54px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .app-sider .ant-menu-item-divider,
+  .app-sider .ant-menu-submenu-arrow {
+    display: none !important;
+  }
+
+  .app-sider .ant-menu-item .ant-menu-item-icon,
+  .app-sider .ant-menu-submenu-title .ant-menu-item-icon {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 20px !important;
+    height: 20px !important;
+    margin: 0 !important;
+    font-size: 18px !important;
+    line-height: 1 !important;
+  }
+
+  .app-sider .ant-menu-item .ant-menu-title-content,
+  .app-sider .ant-menu-submenu-title .ant-menu-title-content,
+  .app-sider .ant-menu-inline-collapsed > .ant-menu-item .ant-menu-item-icon + span {
+    display: block !important;
+    width: auto !important;
+    max-width: 100%;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    opacity: 1 !important;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 10.5px !important;
+    line-height: 1.2 !important;
+  }
+
+  .app-sider .ant-menu-item-selected {
+    background: var(--wa-accent-soft) !important;
+    color: var(--wa-accent-ink) !important;
+  }
+
+  /* 标题栏：紧凑显示，保留安全区 */
+  .wa-titlebar {
+    height: calc(38px + env(safe-area-inset-top)) !important;
+    padding-top: env(safe-area-inset-top);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  .wa-titlebar-left {
+    gap: 6px !important;
+    padding-left: 8px !important;
+    overflow: hidden;
+  }
+
+  .wa-titlebar-remote-badge {
+    max-width: 52vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    line-height: 20px;
+    padding-inline: 6px;
+  }
+
+  .wa-titlebar-remote-host {
+    display: none;
+  }
+
+  .wa-titlebar-logout.ant-btn {
+    padding: 0 6px !important;
+    min-height: 30px;
+    flex-shrink: 0;
+  }
+
+  /* ---------- 任务页 ---------- */
+  .wa-tasks-page {
+    padding: 5px;
+  }
+
+  .wa-tasks-body {
+    position: relative;
+    gap: 0;
+  }
+
+  .wa-task-stage {
+    border-radius: var(--wa-radius-md);
+  }
+
+  .wa-workbench-topbar {
+    height: 44px;
+    padding: 0 6px 0 8px;
+    gap: 4px;
+  }
+
+  .wa-topbar-title {
+    font-size: 14px;
+  }
+
+  .wa-topbar-workspace {
+    display: none;
+  }
+
+  /* 任务侧栏在小屏上浮在对话区上方，作为抽屉使用；用实色底避免下层顶栏透出来 */
+  .wa-task-sidebar {
+    position: absolute !important;
+    inset: 0 auto 0 0 !important;
+    z-index: 30 !important;
+    width: min(86vw, 340px) !important;
+    max-width: 86vw !important;
+    height: 100% !important;
+    border-radius: var(--wa-radius-md) !important;
+    background: var(--wa-panel) !important;
+    box-shadow: var(--wa-glass-shadow), 0 0 0 1px var(--wa-glass-border);
+  }
+
+  .wa-mobile-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 29;
+    background: rgba(8, 12, 22, 0.42);
+  }
+
+  /* 工作区面板在小屏上直接铺满内容区（实色底，不透视下层对话） */
+  .wa-workspace-panel {
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 35 !important;
+    width: auto !important;
+    flex: none !important;
+    border-radius: var(--wa-radius-md) !important;
+    background: var(--wa-panel) !important;
+  }
+
+  .wa-chat-scroll {
+    gap: 10px;
+    padding: 10px 12px 150px !important;
+  }
+
+  .wa-composer-dock {
+    padding: 0 6px 6px;
+  }
+
+  .wa-composer {
+    gap: 6px !important;
+    padding: 8px 8px 8px 12px !important;
+    border-radius: 16px !important;
+  }
+
+  .wa-composer-toolbar {
+    flex-wrap: wrap !important;
+    row-gap: 2px;
+  }
+
+  .wa-composer-tools-left {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .wa-composer-tools-right {
+    margin-left: auto;
+  }
+
+  .wa-composer-toolbar [data-testid='chat-model-trigger'] span > span {
+    max-width: 84px !important;
+  }
+
+  .wa-send-btn.ant-btn {
+    width: 40px !important;
+    height: 40px !important;
+    min-width: 40px !important;
+    border-radius: 20px !important;
+  }
+
+  .wa-composer .workbench-input {
+    font-size: 16px !important;
+    line-height: 1.5 !important;
+  }
+
+  .wa-composer-placeholder {
+    font-size: 16px !important;
+    line-height: 1.5 !important;
+  }
+
+  .wa-newtask {
+    padding: 12px 10px 24px;
+  }
+
+  .wa-newtask-title {
+    font-size: 19px;
+  }
+
+  .wa-newtask-sub {
+    font-size: 12.5px;
+  }
+
+  .wa-msg {
+    gap: 8px !important;
+  }
+
+  .wa-msg-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+  }
+
+  .wa-user-bubble {
+    padding: 9px 12px;
+  }
+
+  .wa-pending-approvals {
+    width: calc(100% - 16px);
+  }
+
+  /* iOS 聚焦小于 16px 的输入框会自动放大页面，统一提到 16px */
+  input,
+  textarea,
+  select,
+  .ant-input,
+  .ant-input-affix-wrapper input,
+  .ant-select-selection-search-input,
+  .ant-input-number-input,
+  [contenteditable='true'] {
+    font-size: 16px !important;
+  }
+
+  /* ---------- 设置页：左侧页签改为顶部横向页签 ---------- */
+  .wa-settings-page {
+    padding: 5px;
+  }
+
+  .wa-settings-tabs.ant-tabs-top {
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .wa-settings-tabs.ant-tabs-top .ant-tabs-nav {
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 4px 6px;
+    border-radius: var(--wa-radius-md);
+  }
+
+  .wa-settings-tabs.ant-tabs-top .ant-tabs-tab {
+    padding: 8px 10px !important;
+    min-height: 38px;
+    white-space: nowrap;
+  }
+
+  .wa-settings-tabs .ant-tabs-body-holder {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--wa-glass-border);
+    border-radius: var(--wa-radius-md);
+    background: color-mix(in srgb, var(--wa-panel-2) 72%, transparent);
+  }
+
+  html.dark .wa-settings-tabs .ant-tabs-body-holder {
+    background: color-mix(in srgb, var(--wa-panel) 55%, transparent);
+  }
+
+  .wa-settings-tabs .ant-tabs-body {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .wa-settings-tabs .ant-tabs-content-holder {
+    border-radius: var(--wa-radius-md);
+  }
+
+  .wa-settings-scroll {
+    padding: 10px 8px 16px;
+  }
+
+  .wa-settings-panel {
+    padding: 12px 10px;
+    border-radius: var(--wa-radius-md);
+  }
+
+  .wa-settings-item-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .wa-form-row {
+    flex-direction: column !important;
+    gap: 0 !important;
+  }
+
+  .wa-form-grid-3 {
+    grid-template-columns: 1fr !important;
+    gap: 0 !important;
+  }
+
+  .wa-plugin-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .wa-llm-row {
+    padding: 10px 12px;
+    gap: 8px 10px;
+  }
+
+  .wa-llm-actions {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .wa-llm-actions .ant-btn {
+    min-height: 34px;
+  }
+
+  /* ---------- 通用模块页（员工 / KMS 等） ---------- */
+  .wa-module-page {
+    padding: 5px;
+  }
+
+  .wa-module-shell {
+    border-radius: var(--wa-radius-md);
+  }
+
+  .wa-module-header {
+    height: auto;
+    min-height: 48px;
+    padding: 6px 8px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .wa-module-title {
+    font-size: 15px;
+  }
+
+  .wa-module-body {
+    padding: 8px 8px 14px;
+  }
+
+  .wa-module-body.is-flush {
+    padding: 6px;
+  }
+
+  .wa-module-header .ant-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  /* 员工页工具条放到第二行并让搜索框自适应宽度，避免「新建员工」被挤出屏幕 */
+  .wa-employee-toolbar {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    margin-left: 0 !important;
+    min-width: 0;
+  }
+
+  .wa-employee-toolbar .wa-field {
+    flex: 1 1 130px;
+    width: auto !important;
+    min-width: 0;
+  }
+
+  .wa-kms-searchbar {
+    padding: 8px;
+  }
+
+  .wa-memory-bento {
+    grid-template-columns: 1fr;
+  }
+
+  .emp-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* ---------- 抽屉与弹窗：小屏全宽 ---------- */
+  .ant-drawer .ant-drawer-content-wrapper {
+    width: 100vw !important;
+    max-width: 100vw !important;
+  }
+
+  .ant-drawer .ant-drawer-body {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .ant-modal {
+    top: 8px !important;
+    max-width: calc(100vw - 10px) !important;
+    margin: 0 auto !important;
+    padding-bottom: 0 !important;
+  }
+
+  .ant-modal .ant-modal-container {
+    padding: 16px 14px;
+    border-radius: 14px;
+  }
+
+  .ant-modal .ant-modal-body {
+    padding: 12px 0;
+  }
+
+  .ant-modal .ant-modal-footer .ant-btn {
+    min-height: 36px;
+  }
+
+  /* ---------- 宿主机文件选择器 ---------- */
+  .wa-hostfs-modal .ant-modal {
+    top: 4px !important;
+    width: calc(100vw - 8px) !important;
+    max-width: calc(100vw - 8px) !important;
+  }
+
+  .wa-hostfs-modal .ant-modal-container {
+    padding: 12px 10px !important;
+  }
+
+  .wa-hostfs-modal .ant-modal-footer {
+    margin-top: 10px;
+  }
+
+  .wa-hostfs-layout {
+    height: calc(var(--wa-vv-height, 100vh) - 176px) !important;
+    min-height: 300px;
+  }
+
+  .wa-hostfs-aside {
+    width: 128px !important;
+    padding: 6px !important;
+  }
+
+  .wa-hostfs-toolbar {
+    flex-wrap: wrap !important;
+  }
+
+  .wa-hostfs-toolbar .ant-input-affix-wrapper {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .wa-hostfs-subbar {
+    flex-wrap: wrap;
+  }
+
+  .wa-hostfs-subbar .ant-input-affix-wrapper {
+    width: auto !important;
+    flex: 1 1 100px;
+    min-width: 0;
+  }
+
+  .wa-hostfs-col-size,
+  .wa-hostfs-col-mtime {
+    display: none !important;
+  }
+
+  .wa-hostfs-footer {
+    flex-wrap: wrap;
+    gap: 8px !important;
+  }
+
+  .wa-hostfs-footer > div {
+    flex-wrap: wrap;
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .wa-hostfs-modal button.ant-btn-icon-only {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+  }
+
+  /* 滚动区阻断滚动链，避免带动页面或触发浏览器下拉刷新 */
+  .wa-chat-scroll,
+  .wa-task-sidebar,
+  .wa-workspace-panel,
+  .wa-settings-scroll,
+  .wa-module-body,
+  .wa-newtask {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* ---------- 更窄的手机屏幕 ---------- */
+@media (max-width: 480px) {
+  /* 用户消息不占头像宽度，给气泡更多阅读空间 */
+  .wa-msg[data-role='user'] .wa-msg-avatar {
+    display: none;
+  }
+
+  .wa-msg[data-role='user'] .wa-msg-content {
+    margin-left: 0 !important;
+    max-width: 94% !important;
+  }
+
+  .wa-titlebar-remote-badge {
+    max-width: 46vw;
+  }
+}

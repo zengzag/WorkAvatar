@@ -1,4 +1,4 @@
-import { ipcMain, BrowserWindow } from 'electron'
+import { ipcMain } from 'electron'
 import { IPC_CHANNELS } from '../../shared/ipc-channels'
 import type {
   ToolAssignParams,
@@ -19,7 +19,7 @@ import { searchApiService } from '../services/search-api.service'
 import EmployeeAgentService from '../services/employee-agent.service'
 import { hideMemoryBoundCategories } from '../services/employee-memory-helpers'
 import PluginHostService from '../services/plugin/plugin-host.service'
-import { safeHandle } from './_shared'
+import { broadcastToRenderers, safeHandle } from './_shared'
 
 interface ToolCategoryDef {
   id: string
@@ -44,13 +44,14 @@ const TOOL_CATEGORY_DEFS: ToolCategoryDef[] = [
     id: 'file_operations',
     name: 'file_operations',
     title: '文件操作',
-    description: '文件读取、写入、精确修改、内容检索、复制、删除，以及成品文件展示与图片识别等核心文件操作',
+    description: '文件读取、写入、精确修改、内容检索、复制、移动/重命名、删除，以及成品文件展示与图片识别等核心文件操作',
     icon: 'file',
     toolIds: [
       'file_read',
       'file_write',
       'files_edit',
       'file_copy',
+      'file_move',
       'file_delete',
       'file_list',
       'grep',
@@ -75,11 +76,12 @@ const TOOL_CATEGORY_DEFS: ToolCategoryDef[] = [
     id: 'web',
     name: 'web',
     title: '网络工具',
-    description: '互联网搜索和网页内容抓取获取',
+    description: '互联网搜索、网页内容抓取与浏览器操作',
     icon: 'global',
     toolIds: [
       'web_search',
       'web_fetch',
+      'browser',
     ],
   },
   { id: 'scripting', name: 'scripting', title: '脚本执行', description: 'Shell命令执行与环境探测，处理数据、调用语言生态、操作系统命令', icon: 'code', toolIds: ['shell_exec', 'shell_output', 'shell_kill', 'env_probe'], },
@@ -406,9 +408,7 @@ export function registerToolHandlers(
 
   /** 技能集合/员工技能开关变更后广播，渲染端据此即时刷新技能下拉（无需重启） */
   const broadcastSkillRegistryChanged = () => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      try { win.webContents.send(IPC_CHANNELS.SKILL_REGISTRY_CHANGED) } catch { /* 窗口销毁中忽略 */ }
-    }
+    try { broadcastToRenderers(IPC_CHANNELS.SKILL_REGISTRY_CHANGED) } catch { /* 窗口销毁中忽略 */ }
   }
 
   // 业务语义错误返回 { success: false, error }，保留原 try-catch

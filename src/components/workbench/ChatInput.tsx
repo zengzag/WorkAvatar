@@ -7,8 +7,13 @@ import { getDirName } from '../../utils/format'
 import { splitMessageMarkers, getBaseName } from '../../utils/message-markers'
 import { PluginViewSlot } from '../../plugins/view-slot'
 import { useTaskPermissionStore } from '../../stores/task-permission.store'
+import { type QueuedChatMessage, clearChatQueue, getChatQueue, saveChatQueue, takeChatMessage } from './chat-queue'
 import EmployeeAvatar from '../common/EmployeeAvatar'
 import CopyImageButton from '../common/CopyImageButton'
+import HostFilePicker from './HostFilePicker'
+import { prepareBrowserImageFile } from '../../utils/image-prepare'
+import { getAttachmentDisplayUrls } from '../../utils/attachment-display'
+import { REMOTE_UPLOAD_PROGRESS_EVENT } from '../../../electron/shared/remote/protocol'
 import type { Employee, ThinkingLevel } from '../../types'
 
 const { Text } = Typography
@@ -31,15 +36,6 @@ export interface SendOptions {
   highPermission?: boolean
   /** 由待发送队列自动触发时为 true，调用方不要清理当前输入框草稿/附件/模型选择 */
   fromQueue?: boolean
-}
-
-/** 排队等待当前回复结束后自动发送的用户消息 */
-export interface QueuedChatMessage {
-  id: string
-  content: string
-  images: string[]
-  models: ModelSelection[]
-  options?: SendOptions
 }
 
 // 已启用的 skill 简要信息，用于斜杠菜单触发
@@ -68,18 +64,31 @@ const genFileId = () => `file_${Date.now()}_${Math.random().toString(36).slice(2
 /** 生成排队消息唯一 id */
 const genQueueId = () => `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
 
-/** 按对话缓存待发送队列：切换任务时保留各自的排队消息，切回后可继续展示 */
-const _persistentQueues = new Map<string, QueuedChatMessage[]>()
-
 /** 队列预览文本：文件令牌显示为文件名，避免暴露完整路径 */
 const formatQueuedPreview = (content: string): string =>
   content
     .replace(/<path>([^<]*)<\/path>/g, (_match, path: string) => path.split(/[\\/]/).pop() || path)
     .trim()
 
-/** 生成图片附件项：data URL 先落盘为主进程附件，消息里以 wa-attachment:// 引用流转（避免 base64 进 DB/localStorage）。
- *  落盘失败（如主进程异常）时保留原 data URL，功能降级不中断。 */
-const buildAttachedImage = async (dataUrl: string, name: string): Promise<AttachedImage> => {
+/**
+ * 生成图片附件项：先按需压缩（浏览器远程模式），再落盘为主进程附件，
+ * 消息里以 wa-attachment:// 引用流转（避免 base64 进 DB/localStorage）。
+ * 落盘失败（如主进程异常）时保留原 data URL，功能降级不中断。
+ */
+const buildAttachedImage = async (file: Blob, name: string): Promise<AttachedImage> => {
+  let rawDataUrl = ''
+  try {
+    rawDataUrl = await blobToDataUrl(file)
+  } catch { /* 读取失败时后续走降级 */ }
+  let dataUrl = rawDataUrl
+  let finalName = name
+  if (rawDataUrl) {
+    try {
+      const prepared = await prepareBrowserImageFile(file, name, rawDataUrl)
+      dataUrl = prepared.dataUrl
+      finalName = prepared.name
+    } catch { /* 压缩失败保留原图 */ }
+  }
   let stored = dataUrl
   try {
     const result = await window.electronAPI?.attachment?.saveDataUrls([dataUrl])
@@ -88,7 +97,7 @@ const buildAttachedImage = async (dataUrl: string, name: string): Promise<Attach
   return {
     id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     dataUrl: stored,
-    name,
+    name: finalName,
   }
 }
 
@@ -502,8 +511,40 @@ const ChatInput: React.FC<{
   const { t } = useTranslation()
   const { message: messageApi } = App.useApp()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const isBrowserRuntime = window.electronAPI?.remote?.isBrowser === true
+  const [hostPickerOpen, setHostPickerOpen] = useState(false)
   const dragDepthRef = useRef(0)
   const [isDragOver, setIsDragOver] = useState(false)
+  // 浏览器远程模式上传进度（文件/图片共用），由浏览器桥派发事件驱动
+  const [uploadTasks, setUploadTasks] = useState<Record<number, { loaded: number; total: number; name?: string }>>({})
+  useEffect(() => {
+    const onProgress = (event: Event) => {
+      const detail = (event as CustomEvent).detail
+      if (!detail || typeof detail.id !== 'number') return
+      setUploadTasks((prev) => {
+        if (detail.done) {
+          if (!(detail.id in prev)) return prev
+          const next = { ...prev }
+          delete next[detail.id]
+          return next
+        }
+        const loaded = Number(detail.loaded) || 0
+        const total = Number(detail.total) || 0
+        const name = typeof detail.name === 'string' ? detail.name : undefined
+        const current = prev[detail.id]
+        if (current && current.loaded === loaded && current.total === total && current.name === name) return prev
+        return { ...prev, [detail.id]: { loaded, total, name } }
+      })
+    }
+    window.addEventListener(REMOTE_UPLOAD_PROGRESS_EVENT, onProgress)
+    return () => window.removeEventListener(REMOTE_UPLOAD_PROGRESS_EVENT, onProgress)
+  }, [])
+  const uploadTaskList = useMemo(() => Object.values(uploadTasks), [uploadTasks])
+  const uploadProgress = useMemo(() => {
+    const total = uploadTaskList.reduce((sum, item) => sum + (item.total || 0), 0)
+    const loaded = uploadTaskList.reduce((sum, item) => sum + Math.min(item.loaded || 0, item.total || item.loaded || 0), 0)
+    return { percent: total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null }
+  }, [uploadTaskList])
   /** 任务级完全允许（高权限）：确认弹窗"本轮任务不再提醒"与执行模式选择器共用同一登记，整个任务期间生效 */
   const taskFullAllow = useTaskPermissionStore((s) => (conversationId ? !!s.enabledKeys[conversationId] : false))
   const enableTaskFullAllow = useTaskPermissionStore((s) => s.enable)
@@ -524,7 +565,7 @@ const ChatInput: React.FC<{
   const localQueueKeyRef = useRef(`local_${Math.random().toString(36).slice(2)}`)
   const queueKey = conversationId || localQueueKeyRef.current
   const [queuedMessages, setQueuedMessages] = useState<QueuedChatMessage[]>(
-    () => (conversationId ? _persistentQueues.get(conversationId) || [] : [])
+    () => (conversationId ? getChatQueue(conversationId) : [])
   )
   /** 当前队列归属的 key，用于切换任务时保存/恢复各自的队列 */
   const queueKeyRef = useRef(queueKey)
@@ -541,29 +582,35 @@ const ChatInput: React.FC<{
   useEffect(() => {
     if (queueKeyRef.current !== queueKey) {
       if (!queueKeyRef.current.startsWith('local_')) {
-        if (queueRef.current.length > 0) {
-          _persistentQueues.set(queueKeyRef.current, queueRef.current)
-        } else {
-          _persistentQueues.delete(queueKeyRef.current)
-        }
+        saveChatQueue(queueKeyRef.current, queueRef.current)
+      } else {
+        // 无会话的实例级队列不跨任务保留
+        clearChatQueue(queueKeyRef.current)
       }
       queueKeyRef.current = queueKey
       // 切换任务时重置续发状态：绝不能把上一个任务的队列发到当前任务
       prevBusyRef.current = isStreaming || isCompacting
       drainArmedRef.current = false
-      setQueuedMessages(conversationId ? _persistentQueues.get(conversationId) || [] : [])
+      const restored = conversationId ? getChatQueue(conversationId) : []
+      queueRef.current = restored
+      setQueuedMessages(restored)
       setEditingQueueId(null)
       setEditingQueueText('')
+      // 切回该任务时其回复可能已在后台结束：恢复出的队列立即续发，避免排队消息滞留
+      if (!(isStreaming || isCompacting) && restored.length > 0) {
+        drainArmedRef.current = true
+      }
       return
     }
     if (conversationId) {
-      if (queuedMessages.length > 0) {
-        _persistentQueues.set(conversationId, queuedMessages)
-      } else {
-        _persistentQueues.delete(conversationId)
-      }
+      saveChatQueue(conversationId, queuedMessages)
     }
   }, [queueKey, conversationId, queuedMessages, isStreaming, isCompacting])
+
+  // 实例级队列仅属于当前输入框，卸载时清理，避免无会话草稿队列残留
+  useEffect(() => () => {
+    if (queueKeyRef.current.startsWith('local_')) clearChatQueue(queueKeyRef.current)
+  }, [])
 
   /** 同步：内容变化后通知父组件（草稿），并更新空状态（控制 placeholder 与发送按钮） */
   const emitDraftChange = useCallback(() => {
@@ -717,6 +764,10 @@ const ChatInput: React.FC<{
   }, [getPlainText, slashCommands])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    // 输入法组合期间（如中文输入法输入英文后按回车确认）只提交上屏文本，不触发发送。
+    // macOS 下组合态的 Enter 仍会派发 key='Enter' 的 keydown（isComposing=true / keyCode=229），
+    // 这里需放行给 IME，否则会直接发送消息。
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       // 压缩期间禁止发送（流式回复期间允许排队，由 handleSend 入队）
@@ -796,6 +847,7 @@ const ChatInput: React.FC<{
       const next = [...queueRef.current, item]
       queueRef.current = next
       setQueuedMessages(next)
+      saveChatQueue(queueKey, next)
       // 队列项已完整保存内容/附件/模型，清空当前输入区，避免重复展示
       clearComposer()
       onImagesChange([])
@@ -804,7 +856,7 @@ const ChatInput: React.FC<{
     }
     onSend(content, imageUrls, selectedModels, { highPermission: fullAllow })
     clearComposer()
-  }, [hasEditorContent, attachedImages, selectedModels, fullAllow, onSend, invocableSkills, convertSkillCommand, clearComposer, onImagesChange, onModelsChange, isStreaming, isCompacting])
+  }, [hasEditorContent, attachedImages, selectedModels, fullAllow, onSend, invocableSkills, convertSkillCommand, clearComposer, onImagesChange, onModelsChange, isStreaming, isCompacting, queueKey])
 
   // 每次渲染都同步最新 handleSend 到 ref，供 handleKeyDown 的 Enter 键调用：
   //  - 避免 TS2448/TS2454 前向声明报错
@@ -813,15 +865,14 @@ const ChatInput: React.FC<{
 
   /** 从队列取出并发送（默认队首；指定 id 时只发该条），供自动续发与「立即发送」复用 */
   const takeQueuedAndSend = useCallback((targetId?: string) => {
-    const current = queueRef.current
-    const item = targetId ? current.find(q => q.id === targetId) : current[0]
+    const item = takeChatMessage(queueKey, targetId)
     if (!item) return false
-    const next = current.filter(q => q.id !== item.id)
+    const next = getChatQueue(queueKey)
     queueRef.current = next
     setQueuedMessages(next)
     onSend(item.content, item.images, item.models, { ...item.options, fromQueue: true })
     return true
-  }, [onSend])
+  }, [onSend, queueKey])
 
   /** 流式结束后自动续发：排队期间用户可能正在编辑，编辑完成/取消后再继续 */
   useEffect(() => {
@@ -851,6 +902,7 @@ const ChatInput: React.FC<{
     const next = [item, ...current.filter(q => q.id !== id)]
     queueRef.current = next
     setQueuedMessages(next)
+    saveChatQueue(queueKey, next)
     if (isStreaming) {
       drainArmedRef.current = true
       void Promise.resolve(onStop()).catch(() => { /* 停止失败时保持当前回复 */ })
@@ -858,7 +910,7 @@ const ChatInput: React.FC<{
     }
     // 编辑暂停或上游未真正发起流式时兜底直接发送
     takeQueuedAndSend(id)
-  }, [isCompacting, isStreaming, onStop, takeQueuedAndSend])
+  }, [isCompacting, isStreaming, onStop, takeQueuedAndSend, queueKey])
 
   const startEditQueued = useCallback((item: QueuedChatMessage) => {
     setEditingQueueId(item.id)
@@ -883,15 +935,17 @@ const ChatInput: React.FC<{
     const next = current.map(q => (q.id === editingQueueId ? { ...q, content } : q))
     queueRef.current = next
     setQueuedMessages(next)
+    saveChatQueue(queueKey, next)
     cancelEditQueued()
-  }, [editingQueueId, editingQueueText, cancelEditQueued])
+  }, [editingQueueId, editingQueueText, cancelEditQueued, queueKey])
 
   const deleteQueued = useCallback((id: string) => {
     const next = queueRef.current.filter(q => q.id !== id)
     queueRef.current = next
     setQueuedMessages(next)
+    saveChatQueue(queueKey, next)
     if (editingQueueId === id) cancelEditQueued()
-  }, [editingQueueId, cancelEditQueued])
+  }, [editingQueueId, cancelEditQueued, queueKey])
 
   const handleDragEnter = useCallback((e: React.DragEvent) => {
     if (!e.dataTransfer?.types?.includes('Files')) return
@@ -916,6 +970,29 @@ const ChatInput: React.FC<{
     }
   }, [])
 
+  /** 构造文件令牌：浏览器模式先上传到主机换取 A 端路径；Electron 直接取本地路径 */
+  const buildFileTokens = useCallback(async (files: File[]): Promise<Array<{ id: string; name: string; path: string }>> => {
+    if (files.length === 0) return []
+    const upload = window.electronAPI?.remote?.uploadFile
+    if (upload) {
+      const results = await Promise.all(files.map(async (f) => {
+        try {
+          const uploaded = await upload(f)
+          return { id: genFileId(), path: uploaded.path, name: f.name || uploaded.name }
+        } catch (err: any) {
+          messageApi.error(t('workbench.fileUploadFailed', { name: f.name, error: String(err?.message || err) }))
+          return null
+        }
+      }))
+      return results.filter((x): x is { id: string; name: string; path: string } => !!x)
+    }
+    return files.map(f => ({
+      id: genFileId(),
+      path: window.electronAPI?.getPathForFile?.(f) || (f as any).path || f.name,
+      name: f.name,
+    }))
+  }, [messageApi, t])
+
   const handleDrop = useCallback((e: React.DragEvent) => {
     if (!e.dataTransfer?.files || e.dataTransfer.files.length === 0) return
     e.preventDefault()
@@ -927,37 +1004,25 @@ const ChatInput: React.FC<{
     const otherFiles = dropped.filter(f => !f.type.startsWith('image/'))
 
     if (imgFiles.length > 0) {
-      const loadedImages: AttachedImage[] = []
-      let loadedCount = 0
-      for (const file of imgFiles) {
-        const reader = new FileReader()
-        reader.onload = async (ev) => {
-          const dataUrl = ev.target?.result as string
-          loadedImages.push(await buildAttachedImage(dataUrl, file.name || 'pasted-image.png'))
-          loadedCount++
-          if (loadedCount === imgFiles.length) {
-            onImagesChange([...attachedImagesRef.current, ...loadedImages])
-          }
+      void (async () => {
+        const loadedImages: AttachedImage[] = []
+        for (const file of imgFiles) {
+          try {
+            loadedImages.push(await buildAttachedImage(file, file.name || 'pasted-image.png'))
+          } catch { /* 单张失败不阻断其他图片 */ }
         }
-        reader.onerror = () => {
-          loadedCount++
-          if (loadedCount === imgFiles.length && loadedImages.length > 0) {
-            onImagesChange([...attachedImagesRef.current, ...loadedImages])
-          }
+        if (loadedImages.length > 0) {
+          onImagesChange([...attachedImagesRef.current, ...loadedImages])
         }
-        reader.readAsDataURL(file)
-      }
+      })()
     }
 
     if (otherFiles.length > 0) {
-      const tokens = otherFiles.map(f => ({
-        id: genFileId(),
-        path: window.electronAPI?.getPathForFile?.(f) || (f as any).path || f.name,
-        name: f.name,
-      }))
-      insertFileTokenAtCursor(tokens)
+      void buildFileTokens(otherFiles).then((tokens) => {
+        if (tokens.length > 0) insertFileTokenAtCursor(tokens)
+      })
     }
-  }, [insertFileTokenAtCursor, onImagesChange])
+  }, [buildFileTokens, insertFileTokenAtCursor, onImagesChange])
 
   /** 在当前光标位置插入纯文本（\n 转 <br>），用于去除 Word 等复制的富文本格式 */
   const insertPlainTextAtCursor = useCallback((text: string) => {
@@ -1024,20 +1089,17 @@ const ChatInput: React.FC<{
 
     if (imageFiles.length > 0) {
       e.preventDefault()
-      const loadedImages: AttachedImage[] = []
-      let loadedCount = 0
-      for (const file of imageFiles) {
-        const reader = new FileReader()
-        reader.onload = async (ev) => {
-          const dataUrl = ev.target?.result as string
-          loadedImages.push(await buildAttachedImage(dataUrl, file.name || 'pasted-image.png'))
-          loadedCount++
-          if (loadedCount === imageFiles.length) {
-            onImagesChange([...attachedImagesRef.current, ...loadedImages])
-          }
+      void (async () => {
+        const loadedImages: AttachedImage[] = []
+        for (const file of imageFiles) {
+          try {
+            loadedImages.push(await buildAttachedImage(file, file.name || 'pasted-image.png'))
+          } catch { /* 单张失败不阻断其他图片 */ }
         }
-        reader.readAsDataURL(file)
-      }
+        if (loadedImages.length > 0) {
+          onImagesChange([...attachedImagesRef.current, ...loadedImages])
+        }
+      })()
       return
     }
 
@@ -1046,15 +1108,11 @@ const ChatInput: React.FC<{
       e.preventDefault()
       const pasted = Array.from(files)
       // 过滤非图片文件，作为令牌插入编辑器
-      const nonImgFiles = pasted
-        .filter(f => !f.type.startsWith('image/'))
-        .map(f => ({
-          id: genFileId(),
-          path: window.electronAPI?.getPathForFile?.(f) || (f as any).path || f.name,
-          name: f.name,
-        }))
+      const nonImgFiles = pasted.filter(f => !f.type.startsWith('image/'))
       if (nonImgFiles.length > 0) {
-        insertFileTokenAtCursor(nonImgFiles)
+        void buildFileTokens(nonImgFiles).then((tokens) => {
+          if (tokens.length > 0) insertFileTokenAtCursor(tokens)
+        })
       }
       return
     }
@@ -1066,7 +1124,7 @@ const ChatInput: React.FC<{
       e.preventDefault()
       insertTextWithFilePaths(text)
     }
-  }, [onImagesChange, insertFileTokenAtCursor, insertTextWithFilePaths])
+  }, [onImagesChange, insertFileTokenAtCursor, insertTextWithFilePaths, buildFileTokens])
 
   /** 复制选区：文件令牌写绝对路径，避免 Ctrl+C 后只得到令牌显示名或被整段丢弃 */
   const handleEditorCopy = useCallback((e: React.ClipboardEvent) => {
@@ -1189,7 +1247,7 @@ const ChatInput: React.FC<{
         const imageType = item.types.find(type => type.startsWith('image/'))
         if (imageType) {
           const blob = await item.getType(imageType)
-          images.push(await buildAttachedImage(await blobToDataUrl(blob), 'pasted-image.png'))
+          images.push(await buildAttachedImage(blob, 'pasted-image.png'))
         } else if (item.types.includes('text/plain')) {
           texts.push(await (await item.getType('text/plain')).text())
         }
@@ -1256,41 +1314,30 @@ const ChatInput: React.FC<{
     const imageFiles = all.filter(f => f.type.startsWith('image/'))
     const otherFiles = all.filter(f => !f.type.startsWith('image/'))
 
-    // 1) 图片：逐个 FileReader → onImagesChange
+    // 1) 图片：读取/压缩后上传为附件 → onImagesChange
     if (imageFiles.length > 0) {
-      const loadedImages: AttachedImage[] = []
-      let loadedCount = 0
-      const total = imageFiles.length
-      const maybeFlush = () => {
-        loadedCount++
-        if (loadedCount === total && loadedImages.length > 0) {
+      void (async () => {
+        const loadedImages: AttachedImage[] = []
+        for (const file of imageFiles) {
+          try {
+            loadedImages.push(await buildAttachedImage(file, file.name))
+          } catch { /* 单张失败不阻断其他图片 */ }
+        }
+        if (loadedImages.length > 0) {
           onImagesChange([...attachedImagesRef.current, ...loadedImages])
         }
-      }
-      for (const file of imageFiles) {
-        const reader = new FileReader()
-        reader.onload = async (ev) => {
-          const dataUrl = ev.target?.result as string
-          loadedImages.push(await buildAttachedImage(dataUrl, file.name))
-          maybeFlush()
-        }
-        reader.onerror = maybeFlush
-        reader.readAsDataURL(file)
-      }
+      })()
     }
 
     // 2) 非图片文件：构造令牌插入光标位置
     if (otherFiles.length > 0) {
-      const tokens = otherFiles.map(f => ({
-        id: genFileId(),
-        path: window.electronAPI?.getPathForFile?.(f) || (f as any).path || f.name,
-        name: f.name,
-      }))
-      insertFileTokenAtCursor(tokens)
+      void buildFileTokens(otherFiles).then((tokens) => {
+        if (tokens.length > 0) insertFileTokenAtCursor(tokens)
+      })
     }
 
     if (fileInputRef.current) fileInputRef.current.value = ''
-  }, [onImagesChange, insertFileTokenAtCursor])
+  }, [buildFileTokens, onImagesChange, insertFileTokenAtCursor])
 
   const removeImage = useCallback((id: string) => {
     onImagesChange(attachedImages.filter(img => img.id !== id))
@@ -1348,7 +1395,7 @@ const ChatInput: React.FC<{
         size="small"
         style={{ background: token.colorFillQuaternary, borderRadius: 6 }}
       />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: token.colorTextTertiary }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: token.colorTextTertiary }}>
         <span>{t('workbench.selectedModelCount', { count: selectedModels.length, max: MAX_SELECTED_MODELS })}</span>
       </div>
       <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -1357,11 +1404,11 @@ const ChatInput: React.FC<{
           const isLocal = LOCAL_PROVIDERS.has(provider.provider_type)
           return (
             <div key={provider.id}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', fontSize: 11, fontWeight: 600, color: token.colorTextSecondary }}>
-                <RobotOutlined style={{ fontSize: 11, flexShrink: 0 }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', fontSize: 12, fontWeight: 600, color: token.colorTextSecondary }}>
+                <RobotOutlined style={{ fontSize: 12, flexShrink: 0 }} />
                 <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{provider.name}</span>
-                {isDomestic && <Tag color="red" style={{ fontSize: 8, lineHeight: '12px', padding: '0 2px', margin: 0 }}>{t('llmSelector.domestic')}</Tag>}
-                {isLocal && <Tag color="green" style={{ fontSize: 8, lineHeight: '12px', padding: '0 2px', margin: 0 }}>{t('llmSelector.local')}</Tag>}
+                {isDomestic && <Tag color="red" style={{ fontSize: 9, lineHeight: '14px', padding: '0 3px', margin: 0 }}>{t('llmSelector.domestic')}</Tag>}
+                {isLocal && <Tag color="green" style={{ fontSize: 9, lineHeight: '14px', padding: '0 3px', margin: 0 }}>{t('llmSelector.local')}</Tag>}
               </div>
               {models.map((model) => {
                 const selected = isModelSelected(provider.id, model.model)
@@ -1386,7 +1433,7 @@ const ChatInput: React.FC<{
                   >
                     <Checkbox checked={selected} style={{ pointerEvents: 'none' }} />
                     <span style={{ flex: 1, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{model.name}</span>
-                    {selected && <CheckOutlined style={{ fontSize: 11, color: token.colorPrimary }} />}
+                    {selected && <CheckOutlined style={{ fontSize: 11, color: 'var(--wa-accent-ink)' }} />}
                   </div>
                 )
               })}
@@ -1404,15 +1451,15 @@ const ChatInput: React.FC<{
 
   const collectionPickerContent = useMemo(() => (
     <div style={{ width: 280, maxHeight: 360, display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: token.colorTextTertiary }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: token.colorTextTertiary }}>
         <span>{t('workbench.selectedKbCount', { count: selectedCollectionIds.length })}</span>
         {allCollections.length > 0 && (
           <>
-            <Button type="link" size="small" style={{ fontSize: 11, padding: 0, height: 'auto' }}
+            <Button type="link" size="small" style={{ fontSize: 12, padding: 0, height: 'auto' }}
               onClick={() => onSelectedCollectionIdsChange(allCollections.map((c: any) => c.id))}>
               {t('common.selectAll')}
             </Button>
-            <Button type="link" size="small" style={{ fontSize: 11, padding: 0, height: 'auto' }}
+            <Button type="link" size="small" style={{ fontSize: 12, padding: 0, height: 'auto' }}
               onClick={() => onSelectedCollectionIdsChange([])}>
               {t('common.clearAll')}
             </Button>
@@ -1446,9 +1493,9 @@ const ChatInput: React.FC<{
               onMouseLeave={(e) => { if (!selected) e.currentTarget.style.background = selected ? token.colorPrimaryBg : 'transparent' }}
             >
               <Checkbox checked={selected} style={{ pointerEvents: 'none' }} />
-              <DatabaseOutlined style={{ fontSize: 12, color: token.colorPrimary }} />
+              <DatabaseOutlined style={{ fontSize: 12, color: 'var(--wa-accent-ink)' }} />
               <span style={{ flex: 1, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
-              {selected && <CheckOutlined style={{ fontSize: 11, color: token.colorPrimary }} />}
+              {selected && <CheckOutlined style={{ fontSize: 11, color: 'var(--wa-accent-ink)' }} />}
             </div>
           )
         })}
@@ -1510,11 +1557,12 @@ const ChatInput: React.FC<{
         onClick={onThinkingChange && !thinkingCapability.effortSupported
           ? () => onThinkingChange(enableThinking ? false : 'high')
           : undefined}
+        className="wa-composer-tool"
         style={{
           color: token.colorTextSecondary,
-          padding: '0 2px', height: 22, minWidth: 22, borderRadius: 6,
+          padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8,
         }}>
-        {enableThinking ? <BulbFilled style={{ fontSize: 12 }} /> : <BulbOutlined style={{ fontSize: 12 }} />}
+        {enableThinking ? <BulbFilled style={{ fontSize: 13 }} /> : <BulbOutlined style={{ fontSize: 13 }} />}
       </Button>
     </Tooltip>
   )
@@ -1552,11 +1600,11 @@ const ChatInput: React.FC<{
           const isLocal = LOCAL_PROVIDERS.has(provider.provider_type)
           return (
             <div key={provider.id}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', fontSize: 11, fontWeight: 600, color: token.colorTextSecondary }}>
-                <RobotOutlined style={{ fontSize: 11, flexShrink: 0 }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', fontSize: 12, fontWeight: 600, color: token.colorTextSecondary }}>
+                <RobotOutlined style={{ fontSize: 12, flexShrink: 0 }} />
                 <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{provider.name}</span>
-                {isDomestic && <Tag color="red" style={{ fontSize: 8, lineHeight: '12px', padding: '0 2px', margin: 0 }}>{t('llmSelector.domestic')}</Tag>}
-                {isLocal && <Tag color="green" style={{ fontSize: 8, lineHeight: '12px', padding: '0 2px', margin: 0 }}>{t('llmSelector.local')}</Tag>}
+                {isDomestic && <Tag color="red" style={{ fontSize: 9, lineHeight: '14px', padding: '0 3px', margin: 0 }}>{t('llmSelector.domestic')}</Tag>}
+                {isLocal && <Tag color="green" style={{ fontSize: 9, lineHeight: '14px', padding: '0 3px', margin: 0 }}>{t('llmSelector.local')}</Tag>}
               </div>
               {models.map((model) => {
                 const selected = defaultProviderId === provider.id && defaultModelId === model.model
@@ -1582,7 +1630,7 @@ const ChatInput: React.FC<{
                     onMouseEnter={(e) => { if (!selected) e.currentTarget.style.background = token.colorBgTextHover }}
                     onMouseLeave={(e) => { if (!selected) e.currentTarget.style.background = selected ? token.colorPrimaryBg : 'transparent' }}
                   >
-                    {selected ? <CheckOutlined style={{ fontSize: 11, color: token.colorPrimary }} /> : <div style={{ width: 11 }} />}
+                    {selected ? <CheckOutlined style={{ fontSize: 11, color: 'var(--wa-accent-ink)' }} /> : <div style={{ width: 11 }} />}
                     <span style={{ flex: 1, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{model.name}</span>
                   </div>
                 )
@@ -1636,11 +1684,11 @@ const ChatInput: React.FC<{
   /** 选择器触发器样式：玻璃胶囊，展开/悬停时加深底色 */
   const selectorTriggerStyle = (open: boolean): React.CSSProperties => ({
     display: 'inline-flex', alignItems: 'center', gap: 6,
-    padding: '3px 9px', borderRadius: 999, maxWidth: 200, minWidth: 0,
+    padding: '4px 10px', borderRadius: 999, maxWidth: 200, minWidth: 0,
     border: '1px solid transparent', background: open ? 'var(--wa-surface-inset-hover)' : 'transparent',
-    color: open ? token.colorPrimary : 'var(--wa-ink-2)',
+    color: open ? 'var(--wa-accent-ink)' : 'var(--wa-ink-2)',
     cursor: 'pointer', userSelect: 'none', fontFamily: 'inherit',
-    fontSize: 12.5, lineHeight: '18px',
+    fontSize: 13, lineHeight: '18px',
     transition: 'background 0.15s ease, color 0.15s ease',
   })
 
@@ -1716,7 +1764,7 @@ const ChatInput: React.FC<{
     ]
     return (
       <div style={{ width: 208, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <div style={{ padding: '2px 8px 6px', fontSize: 11, color: token.colorTextQuaternary }}>
+        <div style={{ padding: '2px 8px 6px', fontSize: 12, color: token.colorTextTertiary }}>
           {t('workbench.executionMode')}
         </div>
         {options.map(opt => {
@@ -1740,12 +1788,12 @@ const ChatInput: React.FC<{
               onMouseEnter={(e) => { if (!opt.disabled && !selected) e.currentTarget.style.background = token.colorBgTextHover }}
               onMouseLeave={(e) => { e.currentTarget.style.background = selected ? token.colorPrimaryBg : 'transparent' }}
             >
-              <span style={{ fontSize: 13, marginTop: 2, color: selected ? token.colorPrimary : token.colorTextSecondary }}>{opt.icon}</span>
+              <span style={{ fontSize: 13, marginTop: 2, color: selected ? 'var(--wa-accent-ink)' : token.colorTextSecondary }}>{opt.icon}</span>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12, fontWeight: 500, color: selected ? token.colorPrimary : token.colorText }}>{opt.title}</div>
-                <div style={{ fontSize: 11, lineHeight: 1.5, color: token.colorTextTertiary }}>{opt.desc}</div>
+                <div style={{ fontSize: 12, fontWeight: 500, color: selected ? 'var(--wa-accent-ink)' : token.colorText }}>{opt.title}</div>
+                <div style={{ fontSize: 12, lineHeight: 1.5, color: selected ? 'var(--wa-ink-2)' : token.colorTextTertiary }}>{opt.desc}</div>
               </div>
-              {selected && <CheckOutlined style={{ fontSize: 11, marginTop: 3, color: token.colorPrimary }} />}
+              {selected && <CheckOutlined style={{ fontSize: 11, marginTop: 3, color: 'var(--wa-accent-ink)' }} />}
             </div>
           )
         })}
@@ -1801,7 +1849,7 @@ const ChatInput: React.FC<{
                             padding: '7px 8px', borderRadius: 6, cursor: 'pointer',
                             fontSize: 13,
                             background: selected ? token.colorPrimaryBg : 'transparent',
-                            color: selected ? token.colorPrimary : token.colorText,
+                            color: selected ? 'var(--wa-accent-ink)' : token.colorText,
                             transition: 'background 0.15s',
                           }}
                           onMouseEnter={(e) => { if (!selected) e.currentTarget.style.background = token.colorBgTextHover }}
@@ -1820,7 +1868,7 @@ const ChatInput: React.FC<{
                       style={{
                         display: 'flex', alignItems: 'center', gap: 10,
                         padding: '7px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 13,
-                        color: workspaceSelector.path ? token.colorText : token.colorPrimary,
+                        color: workspaceSelector.path ? token.colorText : 'var(--wa-accent-ink)',
                       }}
                       onMouseEnter={(e) => { e.currentTarget.style.background = token.colorBgTextHover }}
                       onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -1907,7 +1955,7 @@ const ChatInput: React.FC<{
                             padding: '7px 8px', borderRadius: 6, cursor: 'pointer',
                             fontSize: 13,
                             background: empActive ? token.colorPrimaryBg : 'transparent',
-                            color: empActive ? token.colorPrimary : token.colorText,
+                            color: empActive ? 'var(--wa-accent-ink)' : token.colorText,
                             transition: 'background 0.15s',
                           }}
                           onMouseEnter={(e) => { if (!empActive) e.currentTarget.style.background = token.colorBgTextHover }}
@@ -1977,27 +2025,52 @@ const ChatInput: React.FC<{
           )}
         </div>
       )}
+      {uploadTaskList.length > 0 && (
+        <div
+          data-testid="chat-upload-progress"
+          style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 2px 6px', fontSize: 12, color: token.colorTextSecondary }}
+        >
+          <LoadingOutlined spin style={{ fontSize: 12 }} />
+          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {uploadTaskList.length === 1 && uploadTaskList[0].name
+              ? t('workbench.uploadingFileNamed', { name: uploadTaskList[0].name, percent: uploadProgress.percent ?? 0 })
+              : t('workbench.uploadingFiles', { count: uploadTaskList.length, percent: uploadProgress.percent ?? 0 })}
+          </span>
+          <div style={{ flex: 1, height: 4, minWidth: 60, borderRadius: 2, background: token.colorFillSecondary, overflow: 'hidden' }}>
+            <div style={{
+              width: `${uploadProgress.percent ?? 0}%`,
+              height: '100%',
+              borderRadius: 2,
+              background: token.colorPrimary,
+              transition: 'width 0.15s ease',
+            }} />
+          </div>
+        </div>
+      )}
       {attachedImages.length > 0 && (
         <div style={{ display: 'flex', gap: 6, padding: '4px 0 6px', flexWrap: 'wrap' }}>
-          {attachedImages.map(img => (
-            <div key={img.id} className="wa-image-thumb" style={{ border: '1px solid var(--wa-glass-border)' }}>
-              <img src={img.dataUrl} alt={img.name} style={{ width: 72, height: 72, objectFit: 'cover', display: 'block' }} />
-              <CopyImageButton
-                src={img.dataUrl}
-                dataTestId="chat-attached-image-copy"
-                style={{ position: 'absolute', right: 2, bottom: 2, zIndex: 2 }}
-              />
-              <Button type="text" size="small" icon={<CloseOutlined style={{ fontSize: 10 }} />}
-                onClick={() => removeImage(img.id)}
-                style={{ position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,0.5)', color: '#fff', borderRadius: 3, padding: 0, width: 16, height: 16, minWidth: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }} />
-            </div>
-          ))}
+          {attachedImages.map(img => {
+            const display = getAttachmentDisplayUrls(img.dataUrl)
+            return (
+              <div key={img.id} className="wa-image-thumb" style={{ border: '1px solid var(--wa-glass-border)' }}>
+                <img src={display.thumb} alt={img.name} loading="lazy" decoding="async" style={{ width: 72, height: 72, objectFit: 'cover', display: 'block' }} />
+                <CopyImageButton
+                  src={img.dataUrl}
+                  dataTestId="chat-attached-image-copy"
+                  style={{ position: 'absolute', right: 2, bottom: 2, zIndex: 2 }}
+                />
+                <Button type="text" size="small" icon={<CloseOutlined style={{ fontSize: 10 }} />}
+                  onClick={() => removeImage(img.id)}
+                  style={{ position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,0.5)', color: '#fff', borderRadius: 3, padding: 0, width: 16, height: 16, minWidth: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }} />
+              </div>
+            )
+          })}
         </div>
       )}
       {modelTags.length > 0 && (
         <div style={{ display: 'flex', gap: 6, padding: '4px 0 8px', flexWrap: 'wrap' }}>
           {modelTags.map(tag => (
-            <div key={tag.key} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 10px', borderRadius: 999, background: 'var(--wa-accent-soft)', border: '1px solid var(--wa-accent-line)', fontSize: 12, color: token.colorPrimary }}>
+            <div key={tag.key} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 10px', borderRadius: 999, background: 'var(--wa-accent-soft)', border: '1px solid var(--wa-accent-line)', fontSize: 12, color: 'var(--wa-accent-ink)' }}>
               <span>@</span>
               <span>{tag.providerName} / {tag.label}</span>
               <CloseOutlined style={{ fontSize: 10, cursor: 'pointer' }} onClick={() => onModelsChange(selectedModels.filter((_, i) => i !== tag.key))} />
@@ -2027,7 +2100,7 @@ const ChatInput: React.FC<{
               style={{ padding: '4px 10px', borderRadius: 6, background: token.colorBgTextHover, cursor: 'pointer', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6, border: `1px solid ${token.colorBorderSecondary}`, transition: 'all 0.2s' }}
               onMouseEnter={(e) => { e.currentTarget.style.borderColor = token.colorPrimary; e.currentTarget.style.background = token.colorPrimaryBg }}
               onMouseLeave={(e) => { e.currentTarget.style.borderColor = token.colorBorderSecondary; e.currentTarget.style.background = token.colorBgTextHover }}>
-              <Text strong style={{ fontSize: 12, color: token.colorPrimary }}>{cmd.label}</Text>
+              <Text strong style={{ fontSize: 12, color: 'var(--wa-accent-ink)' }}>{cmd.label}</Text>
             </div>
           ))}
         </div>
@@ -2073,6 +2146,8 @@ const ChatInput: React.FC<{
                       value={editingQueueText}
                       onChange={(e) => setEditingQueueText(e.target.value)}
                       onKeyDown={(e) => {
+                        // 输入法组合期间的 Enter 用于上屏候选，不保存编辑
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault()
                           saveEditQueued()
@@ -2116,8 +2191,10 @@ const ChatInput: React.FC<{
                       {item.images.slice(0, 5).map((src, imageIndex) => (
                         <img
                           key={`${src}_${imageIndex}`}
-                          src={src}
+                          src={getAttachmentDisplayUrls(src).thumb}
                           alt=""
+                          loading="lazy"
+                          decoding="async"
                           style={{
                             width: 26, height: 26, objectFit: 'cover', display: 'block',
                             borderRadius: 4, border: `1px solid ${token.colorBorderSecondary}`,
@@ -2180,7 +2257,7 @@ const ChatInput: React.FC<{
           })}
         </div>
       )}
-      <div className="wa-composer" style={{ position: 'relative', display: 'flex', gap: 10, alignItems: 'flex-end', borderRadius: 20, padding: '10px 10px 10px 16px', border: `1px solid ${isDragOver ? token.colorPrimary : 'var(--wa-glass-border)'}`, transition: 'border-color 0.2s, box-shadow 0.2s' }}
+      <div className="wa-composer" style={{ position: 'relative', display: 'flex', gap: 10, alignItems: 'flex-end', borderRadius: 'var(--wa-radius-xl)', padding: '10px 10px 10px 16px', border: `1px solid ${isDragOver ? token.colorPrimary : 'var(--wa-glass-border)'}`, transition: 'border-color 0.2s, box-shadow 0.2s' }}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -2238,6 +2315,7 @@ const ChatInput: React.FC<{
           {editorEmpty && !isCompacting && (
             <div
               aria-hidden
+              className="wa-composer-placeholder"
               onClick={() => editorRef.current?.focus()}
               style={{
                 position: 'absolute',
@@ -2261,6 +2339,7 @@ const ChatInput: React.FC<{
           {isCompacting && (
             <div
               aria-hidden
+              className="wa-composer-placeholder"
               style={{
                 position: 'absolute',
                 zIndex: 1,
@@ -2278,8 +2357,8 @@ const ChatInput: React.FC<{
           )}
           {/* 插件视图注入点：对话输入框上方快捷建议区 */}
           <PluginViewSlot view="chat.quick" />
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingTop: 6, borderTop: '1px solid var(--wa-line-2)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <div className="wa-composer-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingTop: 6, borderTop: '1px solid var(--wa-line-2)' }}>
+            <div className="wa-composer-tools-left" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
               {!hideToolbar && (
                 <Popover
                   content={modePickerContent}
@@ -2292,30 +2371,41 @@ const ChatInput: React.FC<{
                 >
                   <Button type="text" size="small"
                     data-testid="chat-mode-trigger"
+                    className="wa-composer-tool"
                     title={`${modeLabel}\n${modeDesc}`}
                     icon={executionMode === 'pureChat'
-                      ? <MessageOutlined style={{ fontSize: 12 }} />
+                      ? <MessageOutlined style={{ fontSize: 13 }} />
                       : executionMode === 'fullAllow'
-                        ? <UnlockOutlined style={{ fontSize: 12 }} />
-                        : <SafetyOutlined style={{ fontSize: 12 }} />}
+                        ? <UnlockOutlined style={{ fontSize: 13 }} />
+                        : <SafetyOutlined style={{ fontSize: 13 }} />}
                     style={{
                       color: executionMode === 'pureChat'
                         ? token.colorPrimary
-                        : executionMode === 'fullAllow' ? token.colorWarning : token.colorTextQuaternary,
-                      padding: '0 8px', height: 24, gap: 5, borderRadius: 7,
+                        : executionMode === 'fullAllow' ? token.colorWarning : token.colorTextTertiary,
+                      padding: '0 8px', height: 28, gap: 5, borderRadius: 8,
                       background: executionMode === 'fullAllow' ? token.colorWarningBg : 'transparent',
                     }}>
-                    <span style={{ fontSize: 11 }}>{modeLabel}</span>
+                    <span className="wa-composer-mode-label" style={{ fontSize: 12 }}>{modeLabel}</span>
                   </Button>
                 </Popover>
               )}
               {/* 统一的上传文件按钮（图片 + 普通文件二合一，按类型分流） */}
               <Tooltip title={t('workbench.attachFile')}>
-                <Button type="text" size="small" icon={<PaperClipOutlined style={{ fontSize: 12 }} />}
+                <Button type="text" size="small" icon={<PaperClipOutlined style={{ fontSize: 13 }} />}
                   data-testid="chat-attach"
+                  className="wa-composer-tool"
                   onClick={() => fileInputRef.current?.click()}
-                  style={{ color: token.colorTextQuaternary, padding: '0 2px', height: 24, minWidth: 24, borderRadius: 7 }} />
+                  style={{ color: token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }} />
               </Tooltip>
+              {isBrowserRuntime && (
+                <Tooltip title={t('workbench.addHostFile')}>
+                  <Button type="text" size="small" icon={<FolderOpenOutlined style={{ fontSize: 13 }} />}
+                    data-testid="chat-host-files"
+                    className="wa-composer-tool"
+                    onClick={() => setHostPickerOpen(true)}
+                    style={{ color: token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }} />
+                </Tooltip>
+              )}
               {/* 插件视图注入点：对话输入框工具栏 */}
               <PluginViewSlot view="chat.toolbar" />
               {!hideToolbar && (
@@ -2332,8 +2422,9 @@ const ChatInput: React.FC<{
                     }}
                     open={showModelPicker}
                   >
-                    <Button type="text" size="small" icon={<SwapOutlined style={{ fontSize: 12 }} />}
-                      style={{ color: selectedModels.length > 0 ? token.colorPrimary : token.colorTextQuaternary, padding: '0 2px', height: 24, minWidth: 24, borderRadius: 7 }}
+                    <Button type="text" size="small" icon={<SwapOutlined style={{ fontSize: 13 }} />}
+                      className="wa-composer-tool"
+                      style={{ color: selectedModels.length > 0 ? token.colorPrimary : token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }}
                       title={t('workbench.compareModels')} />
                   </Popover>
                   <Popover
@@ -2345,20 +2436,22 @@ const ChatInput: React.FC<{
                     onOpenChange={setShowKbPicker}
                     open={showKbPicker}
                   >
-                    <Button type="text" size="small" icon={<DatabaseOutlined style={{ fontSize: 12 }} />}
-                      style={{ color: selectedCollectionIds.length > 0 ? token.colorPrimary : token.colorTextQuaternary, padding: '0 2px', height: 24, minWidth: 24, borderRadius: 7 }}
+                    <Button type="text" size="small" icon={<DatabaseOutlined style={{ fontSize: 13 }} />}
+                      className="wa-composer-tool"
+                      style={{ color: selectedCollectionIds.length > 0 ? token.colorPrimary : token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }}
                       title={t('workbench.knowledgeBase')} />
                   </Popover>
                   <Tooltip title={t('workbench.selectSkillToExecute')}>
                     <Dropdown menu={{ items: slashCommands.map(cmd => ({ key: cmd.key, label: <Text strong style={{ fontSize: 12 }}>{cmd.label}</Text>, onClick: () => handleSlashSelect(cmd) })) }} trigger={['click']}>
-                      <Button type="text" size="small" icon={<ToolOutlined style={{ fontSize: 12 }} />}
-                        style={{ color: token.colorTextQuaternary, padding: '0 2px', height: 24, minWidth: 24, borderRadius: 7 }} />
+                      <Button type="text" size="small" icon={<ToolOutlined style={{ fontSize: 13 }} />}
+                        className="wa-composer-tool"
+                        style={{ color: token.colorTextTertiary, padding: '0 2px', height: 28, minWidth: 28, borderRadius: 8 }} />
                     </Dropdown>
                   </Tooltip>
                 </>
               )}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center' }}>
+            <div className="wa-composer-tools-right" style={{ display: 'flex', alignItems: 'center' }}>
               {onDefaultModelChange && (
                 <Popover
                   content={defaultModelPickerContent}
@@ -2375,15 +2468,16 @@ const ChatInput: React.FC<{
                   <Button type="text" size="small"
                     title={defaultModelLabel || undefined}
                     data-testid="chat-model-trigger"
+                    className="wa-composer-tool"
                     style={{
                       color: token.colorTextSecondary,
-                      padding: '0 6px', height: 22, minWidth: 22, borderRadius: 6,
+                      padding: '0 8px', height: 28, minWidth: 28, borderRadius: 8,
                     }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', fontSize: 11 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', fontSize: 12 }}>
                       {defaultModelLabel ? (
                         <span style={{ maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{defaultModelLabel}</span>
                       ) : (
-                        <RobotOutlined style={{ fontSize: 11 }} />
+                        <RobotOutlined style={{ fontSize: 12 }} />
                       )}
                     </span>
                   </Button>
@@ -2412,24 +2506,39 @@ const ChatInput: React.FC<{
           </div>
         </div>
         <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleFileSelect} />
+        {isBrowserRuntime && (
+          <HostFilePicker
+            open={hostPickerOpen}
+            onClose={() => setHostPickerOpen(false)}
+            onSelectFiles={(files) => {
+              if (files.length > 0) {
+                insertFileTokenAtCursor(files.map((f) => ({ id: genFileId(), name: f.name, path: f.path })))
+              }
+              setHostPickerOpen(false)
+            }}
+          />
+        )}
         {isStreaming || isCompacting ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
             {isStreaming && (
               <Tooltip title={t('workbench.queueSendHint')}>
                 <Button icon={<SendOutlined />} type="primary" onClick={handleSend}
                   data-testid="chat-send"
+                  className="wa-send-btn"
                   disabled={isCompacting || (!hasEditorContent() && attachedImages.length === 0)}
                   style={{ width: 32, height: 32, minWidth: 32, borderRadius: 16, padding: 0, flexShrink: 0 }}
                   size="middle" />
               </Tooltip>
             )}
             <Button icon={isCompacting ? <LoadingOutlined /> : <StopOutlined />} danger={isStreaming} disabled={isCompacting} onClick={onStop}
+              className="wa-send-btn"
               style={{ width: 32, height: 32, minWidth: 32, borderRadius: 16, padding: 0, flexShrink: 0 }}
               size="middle" data-testid="chat-stop" />
           </div>
         ) : (
           <Button icon={<SendOutlined />} type="primary" onClick={handleSend}
             data-testid="chat-send"
+            className="wa-send-btn"
             disabled={!hasEditorContent() && attachedImages.length === 0}
             size="middle"
             style={{

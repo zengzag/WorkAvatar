@@ -259,8 +259,11 @@ const KMSPage: React.FC = () => {
           isIndexing={isIndexing}
           indexProgress={indexProgress}
           onUpdateIndex={(withEmbedding) => incrementalIndex(undefined, withEmbedding)}
-          onRebuildIndex={(withEmbedding, dirId, resetHotData) => {
-            if (dirId) {
+          onRebuildIndex={(withEmbedding, dirId, resetHotData, embeddingOnly) => {
+            if (embeddingOnly) {
+              // 仅重建智能索引：空 dirId 不参与目录过滤，后端只重算向量嵌入
+              rebuildDirIndex('', undefined, true, false, true)
+            } else if (dirId) {
               rebuildDirIndex(dirId, undefined, withEmbedding, resetHotData)
             } else {
               buildIndex(undefined, withEmbedding, resetHotData)

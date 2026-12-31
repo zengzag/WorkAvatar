@@ -11,6 +11,8 @@ export interface SecretaryBusState {
   unreadTaskCount: number
   /** 未查看的通知数：气泡文案按「通知」表述 */
   unreadNoticeCount: number
+  /** 最新一条未查看通知的标题：贴边灵动岛周期性展开时展示 */
+  unreadNoticeTitle?: string
   /** 挂件配色跟随当前任务所属员工的头像颜色 */
   petColor?: string
   /** 员工上传的头像图片：挂在挂件胸前作为身份标识 */

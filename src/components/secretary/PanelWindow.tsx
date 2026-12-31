@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { App, Badge, Button, Dropdown, Tooltip, theme } from 'antd'
 import {
   CloseOutlined,
@@ -88,7 +88,7 @@ type PanelTab = 'tasks' | 'notices'
 type PanelView = PanelTab | 'chat' | 'employee' | 'settings'
 
 /** 通知弹出卡片停留时长：超时后收起面板，通知保留在通知列表 */
-const NOTICE_POPUP_TIMEOUT_MS = 10000
+const NOTICE_POPUP_TIMEOUT_MS = 20000
 /** 用户交互确认框在小秘书里的自动收起时长：只收起面板，请求仍保留，可下次重新打开继续处理 */
 const INTERACTION_AUTO_HIDE_MS = 20000
 
@@ -132,6 +132,9 @@ const SecretaryPanel: React.FC = () => {
   /** 主窗口失焦时的通知弹窗卡片；超时或「知道了」后收起 */
   const [popup, setPopup] = useState<SecretaryNotice | null>(null)
   const popupTimerRef = useRef(0)
+  /** 通知弹窗测量：头部 + 卡片实际高度，用于临时收缩面板窗口 */
+  const headRef = useRef<HTMLDivElement>(null)
+  const popupCardRef = useRef<HTMLDivElement>(null)
   /** 面板当前是否可见：确认框的自动收起倒计时只在可见时进行 */
   const [panelVisible, setPanelVisible] = useState(false)
   /** 同步可见性：IPC 事件回调里要立即读到「请求到达前面板是否已打开」 */
@@ -202,7 +205,7 @@ const SecretaryPanel: React.FC = () => {
     if (hide) window.electronAPI.secretary.hidePanel()
   }, [])
 
-  /** 主窗口不在前台时直接弹出通知卡片，10s 无操作自动收起（通知留在列表里） */
+  /** 提醒到达时直接弹出通知卡片，20s 无操作自动收起（通知留在列表里） */
   const showNoticePopup = useCallback((notice: SecretaryNotice) => {
     setPopup(notice)
     if (popupTimerRef.current) window.clearTimeout(popupTimerRef.current)
@@ -404,9 +407,10 @@ const SecretaryPanel: React.FC = () => {
     if (view === 'chat' && !activeTask) setView('tasks')
   }, [view, activeTask])
 
-  // 面板卸载时清掉通知卡片计时器
+  // 面板卸载时清掉通知卡片计时器并恢复面板尺寸
   useEffect(() => () => {
     if (popupTimerRef.current) window.clearTimeout(popupTimerRef.current)
+    window.electronAPI.secretary.setPanelPopupHeight?.(null)
   }, [])
 
   // 员工信息变更（如更换头像）：面板常驻时实时刷新，避免需重启才生效
@@ -438,7 +442,7 @@ const SecretaryPanel: React.FC = () => {
         viewed: false,
       }
       addNotice(notice)
-      // 主窗口不在前台：面板直接弹出这张通知卡片，用户可一键「知道了」或在 10s 后自动收起
+      // 面板直接弹出这张通知卡片，用户可一键「知道了」或在倒计时结束后自动收起
       // 确认框打开时不抢焦点，通知只进列表
       if (payload.autoPopup && !pendingRef.current) showNoticePopup(notice)
     })
@@ -564,6 +568,31 @@ const SecretaryPanel: React.FC = () => {
   // 面板平时是隐藏的，请求到达时必须把面板拉出来，否则用户看不到确认框（任务会一直等到超时被拒）。
   const interactionRequest = useInteractionStore(selectModalRequest)
   const modalOpen = !!interactionRequest
+
+  // 通知卡片弹窗：按头部 + 卡片实际高度临时收缩面板窗口，避免整块面板只有上方一张小卡片
+  useLayoutEffect(() => {
+    const setHeight = window.electronAPI.secretary.setPanelPopupHeight
+    if (!popup || modalOpen) {
+      setHeight?.(null)
+      return
+    }
+    const measure = () => {
+      const head = headRef.current
+      const card = popupCardRef.current
+      if (!head || !card) return
+      // panel-inner 上下 padding 20 + 头部与卡片间距 8
+      setHeight?.(Math.ceil(head.getBoundingClientRect().height + card.getBoundingClientRect().height + 28))
+    }
+    measure()
+    const raf = window.requestAnimationFrame(measure)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    if (headRef.current) observer?.observe(headRef.current)
+    if (popupCardRef.current) observer?.observe(popupCardRef.current)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      observer?.disconnect()
+    }
+  }, [popup, modalOpen])
 
   /** 拖拽边缘/角调整面板宽高；鼠标位移按保持不动的那条边换算 */
   const startResize = useCallback((edge: ResizeEdge) => (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1056,7 +1085,7 @@ const SecretaryPanel: React.FC = () => {
         style={{ outline: dropping ? `1px dashed ${token.colorPrimary}` : 'none', outlineOffset: -6, borderRadius: 16 }}
       >
         {/* 头部：返回 / 员工 / 状态 / 任务·通知切换 / 设置 / 关闭，单行紧凑排布 */}
-        <div className="secretary-head">
+        <div className="secretary-head" ref={headRef}>
           {view === 'chat' && (
             <Tooltip title={t('secretary.back')}>
               <Button
@@ -1176,7 +1205,7 @@ const SecretaryPanel: React.FC = () => {
         {/* 主体：通知卡片 / 对话 / 员工·设置 / 任务·通知列表，固定窗口内自适应布局 */}
         {popup ? (
           <div className="secretary-stage">
-            <div key={popup.id} className="secretary-notice-popup" style={{ borderColor: token.colorBorderSecondary }}>
+            <div key={popup.id} ref={popupCardRef} className="secretary-notice-popup" style={{ borderColor: token.colorBorderSecondary }}>
               {/* 倒计时进度条贴卡片顶边：播完自动收起面板，通知保留在通知列表 */}
               <div className="wa-countdown-bar is-overlay" style={{ background: token.colorFillSecondary }}>
                 <div
@@ -1486,8 +1515,8 @@ const SecretaryPanel: React.FC = () => {
           </div>
         ))}
       </div>
-      {/* 边缘/角拖拽柄：宽高都可调，双击恢复默认尺寸 */}
-      {(['left', 'right', 'top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right'] as const).map((edge) => (
+      {/* 边缘/角拖拽柄：宽高都可调，双击恢复默认尺寸；通知弹窗期间隐藏，避免改动临时紧凑尺寸 */}
+      {!popup && (['left', 'right', 'top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right'] as const).map((edge) => (
         <div
           key={edge}
           className={`secretary-resize-edge is-${edge}`}

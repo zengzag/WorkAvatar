@@ -1,11 +1,22 @@
 import path from 'path'
 import fs from 'fs'
+import os from 'os'
 import { isMainThread, workerData } from 'worker_threads'
 import { createLogger } from './logger'
 
 const logger = createLogger('PathService')
 
 const CONFIG_FILENAME = 'workavatar-path.json'
+
+/** 任务临时目录根：系统临时目录下由应用按会话隔离管理（仅自定义工作区任务使用，用于中间产物） */
+export function getTaskTempRootDir(): string {
+  return process.env.WORKAVATAR_TASK_TEMP_DIR || path.join(os.tmpdir(), 'workavatar', 'tasks')
+}
+
+/** 会话的任务临时目录（路径按会话 ID 确定性派生，懒创建） */
+export function getTaskTempDir(conversationId: string): string {
+  return path.join(getTaskTempRootDir(), conversationId)
+}
 
 class PathService {
   private dataDir: string

@@ -22,6 +22,8 @@ export const SECRETARY_CHANNELS = {
   SECRETARY_DRAG_END: 'secretary:drag-end',
   /** 面板左右/上下边缘拖拽调整宽高（宽高一起持久化） */
   SECRETARY_SET_PANEL_SIZE: 'secretary:set-panel-size',
+  /** 渲染端 → 主进程：通知卡片弹窗按内容高度临时收缩窗口（null 恢复用户设定的面板高度） */
+  SECRETARY_SET_PANEL_POPUP_HEIGHT: 'secretary:set-panel-popup-height',
   /** 透明区域点击穿透开关（挂件窗口用） */
   SECRETARY_SET_IGNORE_MOUSE: 'secretary:set-ignore-mouse',
   /** 退出小秘书（从面板菜单触发） */
@@ -62,11 +64,13 @@ export interface SecretaryNotifyPayload {
   clickTarget?: string
   clickId?: string
   source?: string
+  /** 静默标记：抑制提示音，其余提醒行为不变 */
+  silent?: boolean
   i18nKey?: string
   i18nTitleKey?: string
   i18nParams?: Record<string, string | number>
   createdAt: number
-  /** 主窗口不在前台时由面板直接弹出通知卡片（「知道了」/10s 后收起） */
+  /** 由面板直接弹出通知卡片（不抢键盘焦点，「知道了」/倒计时结束收起） */
   autoPopup?: boolean
 }
 

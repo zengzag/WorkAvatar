@@ -4,11 +4,9 @@ import { RobotOutlined, PlusOutlined, SearchOutlined, DeleteOutlined } from '@an
 import { useTranslation } from 'react-i18next'
 import { theme } from 'antd'
 import type { Employee } from '../../types'
+import { AVATAR_COLOR_PRESETS } from '../common/EmployeeAvatar'
 
-const AVATAR_COLORS = [
-  '#1677ff', '#52c41a', '#fa8c16', '#722ed1',
-  '#eb2f96', '#13c2c2', '#faad14', '#f5222d',
-]
+const AVATAR_COLORS = AVATAR_COLOR_PRESETS
 
 interface EmployeeSelectorProps {
   open: boolean
@@ -127,7 +125,7 @@ const EmployeeSelector: React.FC<EmployeeSelectorProps> = ({
         <Button
           type="text"
           icon={<PlusOutlined />}
-          style={{ width: '100%', justifyContent: 'flex-start', color: token.colorPrimary }}
+          style={{ width: '100%', justifyContent: 'flex-start', color: 'var(--wa-accent-ink)' }}
           onClick={() => {
             handleOpenChange(false)
             onCreateNew()

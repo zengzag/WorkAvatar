@@ -1,3 +1,5 @@
+// 必须最先导入：拦截 ipcMain 注册，供远程网关复用同一份 handler 分发
+import './ipc/registry'
 import { mainBootElapsedMs, startupMark } from './services/startup-timer'
 import { app, BrowserWindow, shell, Tray, Menu, nativeImage, nativeTheme, protocol, session, desktopCapturer, dialog } from 'electron'
 import path from 'path'
@@ -10,10 +12,12 @@ import SecretaryWindowService from './services/secretary-window.service'
 import TabWindowService from './services/tab-window.service'
 import PluginHostService from './services/plugin/plugin-host.service'
 import EmployeeRegistryService from './services/employee-registry.service'
+import WorkspaceManagerService from './services/workspace-manager.service'
 import WindowStateService from './services/window-state.service'
 import BackgroundShellService from './services/background-shell.service'
 import mainUiI18n from './services/ui-i18n.service'
 import { registerIpcHandlers } from './ipc'
+import RemoteGatewayService from './services/remote/remote-gateway.service'
 import { IPC_CHANNELS } from '../shared/ipc-channels'
 import { PLUGIN_PACKAGE_EXT } from '../shared/channels/plugin'
 import { createLogger, LoggerBackend } from './services/logger'
@@ -188,8 +192,9 @@ if (gotTheLock) {
 app.setName('WorkAvatar')
 // 开发运行必须用 electron.exe 路径作为 AUMID：Windows 按 AUMID 匹配开始菜单快捷方式做通知展示与点击激活，
 // 若开发态也占用正式 AUMID，会在开始菜单留下指向 electron.exe 的同名快捷方式，接管正式安装版的通知
-//（通知显示为 Electron，点击启动一个裸 Electron 窗口）
-app.setAppUserModelId(app.isPackaged ? 'com.workavatar.desktop' : process.execPath)
+//（通知显示为 Electron，点击启动一个裸 Electron 窗口，任务栏图标也会变成 Electron 默认图标）
+// E2E 由 Playwright 以 electron.exe 直接拉起主进程，app.isPackaged 会被判为 true，需排除
+app.setAppUserModelId(app.isPackaged && process.env.WORKAVATAR_E2E !== '1' ? 'com.workavatar.desktop' : process.execPath)
 
 /**
  * 内嵌网页权限策略：默认授权。
@@ -364,6 +369,11 @@ function registerAppFileProtocol() {
   protocol.handle('app-file', (request) => {
     const url = new URL(request.url)
     let filePath = decodeURIComponent(url.pathname)
+    // 渲染端统一使用固定 host `local`；旧式 `app-file:///Users/...` 会被 Chromium 规范化成
+    // `app-file://users/...`（首段落入 host 且被小写），这里按 host 还原来兼容这类历史地址。
+    if (url.hostname && url.hostname !== 'local') {
+      filePath = `/${url.hostname}${filePath}`
+    }
     if (process.platform === 'win32' && filePath.startsWith('/') && /^[a-zA-Z]:/.test(filePath.slice(1))) {
       filePath = filePath.slice(1)
     }
@@ -714,6 +724,18 @@ app.whenReady().then(() => {
   registerAttachmentProtocol()
   registerIpcHandlers()
   startupMark('IPC 注册与内核服务初始化完成')
+
+  // 远程访问网关：仅当用户在设置中显式开启过才自动拉起
+  RemoteGatewayService.getInstance().init().catch((err: any) => {
+    logger.error('远程访问网关启动失败:', err?.message || err)
+  })
+
+  // 清理会话已不存在的残留任务临时目录（系统临时目录下，由应用按会话管理）
+  try {
+    WorkspaceManagerService.getInstance().cleanupOrphanTaskTempDirs()
+  } catch (err: any) {
+    logger.warn('任务临时目录清理失败:', err?.message || err)
+  }
 
   // 配置 getDisplayMedia 请求处理器，用于系统音频录制（Windows loopback）
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {

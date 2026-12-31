@@ -61,6 +61,33 @@ const fakeDb = {
         },
       }
     }
+    if (sql.startsWith('SELECT rowid AS rid, data_json FROM conversation_messages WHERE rowid > ?')) {
+      return {
+        all: (after: number) => {
+          const out: Array<{ rid: number; data_json: string }> = []
+          let rid = 0
+          for (const json of mockState.rows.values()) {
+            rid += 1
+            if (rid <= after) continue
+            out.push({ rid, data_json: json })
+            if (out.length >= 500) break
+          }
+          return out
+        },
+      }
+    }
+    if (sql.startsWith('SELECT data_json FROM conversation_messages WHERE conversation_id IN')) {
+      return {
+        all: (...ids: string[]) => {
+          const out: Array<{ data_json: string }> = []
+          for (const id of ids) {
+            const json = mockState.rows.get(id)
+            if (json !== undefined && json.includes('wa-attachment://')) out.push({ data_json: json })
+          }
+          return out
+        },
+      }
+    }
     if (sql.startsWith('SELECT conversation_id, message_id, data_json FROM conversation_messages')) {
       return {
         all: () => {
@@ -262,7 +289,7 @@ describe('attachment.service', () => {
     fs.utimesSync(variantPath, new Date(0), new Date(0))
     fs.utimesSync(originalPath, new Date(0), new Date(0))
 
-    service.gcOrphans()
+    await service.gcOrphans()
     expect(fs.existsSync(variantPath)).toBe(true)
 
     // 无引用的孤儿变体（超 24h）应被清理
@@ -270,7 +297,7 @@ describe('attachment.service', () => {
     const orphanPath = path.join(path.dirname(variantPath), `${orphanHash}.llm.webp`)
     fs.writeFileSync(orphanPath, Buffer.from('orphan'))
     fs.utimesSync(orphanPath, new Date(0), new Date(0))
-    service.gcOrphans()
+    await service.gcOrphans()
     expect(fs.existsSync(orphanPath)).toBe(false)
   }, 20000)
 
@@ -327,7 +354,7 @@ describe('attachment.service', () => {
     expect(fs.existsSync(service.getFilePathFromRef(refA)!)).toBe(true)
     expect(fs.existsSync(service.getFilePathFromRef(refB)!)).toBe(true)
     expect(fs.existsSync(service.getFilePathFromRef(refC)!)).toBe(true)
-    service.pruneRefs([refA, refB, refC])
+    await service.pruneRefs([refA, refB, refC])
     expect(fs.existsSync(service.getFilePathFromRef(refA)!)).toBe(true)   // DB 引用保留
     expect(fs.existsSync(service.getFilePathFromRef(refB)!)).toBe(false)  // 孤儿删除
     expect(fs.existsSync(service.getFilePathFromRef(refC)!)).toBe(true)   // 会话内新落盘保护
@@ -339,6 +366,30 @@ describe('attachment.service', () => {
     mockState.rows.set('conv1', JSON.stringify({ images: [ref] }))
     const refs = service.collectRefsForConversations(['conv1', 'conv-missing'])
     expect(refs).toContain(ref)
+  })
+
+  it('schedulePruneRefs 空候选直接跳过，带候选时延迟合并清理', async () => {
+    vi.useFakeTimers()
+    try {
+      const service = await freshService()
+      const buf = Buffer.from('image-deferred')
+      const ref = `wa-attachment://local/${require('crypto').createHash('sha256').update(buf).digest('hex')}.png`
+      const filePath = service.getFilePathFromRef(ref)!
+      fs.mkdirSync(path.dirname(filePath), { recursive: true })
+      fs.writeFileSync(filePath, buf)
+
+      service.schedulePruneRefs([])
+      vi.advanceTimersByTime(2000)
+      expect(fs.existsSync(filePath)).toBe(true)
+
+      service.schedulePruneRefs([ref])
+      // 延迟执行：删除 IPC 返回时文件尚未清理
+      expect(fs.existsSync(filePath)).toBe(true)
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(fs.existsSync(filePath)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('migrateExistingDataUrls 把存量 base64 迁移为引用并回写 DB，完成后置位标记（WA-COMPAT）', async () => {

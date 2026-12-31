@@ -31,7 +31,7 @@ export interface InteractionRequest {
   dirScope?: string
   /** 文件改动预览：确认卡正文下方展示 unified diff */
   diff?: DiffDisclosure
-  /** 强制确认（不可逆/敏感文件）：隐藏"始终允许"类选项，仅允许一次性确认或拒绝 */
+  /** 强制确认（敏感文件）：隐藏"始终允许"类选项，仅允许一次性确认或拒绝 */
   forced?: boolean
   /** 模型申请本轮任务完整访问：确认后开启任务级高权限并回传 taskHighPermission */
   taskFullAccess?: boolean
